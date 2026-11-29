@@ -27,7 +27,7 @@ git ls-remote --exit-code https://github.com/wk321425/coco-ww.git refs/heads/mai
 
 ### 检查基线
 
-- 2026-11-26，官方 `cf60eb919190e7d149629583f04eb2758e8ce7ed`（v3.8.15）已通过主分支提交 `f5675d0` 合入源码。
+- 2026-11-29，官方 `069e8f71cd1932f6a842e16aafc150b694917004`（v3.8.18 后的 `master`）合入主分支。同步了莉莉、拉海方块、每日活跃度和 Windows 子会话，含 `ok-script 3.0.15b2` 和 `pyappify 1.0.21`。EchoDesk 使用现有源码发布流程，官方打包工作流及发布日志由官方仓库维护。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/cf60eb9...069e8f7)
 - 2026-11-26，coco `cd8c76e0a7ce8e16497f9808a1b067cb43e52ee4`（v1.0.10）作为以下移植功能的审阅基线。后续从这个提交检查 coco 的增量。[源码快照](https://github.com/wk321425/coco-ww/tree/cd8c76e0a7ce8e16497f9808a1b067cb43e52ee4)
 
 ### EchoDesk 中的 coco 功能
