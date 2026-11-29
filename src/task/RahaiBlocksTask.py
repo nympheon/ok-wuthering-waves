@@ -1,6 +1,7 @@
 import re
 
 from ok import BaseTask
+from ok.device.interaction_methods.child_session import ChildSessionInteraction
 from ok.device.interaction_methods.pynput import PynputInteraction
 
 from src.task.rahai_blocks import HEIGHT, WIDTH, canonical_frame, choose_move, clear_lines, preview_matches, read_board
@@ -50,8 +51,14 @@ class RahaiBlocksTask(BaseTask):
     def _stage_details(self):
         return self._event_title() and self.ocr(.68, .43, .82, .48, match="关卡目标")
 
+    @staticmethod
+    def _drag_ready(interaction):
+        if isinstance(interaction, ChildSessionInteraction):
+            return interaction.hwnd_window.is_foreground()
+        return interaction.clickable()
+
     def _scroll_stages(self, interaction, direction, stages):
-        if not interaction.clickable():
+        if not self._drag_ready(interaction):
             raise RuntimeError("请将鸣潮窗口保持在前台。")
         left = round(self.width * .34)
         right = round(self.width * .81)
@@ -149,10 +156,12 @@ class RahaiBlocksTask(BaseTask):
         stages = self.wait_until(self._stage_list, time_out=5)
         if not stages:
             raise RuntimeError("请先打开简体中文的「拉海洛方块·逆转」活动关卡列表。")
-        interaction = PynputInteraction(self.executor.device_manager.capture_method, self.hwnd)
-        if not interaction.clickable():
+        interaction = self.executor.interaction
+        if not isinstance(interaction, ChildSessionInteraction):
+            interaction = PynputInteraction(self.executor.device_manager.capture_method, self.hwnd)
+        if not self._drag_ready(interaction):
             self.hwnd.bring_to_front()
-            if not self.wait_until(interaction.clickable, time_out=3):
+            if not self.wait_until(lambda: self._drag_ready(interaction), time_out=3):
                 raise RuntimeError("请将鸣潮窗口切到前台后再次启动任务。")
 
         stages = self._first_page(interaction, stages)
@@ -243,7 +252,7 @@ class RahaiBlocksTask(BaseTask):
             return round(xy[0] * width / WIDTH), round(xy[1] * height / HEIGHT)
 
         def move_cursor(xy):
-            if not interaction.clickable():
+            if not self._drag_ready(interaction):
                 raise RuntimeError("Game lost foreground focus during a drag")
             interaction.move(*point(xy))
 
@@ -265,7 +274,7 @@ class RahaiBlocksTask(BaseTask):
             self.sleep(.15)
 
             def rotate():
-                if not interaction.clickable():
+                if not self._drag_ready(interaction):
                     raise RuntimeError("Game lost foreground focus during a drag")
                 interaction.send_key('r', down_time=.08)
                 move_cursor((dx + 5, dy))
@@ -280,7 +289,8 @@ class RahaiBlocksTask(BaseTask):
                 for ox, oy in ((0, 0), (0, -12), (-12, 0), (12, 0), (0, 12)):
                     move_cursor((dx + ox, dy + oy))
                     self.sleep(.16)
-                    if interaction.clickable() and preview_matches(canonical_frame(self.next_frame()), board, move):
+                    if self._drag_ready(interaction) and preview_matches(
+                            canonical_frame(self.next_frame()), board, move):
                         release_at_target = True
                         return True
             if not release_at_target:
@@ -288,10 +298,12 @@ class RahaiBlocksTask(BaseTask):
                                  f"row={move.row}, col={move.col}")
             return release_at_target
         finally:
-            if interaction.clickable():
+            if self._drag_ready(interaction):
                 if not release_at_target:
                     # No task sleep here: cancellation must still release the button.
                     interaction.move(*point(source))
+                interaction.mouse_up()
+            elif isinstance(interaction, ChildSessionInteraction):
                 interaction.mouse_up()
             else:
                 # PynputInteraction.mouse_up deliberately skips when not focused.
@@ -319,7 +331,7 @@ class RahaiBlocksTask(BaseTask):
                 misses = 0
                 rejected.clear()
                 continue
-            if not interaction.clickable():
+            if not self._drag_ready(interaction):
                 raise RuntimeError("Game lost foreground focus; no further moves were sent.")
             move = choose_move(board, excluded=rejected)
             if move is None:

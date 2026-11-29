@@ -103,7 +103,8 @@ class FKeyStart:
             hwnd = getattr(self.task.executor.device_manager.capture_method, 'hwnd', 0)
             return bool(hwnd and is_foreground_window(hwnd))
         window = self.task.hwnd
-        return bool(window and window.is_foreground())
+        return bool(window and getattr(window, 'is_child_session', False) is not True
+                    and window.is_foreground())
 
     def _observe_prompt(self, now):
         prompt = self.task.find_f_with_text()

@@ -47,6 +47,15 @@ class TestMouseResetImport(unittest.TestCase):
         task.handler.post.assert_not_called()
         logger.error.assert_not_called()
 
+    def test_child_session_guards_do_not_import_or_schedule(self):
+        task, logger = self.load_task()
+        task.hwnd = SimpleNamespace(is_child_session=True)
+        with patch.dict('sys.modules', {'win32api': None}):
+            task.run()
+            task.mouse_reset()
+        task.handler.post.assert_not_called()
+        logger.error.assert_not_called()
+
     def test_native_cursor_read_keeps_existing_short_delay(self):
         task, _ = self.load_task()
         api = SimpleNamespace(GetCursorPos=Mock(return_value=(100, 100)), SetCursorPos=Mock())

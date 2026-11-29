@@ -12,6 +12,7 @@ from ok.core.events import communicate
 import cv2
 
 from src.Labels import Labels
+from src.coco.macrokit import EMPTY_TEAM_HUD, update_team_hud
 from src.scene.WWScene import WWScene
 
 logger = Logger.get_logger(__name__)
@@ -40,6 +41,7 @@ TEAM_SCREEN_FEATURES = ('team_start_challenge', 'team_close')
 
 class BaseWWTask(BaseTask):
     map_zoomed = False
+    team_hud = EMPTY_TEAM_HUD
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -994,13 +996,19 @@ class BaseWWTask(BaseTask):
                     current = i
             else:
                 exist_count += 1
-        if exist_count == 2 or exist_count == 1:
+        visible = exist_count in (1, 2)
+        self.note_team_hud(visible)
+        if visible:
             self.logged_in = True
             return True, current, exist_count + 1
         else:
             return False, -1, exist_count + 1
 
-        # Function to check if a component forms a ring
+    def note_team_hud(self, visible):
+        frame_at = getattr(getattr(self, 'executor', None), '_last_frame_time', None)
+        if frame_at is None:
+            frame_at = time.time()
+        self.team_hud = update_team_hud(self.team_hud, visible, frame_at)
 
     def find_monthly_card(self):
         return self.find_one('monthly_card', threshold=0.65, horizontal_variance=0.05, vertical_variance=0.05)

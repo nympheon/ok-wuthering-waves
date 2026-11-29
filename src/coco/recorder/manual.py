@@ -246,7 +246,10 @@ class ManualDriver:
         device = executor.device_manager.get_preferred_device() or {}
         if device.get('device') != 'windows':
             return 0
-        hwnd = getattr(executor.device_manager.hwnd_window, 'hwnd', 0)
+        window = executor.device_manager.hwnd_window
+        if getattr(window, 'is_child_session', False) is True:
+            return 0
+        hwnd = getattr(window, 'hwnd', 0)
         # Use the exact selected game window and its native game class.
         try:
             if hwnd and win32gui.IsWindow(hwnd) and win32gui.GetClassName(hwnd) == 'UnrealWindow':

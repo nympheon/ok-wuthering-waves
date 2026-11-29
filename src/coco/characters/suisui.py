@@ -33,7 +33,7 @@ class Suisui(CocoCharacter, NativeSuisui):
             self.cycle_start()
             if not self.has_intro:
                 if self.try_e():
-                    return self.switch_next_char()
+                    return  # do_perform switches after the rotation returns.
             self.click()
             self.cycle_sleep(self.ATTACK_INTERVAL)
         else:

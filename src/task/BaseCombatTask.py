@@ -14,6 +14,7 @@ from src.char.CharFactory import apply_team_char_classes, get_char_by_pos
 from src.coco.characters.base import switch_priority as coco_switch_priority
 from src.coco.combat_timing import (check_rotation, forget_held_input, release_paused_input,
                                     remember_held_input, set_direct_mouse_release)
+from src.coco.concerto import con_colors, con_hud_visible, measure_con_arc
 from src.combat.CombatCheck import CombatCheck
 from src.task.BaseWWTask import isolate_white_text_to_black, binarize_for_matching
 
@@ -1218,8 +1219,11 @@ class BaseCombatTask(CombatCheck):
         Returns:
             int: 协奏值环的颜色索引。
         """
-        if self.get_current_char().ring_index < 0:
+        char = self.get_current_char()
+        if char.ring_index < 0:
             box = self.get_con_box()
+            if not con_hud_visible(box.crop_frame(self.frame)):
+                return char.ring_index
 
             best_index = 0
             best_percentage = 0
@@ -1228,10 +1232,10 @@ class BaseCombatTask(CombatCheck):
                 if percent > best_percentage:
                     best_percentage = percent
                     best_index = i
-            self.get_current_char().ring_index = best_index
+            char.ring_index = best_index
             self.log_debug(
-                f'修正 {self.get_current_char()} 的协奏环属性为 {self.get_current_char().ring_index}，匹配模板 {con_templates[best_index]}')
-        return self.get_current_char().ring_index
+                f'修正 {char} 的协奏环属性为 {best_index}，匹配模板 {con_templates[best_index]}')
+        return char.ring_index
 
     def get_con_box(self):
         """获取协奏值能量环的UI区域盒子对象。
@@ -1245,10 +1249,7 @@ class BaseCombatTask(CombatCheck):
     def get_current_con(self):
         """获取当前角色的协奏值百分比。
 
-        The concerto bar is a coloured arc on a grey track. It does not fill as a
-        single clockwise sweep, so the value is the share of the ring's angle
-        covered by element-coloured pixels. This needs no per-resolution
-        calibration and counts short arcs that a minimum-area filter would drop.
+        按协奏环上属性色覆盖的角度计算。看不到 HUD 时返回 0。
 
         Returns:
             float: 协奏值百分比 (0.0 到 1.0)。只有整圈都被覆盖时才返回 1。
@@ -1261,41 +1262,8 @@ class BaseCombatTask(CombatCheck):
         return percent
 
     def measure_con_arc(self, image, ring_index):
-        """Return the fraction (0..1) of the concerto ring covered by its element colour.
-
-        Args:
-            image (numpy.ndarray): BGR crop of the con box (``get_con_box``).
-            ring_index (int): Index into ``con_colors`` / ``Elements``.
-        """
-        if image is None or image.size == 0 or ring_index < 0:
-            return 0
-        h, w = image.shape[:2]
-        center_y, center_x = (h - 1) / 2, (w - 1) / 2
-        hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-        yy, xx = np.mgrid[0:h, 0:w]
-        distance = np.hypot(yy - center_y, xx - center_x)
-        band = (distance >= h * CON_RING_INNER_RATIO) & (distance <= h * CON_RING_OUTER_RATIO + 1)
-        hue_diff = np.abs(hsv[..., 0].astype(np.int16) - con_hues[ring_index])
-        hue_diff = np.minimum(hue_diff, 180 - hue_diff)
-        mask = (band & (hue_diff <= CON_HUE_TOLERANCE) & (hsv[..., 1] >= CON_MIN_SATURATION)
-                & (hsv[..., 2] >= CON_MIN_VALUE))
-        angles = (np.degrees(np.arctan2(xx - center_x, center_y - yy)) + 360) % 360
-        bin_size = 360 / CON_ANGLE_BINS
-        counts = np.bincount((angles[mask] / bin_size).astype(int) % CON_ANGLE_BINS,
-                             minlength=CON_ANGLE_BINS)
-        covered = counts >= CON_MIN_PIXELS_PER_BIN
-        if covered.all():
-            return 1
-        if not covered.any():
-            return 0
-        # Bridge single-bin gaps left by the white tick marks crossing the ring.
-        bridged = covered.copy()
-        for i in range(CON_ANGLE_BINS):
-            if not covered[i] and covered[i - 1] and covered[(i + 1) % CON_ANGLE_BINS]:
-                bridged[i] = True
-        if bridged.all():
-            return 1
-        return min(float(bridged.sum()) / CON_ANGLE_BINS, 0.99)
+        """Read the current fill from a BGR crop of the concerto ring."""
+        return measure_con_arc(image, ring_index)
 
     def update_lib_portrait_icon(self):
         # self.ensure_con_lib_boxes()
@@ -1317,53 +1285,7 @@ white_color = {  # 用于检测UI元素可用状态的白色颜色范围。
     'b': (253, 255)  # Blue range
 }
 
-con_colors = [  # 不同角色属性的协奏值能量环的颜色范围列表。
-    {
-        'r': (205, 235),
-        'g': (190, 222),  # for yellow spectro
-        'b': (90, 130)
-    },
-    {
-        'r': (150, 190),  # Red range
-        'g': (95, 140),  # Green range for purple electric
-        'b': (210, 249)  # Blue range
-    },
-    {
-        'r': (200, 230),  # Red range
-        'g': (100, 130),  # Green range    for red fire
-        'b': (75, 105)  # Blue range
-    },
-    {
-        'r': (60, 95),  # Red range
-        'g': (150, 180),  # Green range    for blue ice
-        'b': (210, 245)  # Blue range
-    },
-    {
-        'r': (70, 110),  # Red range
-        'g': (215, 250),  # Green range    for green wind
-        'b': (155, 190)  # Blue range
-    },
-    {
-        'r': (190, 220),  # Red range
-        'g': (65, 105),  # Green range    for havoc
-        'b': (145, 175)  # Blue range
-    }
-]
-
-def _con_color_hue(color_range):
-    center = np.uint8([[[sum(color_range['b']) // 2, sum(color_range['g']) // 2, sum(color_range['r']) // 2]]])
-    return int(cv2.cvtColor(center, cv2.COLOR_BGR2HSV)[0, 0, 0])
-
-
-con_hues = [_con_color_hue(color_range) for color_range in con_colors]  # OpenCV hue (0-179) per element
 MAX_SUPPORT_CHAIN_WITHOUT_INTRO = 1  # support-to-support switches without intro before returning to main DPS
-CON_RING_INNER_RATIO = 0.35119  # ring band radius as a fraction of the con box height
-CON_RING_OUTER_RATIO = 0.42261
-CON_ANGLE_BINS = 72  # 5 degrees per bin
-CON_HUE_TOLERANCE = 8
-CON_MIN_SATURATION = 100  # filled arc ~130-160; the empty grey track is ~40-65
-CON_MIN_VALUE = 170  # filled arc ~215-235; the empty track is ~120-170
-CON_MIN_PIXELS_PER_BIN = 3
 
 con_templates = [  # 协奏值能量环的模板名称列表 (对应 `con_colors`)。
     'con_spectro',

@@ -386,8 +386,8 @@
     },
     "Suisui": {
       "module": "suisui",
-      "date": "2026-11-18",
-      "commit": "20227a5461636b205e2f1f346fe7e768648ff0c1"
+      "date": "2026-11-27",
+      "commit": "7c4b632a78df2d12d6af68ff9eca56df39ceb7f1"
     },
     "Taoqi": {
       "module": "taoqi",

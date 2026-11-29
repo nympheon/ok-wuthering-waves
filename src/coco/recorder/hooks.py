@@ -43,7 +43,8 @@ def _source():
     frame = sys._getframe(2)
     while frame:
         file = frame.f_code.co_filename.replace('\\', '/')
-        if any(part in file for part in ('/src/char/', '/src/task/', '/src/combat/', '/custom_chars/')):
+        if (file.endswith('/src/coco/macrokit.py')
+                or any(part in file for part in ('/src/char/', '/src/task/', '/src/combat/', '/custom_chars/'))):
             return f'{os.path.basename(file)}:{frame.f_lineno} {frame.f_code.co_name}'
         frame = frame.f_back
     return ''
@@ -98,7 +99,7 @@ def _recognition(task, kind, params, result):
         value = round(float(result), 3)
     else:
         value = str(result)
-    region = _rectangle(box)
+    region = _rectangle(task.get_con_box() if kind == 'Concerto' else box)
     if region is None and boxes:
         region = boxes[0]['rect']
     source_size = list(frame.shape[1::-1]) if frame is not None else None

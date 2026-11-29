@@ -24,6 +24,22 @@ import time
 import numpy as np
 
 
+EMPTY_TEAM_HUD = (0.0, 0.0, 0.0)
+TEAM_HUD_GAP = 5.0
+
+
+def update_team_hud(history, visible, frame_at):
+    """Track the last visible frame and the current span of missing HUD frames."""
+    seen, missing, gone = history
+    if frame_at <= max(seen, gone):
+        return history
+    if visible:
+        return frame_at, missing, gone
+    if missing <= seen or frame_at - gone > TEAM_HUD_GAP:
+        missing = frame_at
+    return seen, missing, frame_at
+
+
 # ---- SendInput 左键 (attack_down / release_attack 用; 系统级按下, 游戏才认长按) ----
 _INPUT_MOUSE = 0
 _MOUSEEVENTF_LEFTDOWN = 0x0002
@@ -74,6 +90,7 @@ class MacroKit:
     LIB_* / R_* 大招, BREAK_* 破韧提示, E_RESEND_STEP, PRECHARGE_TO_SWITCH, SKILL_BAR_SETTLE,
     TRACE_SWITCH, UNTRUSTED_CONFIRM, RETRY_HUD_CAP。状态 (macro_t0、macro_marks、holding_attack……)
     在队伍类的 __init__ / reset_state 里初始化。
+    队伍类可用 HUD_LOST_ABORT 设置 HUD 持续消失的退出时限，默认 16 秒。
     """
 
     def teammate(self, name):
@@ -117,9 +134,32 @@ class MacroKit:
     def macro_start(self):
         self.macro_t0 = time.time()
         self.macro_marks = []
+        # A team can start a new timeline on every rotation.
+        if getattr(self, 'hud_watch_since', None) is None:
+            self.hud_watch_since = self.macro_t0
+            self._macro_hud = EMPTY_TEAM_HUD
 
     def macro_mark(self, name):
-        self.macro_marks.append(f'{name}@{time.time() - self.macro_t0:.2f}')
+        now = time.time()
+        self.macro_marks.append(f'{name}@{now - self.macro_t0:.2f}')
+        started = getattr(self, 'hud_watch_since', None)
+        if started is None:
+            return
+        seen, missing, gone = self._team_hud_history()
+        if now - max(started, seen) < 2.0:
+            return
+        if now - max(seen, gone) >= 1.0:
+            if self.hud_ok():
+                return
+            now = time.time()
+            seen, missing, gone = self._team_hud_history()
+        # A stalled capture or a long gap between reads cannot prove HUD loss.
+        if gone <= max(started, seen) or now - gone > 1.0:
+            return
+        duration = now - max(started, missing)
+        if duration >= getattr(self, 'HUD_LOST_ABORT', 16.0):
+            self.hud_watch_since = None
+            self.task.raise_not_in_combat(f'{self.name}：队伍 HUD 已持续消失 {duration:.1f} 秒')
 
     def macro_timeline(self, since=0):
         return ' '.join(self.macro_marks[since:])
@@ -387,7 +427,7 @@ class MacroKit:
                 clicks += 1
                 next_click = now + click_interval
             self.task.next_frame()
-            in_team, index, count = self.task.in_team()
+            in_team, index, count = self._read_team_hud()
             # 【count 不达标的 index 打折扣, 但不能一票否决】: in_team() 在只找到
             # 一个槽位文本时照样返回 True 和一个 index(那是渲染顺序的产物);
             # 但一票否决会造成假失败 —— 有槽位被特效盖住时 count 就是不达标,
@@ -518,7 +558,7 @@ class MacroKit:
             now = time.time()
             self.task.send_key(slot, down_time=self.SWITCH_KEY_DOWN_TIME)
             self.task.next_frame()
-            in_team, index, count = self.task.in_team()
+            in_team, index, count = self._read_team_hud()
             # 只要 HUD 还认为离场角色在场, 这一发技能键就还落在他身上
             if in_team and index == src.index:
                 key_send()
@@ -589,7 +629,7 @@ class MacroKit:
                     n_lib += 1
                 last = now
             self.task.next_frame()
-            in_team, index, count = self.task.in_team()
+            in_team, index, count = self._read_team_hud()
             # 离场角色已经不在 HUD 上了 -> 切人基本已经坐实, 可以开始预输入 R
             if not (in_team and index == source.index):
                 r_open = True
@@ -649,14 +689,14 @@ class MacroKit:
             # 只跟【按键什么时候落下】有关
             if n % self.LIB_READ_EVERY == 0:
                 self.task.next_frame()
-                if not self.task.in_team()[0]:
+                if not self.hud_ok():
                     char.record_liberation_use()
                     self.macro_mark(f'{tag}_fired(x{n})')
                     return True
             self.sleep(self.LIB_KEY_INTERVAL, check_combat=False)
         # 最后再确认一次: 键刚发出去、演出还差一帧才开始的情况很常见
         self.task.next_frame()
-        if not self.task.in_team()[0]:
+        if not self.hud_ok():
             char.record_liberation_use()
             self.macro_mark(f'{tag}_fired(x{n})')
             return True
@@ -702,7 +742,7 @@ class MacroKit:
                 self.click()
                 next_click = now + self.A_INTERVAL
             self.task.next_frame()
-            on_hud = self.task.in_team()[0]
+            on_hud = self.hud_ok()
             if not on_hud:
                 gone_seen = True
                 back_at = None
@@ -754,7 +794,7 @@ class MacroKit:
                 n += 1
                 next_click = now + interval
             self.task.next_frame()
-            if not self.task.in_team()[0]:
+            if not self.hud_ok():
                 gone_seen = True
             elif gone_seen and hud_at is None:
                 hud_at = time.time() - start
@@ -792,7 +832,7 @@ class MacroKit:
                 n += 1
                 next_click = now + self.A_INTERVAL
             self.task.next_frame()
-            if not self.task.in_team()[0]:
+            if not self.hud_ok():
                 gone_seen = True
             elif gone_seen or time.time() - start >= self.HUD_NO_ANIM_GRACE:
                 back = True
@@ -821,7 +861,7 @@ class MacroKit:
         end = time.time() + time_out
         while True:
             self.task.next_frame()   # in_team() 读的是缓存帧, 不刷就是反复读同一张图
-            in_team, index, count = self.task.in_team()
+            in_team, index, count = self._read_team_hud()
             if in_team and count >= expected:
                 for char in self.task.chars:
                     if char is not None and char.index == index:
@@ -918,7 +958,7 @@ class MacroKit:
         back = False
         while time.time() - start < time_out:
             self.task.next_frame()
-            if not self.task.in_team()[0]:
+            if not self.hud_ok():
                 gone_seen = True
             elif gone_seen or time.time() - start >= self.HUD_NO_ANIM_GRACE:
                 back = True
@@ -967,15 +1007,32 @@ class MacroKit:
         self.macro_wait(deadline - time.time())
 
     def hud_ok(self):
-        """队伍 HUD 在不在(读当前帧)。见到就记下时刻, 给看门狗用。"""
-        ok = bool(self.task.in_team()[0])
-        if ok:
-            self.hud_seen_at = time.time()
-        return ok
+        return bool(self._read_team_hud()[0])
+
+    def _team_hud_history(self):
+        shared = getattr(self.task, 'team_hud', None)
+        return getattr(self, '_macro_hud', EMPTY_TEAM_HUD) if shared is None else shared
+
+    def _read_team_hud(self):
+        team = self.task.in_team()
+        now = time.time()
+        if team[0]:
+            self.hud_seen_at = now
+        # Exported teams also run on apps without the shared in_team history.
+        if getattr(self.task, 'team_hud', None) is None:
+            frame_at = getattr(getattr(self.task, 'executor', None), '_last_frame_time', None)
+            if frame_at is None:
+                frame_at = now
+            if now - frame_at <= 0.5:
+                history = getattr(self, '_macro_hud', EMPTY_TEAM_HUD)
+                self._macro_hud = update_team_hud(history, team[0], frame_at)
+        return team
 
     def game_foreground(self):
         try:
-            return bool(self.task.executor.interaction.hwnd_window.is_foreground())
+            window = self.task.executor.interaction.hwnd_window
+            return (getattr(window, 'is_child_session', False) is not True
+                    and bool(window.is_foreground()))
         except Exception:
             return False
 
@@ -1056,7 +1113,7 @@ class MacroKit:
         next_click = 0.0
         while time.time() - start < cap:
             self.task.next_frame()
-            hud = bool(self.task.in_team()[0])
+            hud = self.hud_ok()
             if hud:
                 if available():
                     seen_ready = True
@@ -1194,13 +1251,13 @@ class MacroKit:
                 self.click()
                 next_click = now + self.A_INTERVAL
             self.task.next_frame()
-            self.hud_ok()
-            try:
-                con = self.con_now()
-            except Exception:
-                con = 0.0
-            best = max(best, con)
-            hits = hits + 1 if con >= want else 0
+            if self.hud_ok():
+                try:
+                    con = self.con_now()
+                except Exception:
+                    con = 0.0
+                best = max(best, con)
+                hits = hits + 1 if con >= want else 0
             if hits >= self.CON_FULL_CONFIRM or time.time() - start >= settle:
                 break
             self.macro_wait(self.CON_POLL)
@@ -1220,7 +1277,11 @@ class MacroKit:
                 self.click()
                 next_click = now + self.A_INTERVAL
             self.task.next_frame()
-            self.hud_ok()
+            if not self.hud_ok():
+                if len(samples) < self.CON_SAMPLE_MAX:
+                    samples.append(f'{time.time() - start:.2f}:无HUD')
+                self.macro_wait(self.CON_POLL)
+                continue
             try:
                 con = self.con_now()
             except Exception:
@@ -1313,7 +1374,11 @@ class MacroKit:
                 clicks += 1
                 next_click = time.time() + self.A_INTERVAL
             self.task.next_frame()
-            self.hud_ok()
+            if not self.hud_ok():
+                if len(samples) < self.CON_SAMPLE_MAX:
+                    samples.append(f'{time.time() - start:.2f}:无HUD')
+                self.macro_wait(self.CON_POLL)
+                continue
             try:
                 con = self.con_now()
             except Exception:
@@ -1402,7 +1467,7 @@ class MacroKit:
         for i in range(reads):
             self.task.next_frame()
             try:
-                if self.task.in_team()[0] and char.liberation_available():
+                if self.hud_ok() and char.liberation_available():
                     return True
             except Exception:
                 pass

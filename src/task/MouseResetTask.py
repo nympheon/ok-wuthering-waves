@@ -22,7 +22,7 @@ class MouseResetTask(TriggerTask):
         self.run()
 
     def run(self):
-        if not self.enabled or self.is_browser():
+        if not self.enabled or not self._uses_host_cursor():
             return
         logger.debug('已安排鼠标位置复原')
         self.post_mouse_reset(0.01)
@@ -32,7 +32,7 @@ class MouseResetTask(TriggerTask):
             self.handler.post(self.mouse_reset, delay, remove_existing=True)
 
     def mouse_reset(self):
-        if not self.enabled or self.is_browser():
+        if not self.enabled or not self._uses_host_cursor():
             return
         try:
             import win32api
@@ -59,3 +59,6 @@ class MouseResetTask(TriggerTask):
             self.post_mouse_reset(0.002)
         except Exception as e:
             logger.error('复原鼠标位置时出错', e)
+
+    def _uses_host_cursor(self):
+        return not self.is_browser() and getattr(self.hwnd, 'is_child_session', False) is not True

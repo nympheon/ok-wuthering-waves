@@ -28,7 +28,7 @@ git ls-remote --exit-code https://github.com/wk321425/coco-ww.git refs/heads/mai
 ### 检查基线
 
 - 2026-11-29，官方 `069e8f71cd1932f6a842e16aafc150b694917004`（v3.8.18 后的 `master`）合入主分支。同步了莉莉、拉海方块、每日活跃度和 Windows 子会话，含 `ok-script 3.0.15b2` 和 `pyappify 1.0.21`。EchoDesk 使用现有源码发布流程，官方打包工作流及发布日志由官方仓库维护。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/cf60eb9...069e8f7)
-- 2026-11-26，coco `cd8c76e0a7ce8e16497f9808a1b067cb43e52ee4`（v1.0.10）作为以下移植功能的审阅基线。后续从这个提交检查 coco 的增量。[源码快照](https://github.com/wk321425/coco-ww/tree/cd8c76e0a7ce8e16497f9808a1b067cb43e52ee4)
+- 2026-11-29，coco `617e09afe232ddf62c4b854f8869308e791cf807`（v1.0.11）作为审阅基线。这个版本的独立功能已按下列记录移植。后续从此提交检查增量。[coco 增量](https://github.com/wk321425/coco-ww/compare/cd8c76e...617e09a)
 
 ### EchoDesk 中的 coco 功能
 
@@ -37,5 +37,8 @@ git ls-remote --exit-code https://github.com/wk321425/coco-ww.git refs/heads/mai
 - 「自动战斗」任务卡内的按 F 开战默认关闭。刷四费声骸支持在简中游戏客户端按 Boss 名称选择，其他语言使用列表位置。[F 键与拾取判定](https://github.com/wk321425/coco-ww/commit/a117082) · [Boss 名称识别](https://github.com/wk321425/coco-ww/commit/080cdfd) · [进本补点](https://github.com/wk321425/coco-ww/commit/d0f448f) · [残血判断](https://github.com/wk321425/coco-ww/commit/9eecc82)
 - 「跑轴记录」任务默认关闭。录制与回放文件保存在 `logs/axis_runs/`。首页快捷按钮使用现有任务入口，战斗面板读取本地录制数据。[快捷主页与面板](https://github.com/wk321425/coco-ww/commit/cb5e5c3) · [回放](https://github.com/wk321425/coco-ww/commit/5db642a)
 - 输入方式可选 `SendInput`。暂停和前台失焦时清理战斗过程中由 EchoDesk 发出的长按。队伍代码可使用 `src.combat.MacroKit`，导出 ZIP 时内嵌实现。`tools/char_fuzz.py` 可在离线模拟中检查卡死与松键。[前台输入](https://github.com/wk321425/coco-ww/commit/e2399d9) · [暂停处理](https://github.com/wk321425/coco-ww/commit/1bc4c6b) · [MacroKit](https://github.com/wk321425/coco-ww/commit/db0569d)
+- v1.0.11 的协奏识别补上 HUD 刻度和同色背景检查，录制可保存协奏区域原图，穗穗加固版施放 E 后只切一次人。侧键配置和复活传送等待沿用现有实现，莉莉使用本轮合入的官方修复。[协奏、录制和角色改动](https://github.com/wk321425/coco-ww/commit/7c4b632)
+- MacroKit 在观察到队伍 HUD 持续消失 16 秒后，于下一个宏标记交回战斗框架。等满协奏时跳过没有队伍 HUD 的画面。[HUD 退出保护](https://github.com/wk321425/coco-ww/commit/6b4ca95)
+- Windows 子会话中的拉海方块和宏长按走子会话输入，战斗录制通过任务调用记录输入。手动录制热键和按 F 开战适用于宿主机前台游戏窗口。
 - 同步时优先在 `src/coco/` 更新移植功能，核对 `config.py` 与现有任务的接入点。工坊继续使用现有 HTTPS 请求。后台窗口激活修正和异常截图已由 EchoDesk 当前使用的 ok-script 提供。
 - 用户已跳过预置队伍功能（第 6 项）。队伍轴继续从工坊获取。[工坊索引](https://github.com/wk321425/coco-ww-char-code/blob/190a832/teams.json)
