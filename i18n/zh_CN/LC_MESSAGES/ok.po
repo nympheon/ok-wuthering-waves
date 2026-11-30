@@ -2882,3 +2882,92 @@ msgstr "声骸箱子日常补足失败，继续每日任务：{error}"
 #: src/task/DailyTask.py
 msgid "Could not return to the open world after the Echo box step: {error}"
 msgstr "声骸箱子流程结束后返回大世界失败：{error}"
+
+msgid "Compare recordings"
+msgstr "两局对比"
+
+msgid "Baseline (A)"
+msgstr "基准局（A）"
+
+msgid "Current (B)"
+msgstr "当前局（B）"
+
+msgid "Refresh comparison"
+msgstr "刷新对比"
+
+msgid "Copy comparison"
+msgstr "复制对比"
+
+msgid "Select a second recording to compare."
+msgstr "请选择另一局记录进行对比。"
+
+msgid "The baseline recording could not be read."
+msgstr "无法读取基准局记录。"
+
+msgid "Metric"
+msgstr "指标"
+
+msgid "Change (B − A)"
+msgstr "变化（B − A）"
+
+msgid "Duration (s)"
+msgstr "总时长（秒）"
+
+msgid "Complete rotations"
+msgstr "完整圈数"
+
+msgid "Mean rotation (s)"
+msgstr "平均圈速（秒）"
+
+msgid "Median rotation (s)"
+msgstr "中位圈速（秒）"
+
+msgid "Total switch time (s)"
+msgstr "切人总耗时（秒）"
+
+msgid "Mean switch time (s)"
+msgstr "平均切人耗时（秒）"
+
+msgid "Automated F time (s, estimated)"
+msgstr "自动 F 估计耗时（秒）"
+
+msgid "Warnings / errors"
+msgstr "警告和错误"
+
+msgid "On field · {name}"
+msgstr "站场 · {name}"
+
+msgid "{seconds} s / {count} entries"
+msgstr "{seconds} 秒 / {count} 次上场"
+
+msgid "{count} switches · {total:.2f} s total · {average:.2f} s average"
+msgstr "切人 {count} 次 · 共 {total:.2f} 秒 · 平均 {average:.2f} 秒"
+
+msgid "Slowest switches"
+msgstr "最慢的切人"
+
+msgid ""
+"{time:.1f} s · {before} → {after} · {duration:.2f} s · {presses} presses"
+msgstr ""
+"{time:.1f} 秒 · {before} → {after} · 耗时 {duration:.2f} 秒 · 按键 {presses} 次"
+
+msgid "Automated F · {count} presses · about {seconds:.2f} s"
+msgstr "自动 F · 按键 {count} 次 · 约 {seconds:.2f} 秒"
+
+msgid "During switches · {count} presses · about {seconds:.2f} s"
+msgstr "切人期间 · 按键 {count} 次 · 约 {seconds:.2f} 秒"
+
+msgid "Warnings {warnings} · Errors {errors}"
+msgstr "警告 {warnings} 条 · 错误 {errors} 条"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "Rotation anchor"
+msgstr "分圈角色"
+
+msgid "team changed"
+msgstr "队伍已更换"
+
+msgid "current char none"
+msgstr "未识别到上场角色"

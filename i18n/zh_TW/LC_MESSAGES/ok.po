@@ -2961,3 +2961,92 @@ msgstr "聲骸箱子每日補足失敗，繼續每日任務：{error}"
 #: src/task/DailyTask.py
 msgid "Could not return to the open world after the Echo box step: {error}"
 msgstr "聲骸箱子流程結束後返回大世界失敗：{error}"
+
+msgid "Compare recordings"
+msgstr "兩局比較"
+
+msgid "Baseline (A)"
+msgstr "基準局（A）"
+
+msgid "Current (B)"
+msgstr "目前場次（B）"
+
+msgid "Refresh comparison"
+msgstr "重新整理比較"
+
+msgid "Copy comparison"
+msgstr "複製比較結果"
+
+msgid "Select a second recording to compare."
+msgstr "請選擇另一場記錄進行比較。"
+
+msgid "The baseline recording could not be read."
+msgstr "無法讀取基準場次的記錄。"
+
+msgid "Metric"
+msgstr "指標"
+
+msgid "Change (B − A)"
+msgstr "差異（B − A）"
+
+msgid "Duration (s)"
+msgstr "總時長（秒）"
+
+msgid "Complete rotations"
+msgstr "完整循環數"
+
+msgid "Mean rotation (s)"
+msgstr "平均每圈耗時（秒）"
+
+msgid "Median rotation (s)"
+msgstr "每圈耗時中位數（秒）"
+
+msgid "Total switch time (s)"
+msgstr "切換角色總耗時（秒）"
+
+msgid "Mean switch time (s)"
+msgstr "平均切換角色耗時（秒）"
+
+msgid "Automated F time (s, estimated)"
+msgstr "自動 F 預估耗時（秒）"
+
+msgid "Warnings / errors"
+msgstr "警告與錯誤"
+
+msgid "On field · {name}"
+msgstr "在場 · {name}"
+
+msgid "{seconds} s / {count} entries"
+msgstr "{seconds} 秒 / 上場 {count} 次"
+
+msgid "{count} switches · {total:.2f} s total · {average:.2f} s average"
+msgstr "切換角色 {count} 次 · 共 {total:.2f} 秒 · 平均 {average:.2f} 秒"
+
+msgid "Slowest switches"
+msgstr "耗時最長的切換"
+
+msgid ""
+"{time:.1f} s · {before} → {after} · {duration:.2f} s · {presses} presses"
+msgstr ""
+"{time:.1f} 秒 · {before} → {after} · 耗時 {duration:.2f} 秒 · 按鍵 {presses} 次"
+
+msgid "Automated F · {count} presses · about {seconds:.2f} s"
+msgstr "自動 F · 按鍵 {count} 次 · 約 {seconds:.2f} 秒"
+
+msgid "During switches · {count} presses · about {seconds:.2f} s"
+msgstr "切換角色期間 · 按鍵 {count} 次 · 約 {seconds:.2f} 秒"
+
+msgid "Warnings {warnings} · Errors {errors}"
+msgstr "警告 {warnings} 則 · 錯誤 {errors} 則"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "Rotation anchor"
+msgstr "循環起點角色"
+
+msgid "team changed"
+msgstr "隊伍已更換"
+
+msgid "current char none"
+msgstr "未辨識到上場角色"

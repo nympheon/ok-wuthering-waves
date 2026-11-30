@@ -44,7 +44,8 @@ def _source():
     while frame:
         file = frame.f_code.co_filename.replace('\\', '/')
         if (file.endswith('/src/coco/macrokit.py')
-                or any(part in file for part in ('/src/char/', '/src/task/', '/src/combat/', '/custom_chars/'))):
+                or any(part in file for part in ('/src/char/', '/src/task/', '/src/combat/', '/src/coco/characters/',
+                                                 '/custom_chars/', '/custom_teams/'))):
             return f'{os.path.basename(file)}:{frame.f_lineno} {frame.f_code.co_name}'
         frame = frame.f_back
     return ''

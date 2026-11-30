@@ -2935,3 +2935,92 @@ msgstr ""
 msgid "Could not return to the open world after the Echo box step: {error}"
 msgstr ""
 "No se pudo volver al mundo abierto tras el paso de la caja de Eco: {error}"
+
+msgid "Compare recordings"
+msgstr "Comparar grabaciones"
+
+msgid "Baseline (A)"
+msgstr "Referencia (A)"
+
+msgid "Current (B)"
+msgstr "Actual (B)"
+
+msgid "Refresh comparison"
+msgstr "Actualizar comparación"
+
+msgid "Copy comparison"
+msgstr "Copiar comparación"
+
+msgid "Select a second recording to compare."
+msgstr "Selecciona otra grabación para comparar."
+
+msgid "The baseline recording could not be read."
+msgstr "No se pudo leer la grabación de referencia."
+
+msgid "Metric"
+msgstr "Indicador"
+
+msgid "Change (B − A)"
+msgstr "Diferencia (B − A)"
+
+msgid "Duration (s)"
+msgstr "Duración (s)"
+
+msgid "Complete rotations"
+msgstr "Rotaciones completas"
+
+msgid "Mean rotation (s)"
+msgstr "Duración media de la rotación (s)"
+
+msgid "Median rotation (s)"
+msgstr "Mediana de la rotación (s)"
+
+msgid "Total switch time (s)"
+msgstr "Tiempo total de cambio (s)"
+
+msgid "Mean switch time (s)"
+msgstr "Tiempo medio de cambio (s)"
+
+msgid "Automated F time (s, estimated)"
+msgstr "Tiempo estimado de F automática (s)"
+
+msgid "Warnings / errors"
+msgstr "Avisos y errores"
+
+msgid "On field · {name}"
+msgstr "En campo · {name}"
+
+msgid "{seconds} s / {count} entries"
+msgstr "{seconds} s / {count} entradas"
+
+msgid "{count} switches · {total:.2f} s total · {average:.2f} s average"
+msgstr "{count} cambios · {total:.2f} s en total · {average:.2f} s de media"
+
+msgid "Slowest switches"
+msgstr "Cambios más lentos"
+
+msgid ""
+"{time:.1f} s · {before} → {after} · {duration:.2f} s · {presses} presses"
+msgstr ""
+"{time:.1f} s · {before} → {after} · {duration:.2f} s · {presses} pulsaciones"
+
+msgid "Automated F · {count} presses · about {seconds:.2f} s"
+msgstr "F automática · {count} pulsaciones · unos {seconds:.2f} s"
+
+msgid "During switches · {count} presses · about {seconds:.2f} s"
+msgstr "Durante los cambios · {count} pulsaciones · unos {seconds:.2f} s"
+
+msgid "Warnings {warnings} · Errors {errors}"
+msgstr "Avisos {warnings} · Errores {errors}"
+
+msgid "Unknown"
+msgstr "Desconocido"
+
+msgid "Rotation anchor"
+msgstr "Inicio de la rotación"
+
+msgid "team changed"
+msgstr "El equipo ha cambiado"
+
+msgid "current char none"
+msgstr "No se reconoció al personaje en campo"

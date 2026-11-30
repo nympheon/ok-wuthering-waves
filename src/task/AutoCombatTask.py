@@ -3,17 +3,21 @@ import time
 from ok import TriggerTask, Logger, TaskDisabledException
 from src.char.CharFactory import char_names
 from src.coco.f_key_start import F_DELAY_KEY, F_DELAY_MAX, F_GRACE_KEY, F_GRACE_MAX, F_START_KEY, FKeyStart
+from src.coco.team_refresh import TeamChangedException, TeamRefresh
 from src.scene.WWScene import WWScene
 from src.task.BaseCombatTask import BaseCombatTask, NotInCombatException, CharDeadException
 from src.task.task_icons import task_icon
 
 logger = Logger.get_logger(__name__)
+TEAM_CHANGED = 'team changed'
+CURRENT_CHAR_MISSING = 'current char none'
 
 
 class AutoCombatTask(BaseCombatTask, TriggerTask):
     owns_switch_healer_config = True
     _reset_combat_on_run = False
     _f_key_start = None
+    _team_refresh = None
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -88,7 +92,9 @@ class AutoCombatTask(BaseCombatTask, TriggerTask):
 
     def do_reset_to_false(self):
         if self._f_key_start is not None:
-            self._f_key_start.reset()
+            keep_pending_f = self._team_refresh is not None and self.out_of_combat_reason in (
+                TEAM_CHANGED, CURRENT_CHAR_MISSING)
+            self._f_key_start.reset(keep_pending_press=keep_pending_f)
         return super().do_reset_to_false()
 
     def combat_end(self):
@@ -107,9 +113,23 @@ class AutoCombatTask(BaseCombatTask, TriggerTask):
 
     def reset_auto_combat(self, reason):
         self._reset_combat_on_run = False
-        self.reset_to_false(reason)
-        self.chars = [None, None, None]
-        self.freeze_durations = []
+        self.reset_combat_state(reason)
+
+    def sleep_check(self):
+        if self._team_refresh is not None:
+            self._team_refresh.check(self)
+        return super().sleep_check()
+
+    def check_combat(self):
+        if self._team_refresh is not None:
+            self._team_refresh.check(self)
+        return super().check_combat()
+
+    def next_frame(self):
+        frame = super().next_frame()
+        if self._team_refresh is not None and frame is not None and not self.in_sleep_check:
+            self._team_refresh.check(self)
+        return frame
 
     def warm_up_char_features(self):
         if self.char_features_warmed_up:
@@ -143,19 +163,35 @@ class AutoCombatTask(BaseCombatTask, TriggerTask):
             self.use_liberation = True
         combat_start = time.time()
         switched_to_healer = False
+        refresh = TeamRefresh()
         while self.in_combat():
             ret = True
+            self._team_refresh = refresh
             try:
-                if not switched_to_healer:
+                refresh.check(self)
+                current_char = self.get_current_char()
+                if current_char is not None and not switched_to_healer:
                     self.switch_healer()
                     switched_to_healer = True
-                self.get_current_char().perform()
+                    current_char = self.get_current_char()
+                if current_char is None:
+                    logger.warning('无法识别上场角色，重新加载队伍')
+                    self.reset_auto_combat(CURRENT_CHAR_MISSING)
+                    return ret
+                current_char.perform()
+            except TeamChangedException as e:
+                logger.info(f'战斗中队伍已更换，重新识别角色：{e}')
+                # Old-team combat_end callbacks can send switch keys to the new party.
+                self.reset_auto_combat(TEAM_CHANGED)
+                return ret
             except CharDeadException:
                 self.log_error(self.tr('Characters dead'), notify=True)
                 break
             except NotInCombatException as e:
                 logger.info(f'自动战斗已退出，战斗持续 {int(time.time() - combat_start)} 秒，原因：{e}')
                 break
+            finally:
+                self._team_refresh = None
         if ret:
             self.combat_end()
             self.switch_healer()

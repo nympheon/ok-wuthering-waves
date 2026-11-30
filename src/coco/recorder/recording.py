@@ -65,6 +65,28 @@ def party_snapshot(task):
     return members
 
 
+def _team_code_snapshot(task, members):
+    from src.char.CustomCharLoader import TEAM_MANIFEST_FILE, get_custom_team_folder, is_team_char_class
+
+    # Only a loaded team implementation identifies a matched team code. Character defaults
+    # and manual-only recordings have no team-code version to report.
+    if len(members) != 3 or not any(is_team_char_class(type(char))
+                                    for char in task.chars if char is not None):
+        return {}
+
+    team = [member['class'] for member in members]
+    if len(set(team)) != 3:
+        return {}
+    folder = get_custom_team_folder(team)
+    try:
+        manifest = json.loads((folder / TEAM_MANIFEST_FILE).read_text(encoding='utf-8'))
+    except (OSError, UnicodeError, ValueError):
+        return {}
+    if not isinstance(manifest, dict):
+        return {}
+    return {'team_dir': manifest.get('name') or folder.name, 'team_ver': manifest.get('version') or ''}
+
+
 def _game_frame(image):
     # ok-script frames are BGR; a few Windows capture paths expose BGRA.
     if image.ndim == 2:
@@ -100,6 +122,8 @@ class Recording:
         self.header = {'kind': 'start', 't': 0, 'format': 1, 'date': wall.isoformat(),
                        'mode': mode, 'task': task_name, 'team': party_snapshot(task),
                        'media': settings['media'], 'quality': settings['quality']}
+        if mode == 'Automatic':
+            self.header.update(_team_code_snapshot(task, self.header['team']))
         self.events = deque(maxlen=4000)
         self.recent_logs = deque(maxlen=60)
         self.recent_field = deque(maxlen=120)

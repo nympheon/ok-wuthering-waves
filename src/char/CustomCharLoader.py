@@ -58,6 +58,11 @@ def get_team_key(team):
     return "__".join(normalize_team(team))
 
 
+def is_team_char_class(cls, team=None):
+    prefix = f"ok_ww_team_{get_team_key(team)}_" if team is not None else "ok_ww_team_"
+    return cls.__module__.startswith(prefix)
+
+
 def get_custom_team_root(create=False):
     folder = Path(Config.config_folder) / CUSTOM_TEAM_FOLDER
     if create:

@@ -13,6 +13,16 @@ FRAME_NAME = re.compile(r'frame_\d+\.jpg')
 CROP_NAME = re.compile(r'read_\d+\.png')
 
 
+def read_header(folder):
+    """Read just the first JSONL line when populating the list of comparison candidates."""
+    try:
+        with (folder / 'events.jsonl').open(encoding='utf-8') as handle:
+            header = json.loads(handle.readline())
+    except (OSError, ValueError):
+        return {}
+    return header if isinstance(header, dict) and header.get('kind') == 'start' else {}
+
+
 def read_recording(folder):
     header, end, events = {}, None, []
     with (folder / 'events.jsonl').open(encoding='utf-8') as handle:

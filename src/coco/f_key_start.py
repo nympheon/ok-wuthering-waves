@@ -66,12 +66,13 @@ class FKeyStart:
         self.injected_f_down = False
         self.injected_f_until = 0.0
 
-    def reset(self):
+    def reset(self, *, keep_pending_press=False):
         self.armed = False
-        self.consumed_until = time.monotonic()
+        if not keep_pending_press:
+            self.consumed_until = time.monotonic()
+            self.absorb_seen_at = float('-inf')
         self.grace_started = None
         self.prompt = None
-        self.absorb_seen_at = float('-inf')
 
     def _on_key_event(self, message, event):
         # PostMessage never reaches this hook. SendInput and pynput mark their

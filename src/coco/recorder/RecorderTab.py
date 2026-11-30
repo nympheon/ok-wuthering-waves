@@ -6,17 +6,18 @@ from time import monotonic
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QImage, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QHeaderView, QHBoxLayout, QLabel,
-                               QSlider, QTableView, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QHeaderView, QHBoxLayout, QLabel,
+                               QSlider, QTableView, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from ok import og
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.labels import Label
 from ok.ui.qt.widget.CustomTab import CustomTab
 
+from .diagnostics import analyze_run, comparison_rows, diagnostic_text, team_names
 from .hooks import recorder_for
 from .recording import recordings, run_directory
-from .replay import CROP_NAME, ReplayMedia, local_image, read_recording
+from .replay import CROP_NAME, ReplayMedia, local_image, read_header, read_recording
 
 
 LANES = (('field', 'On field'), ('input', 'Inputs'), ('action', 'Actions'), ('read', 'Recognition'), ('log', 'Logs'))
@@ -31,6 +32,18 @@ def tr(text):
 
 def clock(seconds):
     return f'{int(seconds) // 60:02d}:{seconds % 60:06.3f}'
+
+
+def recording_label(folder):
+    return datetime.strptime(folder.name, '%Y%m%d_%H%M%S_%f').strftime('%Y-%m-%d %H:%M:%S.%f')[:-3]
+
+
+def comparison_label(folder, header, report, tr):
+    items = [recording_label(folder), ' / '.join(map(tr, report.names.values())), header.get('team_dir')]
+    if version := header.get('team_ver'):
+        items.append(f'v{version}')
+    items.extend((f'{report.duration:.2f} s', tr(report.reason) if report.reason else tr('Recording or interrupted')))
+    return '  ·  '.join(str(item) for item in items if item)
 
 
 def slot_name(team, slot):
@@ -263,6 +276,13 @@ class AxisRecorderTab(CustomTab):
         self.team = {}
         self.duration = self.position = 0.0
         self.selected_event = None
+        self.paths = []
+        self.headers = {}
+        self.report = None
+        self.baseline_override = None
+        self.baseline_cache = None
+        self.comparison_stamp = None
+        self.comparison_text = ''
         self._play_origin = 0.0
         self._last_tick = 0.0
 
@@ -338,13 +358,16 @@ class AxisRecorderTab(CustomTab):
         playback.addWidget(self.position_text)
         self.addLayout(playback)
 
+        self.pages = QTabWidget()
+        event_page = QWidget()
+        event_layout = QVBoxLayout(event_page)
         self.event_filter = QComboBox()
         self.event_filter.setAccessibleName(self.tr('Event type'))
         self.event_filter.addItem(self.tr('All events'), None)
         for kind, text in KINDS.items():
             self.event_filter.addItem(self.tr(text), kind)
         self.event_filter.currentIndexChanged.connect(self._update_events)
-        self.add_widget(self.event_filter, 0, Qt.AlignmentFlag.AlignLeft)
+        event_layout.addWidget(self.event_filter, 0, Qt.AlignmentFlag.AlignLeft)
         self.model = EventModel(self)
         self.table = QTableView()
         self.table.setMinimumHeight(220)
@@ -356,7 +379,41 @@ class AxisRecorderTab(CustomTab):
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.selectionModel().currentRowChanged.connect(self._event_row)
-        self.add_widget(self.table)
+        event_layout.addWidget(self.table)
+        self.pages.addTab(event_page, self.tr('Events'))
+
+        compare_page = QWidget()
+        compare_layout = QVBoxLayout(compare_page)
+        compare_bar = QHBoxLayout()
+        compare_bar.addWidget(QLabel(self.tr('Baseline (A)')))
+        self.baseline = QComboBox()
+        self.baseline.setAccessibleName(self.tr('Baseline (A)'))
+        self.baseline.currentIndexChanged.connect(self._choose_baseline)
+        compare_bar.addWidget(self.baseline, 1)
+        refresh_compare = Button(self.tr('Refresh comparison'), 'refresh')
+        refresh_compare.clicked.connect(self._refresh_comparison)
+        compare_bar.addWidget(refresh_compare)
+        self.copy_compare = Button(self.tr('Copy comparison'))
+        self.copy_compare.setEnabled(False)
+        self.copy_compare.clicked.connect(lambda: QApplication.clipboard().setText(self.comparison_text))
+        compare_bar.addWidget(self.copy_compare)
+        compare_layout.addLayout(compare_bar)
+        self.compare_hint = Label('', 'secondary', word_wrap=True)
+        self.compare_hint.setTextFormat(Qt.TextFormat.PlainText)
+        compare_layout.addWidget(self.compare_hint)
+        self.compare_table = QTableWidget(0, 4)
+        self.compare_columns = [self.tr('Metric'), self.tr('Baseline (A)'), self.tr('Current (B)'),
+                                self.tr('Change (B − A)')]
+        self.compare_table.setHorizontalHeaderLabels(self.compare_columns)
+        self.compare_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.compare_table.verticalHeader().hide()
+        self.compare_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.compare_table.horizontalHeader().setStretchLastSection(True)
+        self.compare_table.setMinimumHeight(260)
+        compare_layout.addWidget(self.compare_table)
+        self.pages.addTab(compare_page, self.tr('Compare recordings'))
+        self.pages.currentChanged.connect(self._update_comparison)
+        self.add_widget(self.pages)
 
         self.player = QTimer(self)
         self.player.setInterval(33)
@@ -383,14 +440,15 @@ class AxisRecorderTab(CustomTab):
             paths = recordings(self.root)
         except OSError:
             paths = []
+        self.paths = paths
+        self.headers = {path: self.headers[path] for path in paths if path in self.headers}
         selected = self.run_picker.currentData()
         existing = [self.run_picker.itemData(i) for i in range(self.run_picker.count())]
         if existing != paths:
             self.run_picker.blockSignals(True)
             self.run_picker.clear()
             for path in paths:
-                label = datetime.strptime(path.name, '%Y%m%d_%H%M%S_%f').strftime('%Y-%m-%d %H:%M:%S.%f')[:-3]
-                self.run_picker.addItem(label, path)
+                self.run_picker.addItem(recording_label(path), path)
             self.run_picker.setCurrentIndex(paths.index(selected) if selected in paths else (0 if paths else -1))
             self.run_picker.blockSignals(False)
         self._load()
@@ -401,25 +459,34 @@ class AxisRecorderTab(CustomTab):
             if self.folder is not None:
                 self._reset()
             self.status.setText(self.tr('No local recordings. Enable Combat Axis Recorder in Tasks to record a battle.'))
+            self._fill_baselines()
             self._update_buttons()
             return
         try:
             stamp = (folder / 'events.jsonl').stat().st_mtime_ns
             if self.folder == folder and self.file_stamp == stamp:
+                self._fill_baselines()
                 return
             header, end, events = read_recording(folder)
         except (OSError, UnicodeError):
+            self._reset()
             self.status.setText(self.tr('The selected recording could not be read.'))
+            self._fill_baselines()
+            self._update_buttons()
             return
         if folder != self.folder:
             self._reset()
         elif self.media is not None:
             self.media.close()
         self.folder, self.file_stamp = folder, stamp
+        if header:
+            self.headers[folder] = header
+        self.report = analyze_run(header, end, events)
+        self.status.setToolTip(diagnostic_text(self.report, self.tr))
         self.media = ReplayMedia(folder, events, end is not None)
         self.events = [event for event in events if event.get('kind') in KINDS]
-        self.team = {member['slot']: self.tr(member['name']) for member in header.get('team', ())}
-        self.duration = end['t'] if end else (events[-1]['t'] if events else 0.0)
+        self.team = {slot: self.tr(name) for slot, name in self.report.names.items()}
+        self.duration = self.report.duration
         caption = [self.tr(header.get('mode', '')), self.tr(header.get('task', '')), ' · '.join(self.team.values()),
                    self.tr(end.get('reason', '')) if end else self.tr('Recording or interrupted')]
         if end and (dropped := end.get('dropped_frames')):
@@ -432,12 +499,15 @@ class AxisRecorderTab(CustomTab):
         self._update_events()
         self._seek(self.position)
         self._update_buttons()
+        self._fill_baselines()
 
     def _reset(self):
         self._pause()
         if self.media is not None:
             self.media.close()
         self.folder, self.file_stamp, self.media = None, None, None
+        self.report = self.baseline_override = self.comparison_stamp = None
+        self.status.setToolTip('')
         self.events, self.team = [], {}
         self.duration = self.position = 0.0
         self.selected_event = None
@@ -445,6 +515,100 @@ class AxisRecorderTab(CustomTab):
         self.slider.setRange(0, 0)
         self._update_events()
         self._seek(0)
+
+    def _fill_baselines(self):
+        # Rebuild after choosing B, also when new runs appear while B stays selected (coco-ww ceec915).
+        candidates = [path for path in self.paths if path != self.folder] if self.folder else []
+        names = self.report.names.values() if self.report else ()
+        team = sorted(names)
+        same_team = []
+        labels = []
+        for path in candidates:
+            header = self.headers.get(path)
+            if header is None:
+                header = read_header(path)
+                if header:
+                    self.headers[path] = header
+            members = team_names(header).values()
+            if team and sorted(members) == team:
+                same_team.append(path)
+            label = recording_label(path)
+            if members:
+                label += '  ·  ' + ' / '.join(map(self.tr, members))
+            labels.append((path, label))
+
+        # Prefer the closest older same-team run even when reviewing a run from the middle of the list.
+        previous = next((path for path in same_team if path < self.folder), None)
+        if self.baseline_override not in candidates:
+            self.baseline_override = None
+        selected = self.baseline_override or previous or next(iter(same_team or candidates), None)
+        existing = [(self.baseline.itemData(i), self.baseline.itemText(i)) for i in range(self.baseline.count())]
+        self.baseline.blockSignals(True)
+        if existing != labels:
+            self.baseline.clear()
+            for path, label in labels:
+                self.baseline.addItem(label, path)
+        self.baseline.setCurrentIndex(candidates.index(selected) if selected else -1)
+        self.baseline.blockSignals(False)
+        self._update_comparison()
+
+    def _choose_baseline(self, _index):
+        self.baseline_override = self.baseline.currentData()
+        self._update_comparison()
+
+    def _refresh_comparison(self):
+        self.baseline_cache = self.comparison_stamp = None
+        self.file_stamp = None
+        self.refresh()
+
+    def _baseline_report(self, folder, stamp):
+        if self.baseline_cache and self.baseline_cache[:2] == (folder, stamp):
+            return self.baseline_cache[2:]
+        header, end, events = read_recording(folder)
+        report = analyze_run(header, end, events)
+        self.baseline_cache = folder, stamp, header, report
+        return header, report
+
+    def _update_comparison(self, _index=None):
+        if self.pages.currentIndex() != 1:
+            return
+        baseline = self.baseline.currentData()
+        message = self.tr('Select a second recording to compare.')
+        if baseline and self.report:
+            try:
+                baseline_stamp = (baseline / 'events.jsonl').stat().st_mtime_ns
+                stamp = self.folder, self.file_stamp, baseline, baseline_stamp
+                if self.comparison_stamp == stamp:
+                    return
+                header, a = self._baseline_report(baseline, baseline_stamp)
+            except (OSError, UnicodeError):
+                message = self.tr('The baseline recording could not be read.')
+            else:
+                label_a = comparison_label(baseline, header, a, self.tr)
+                label_b = comparison_label(self.folder, self.headers.get(self.folder, {}), self.report, self.tr)
+                lines = [f'{self.compare_columns[1]}  ·  {label_a}', f'{self.compare_columns[2]}  ·  {label_b}']
+                self.compare_hint.setText('\n'.join(lines))
+                rows = comparison_rows(a, self.report, self.tr)
+                lower_better = {self.tr('Mean rotation (s)'), self.tr('Median rotation (s)'),
+                                self.tr('Total switch time (s)'), self.tr('Mean switch time (s)'),
+                                self.tr('Automated F time (s, estimated)'), self.tr('Warnings / errors')}
+                self.compare_table.setRowCount(len(rows))
+                for row, values in enumerate(rows):
+                    for column, value in enumerate(values):
+                        item = QTableWidgetItem(value)
+                        if column == 3 and values[0] in lower_better and value != '—' and float(value):
+                            item.setForeground(QColor('#32926a' if float(value) < 0 else '#c45c46'))
+                        self.compare_table.setItem(row, column, item)
+                self.comparison_text = '\n'.join([*lines, '', '\t'.join(self.compare_columns),
+                                                  *('\t'.join(row) for row in rows)])
+                self.copy_compare.setEnabled(True)
+                self.comparison_stamp = stamp
+                return
+        self.compare_table.setRowCount(0)
+        self.comparison_stamp = None
+        self.comparison_text = ''
+        self.copy_compare.setEnabled(False)
+        self.compare_hint.setText(message)
 
     def _update_events(self, _index=None):
         kind = self.event_filter.currentData()

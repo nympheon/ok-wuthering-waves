@@ -2836,3 +2836,91 @@ msgstr "音骸ボックスによるデイリー補完に失敗しました。デ
 #: src/task/DailyTask.py
 msgid "Could not return to the open world after the Echo box step: {error}"
 msgstr "音骸ボックスの操作後にフィールドへ戻れませんでした：{error}"
+
+msgid "Compare recordings"
+msgstr "戦闘記録を比較"
+
+msgid "Baseline (A)"
+msgstr "基準の記録（A）"
+
+msgid "Current (B)"
+msgstr "現在の記録（B）"
+
+msgid "Refresh comparison"
+msgstr "比較を更新"
+
+msgid "Copy comparison"
+msgstr "比較結果をコピー"
+
+msgid "Select a second recording to compare."
+msgstr "比較する別の記録を選択してください。"
+
+msgid "The baseline recording could not be read."
+msgstr "基準の記録を読み込めませんでした。"
+
+msgid "Metric"
+msgstr "指標"
+
+msgid "Change (B − A)"
+msgstr "差分（B − A）"
+
+msgid "Duration (s)"
+msgstr "合計時間（秒）"
+
+msgid "Complete rotations"
+msgstr "完了したローテーション数"
+
+msgid "Mean rotation (s)"
+msgstr "平均ローテーション時間（秒）"
+
+msgid "Median rotation (s)"
+msgstr "ローテーション時間の中央値（秒）"
+
+msgid "Total switch time (s)"
+msgstr "キャラ交代の合計時間（秒）"
+
+msgid "Mean switch time (s)"
+msgstr "キャラ交代の平均時間（秒）"
+
+msgid "Automated F time (s, estimated)"
+msgstr "自動 F の推定時間（秒）"
+
+msgid "Warnings / errors"
+msgstr "警告・エラー"
+
+msgid "On field · {name}"
+msgstr "出場 · {name}"
+
+msgid "{seconds} s / {count} entries"
+msgstr "{seconds} 秒 / 出場 {count} 回"
+
+msgid "{count} switches · {total:.2f} s total · {average:.2f} s average"
+msgstr "交代 {count} 回 · 合計 {total:.2f} 秒 · 平均 {average:.2f} 秒"
+
+msgid "Slowest switches"
+msgstr "時間のかかった交代"
+
+msgid ""
+"{time:.1f} s · {before} → {after} · {duration:.2f} s · {presses} presses"
+msgstr "{time:.1f} 秒 · {before} → {after} · {duration:.2f} 秒 · 入力 {presses} 回"
+
+msgid "Automated F · {count} presses · about {seconds:.2f} s"
+msgstr "自動 F · 入力 {count} 回 · 約 {seconds:.2f} 秒"
+
+msgid "During switches · {count} presses · about {seconds:.2f} s"
+msgstr "交代中 · 入力 {count} 回 · 約 {seconds:.2f} 秒"
+
+msgid "Warnings {warnings} · Errors {errors}"
+msgstr "警告 {warnings} 件 · エラー {errors} 件"
+
+msgid "Unknown"
+msgstr "不明"
+
+msgid "Rotation anchor"
+msgstr "ローテーションの起点"
+
+msgid "team changed"
+msgstr "チーム編成が変わりました"
+
+msgid "current char none"
+msgstr "出場中のキャラを認識できませんでした"

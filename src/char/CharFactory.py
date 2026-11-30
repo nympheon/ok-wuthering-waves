@@ -58,7 +58,7 @@ from src.char.Youhu import Youhu
 from src.char.Yuanwu import Yuanwu
 from src.char.Zani import Zani
 from src.char.Zhezhi import Zhezhi
-from src.char.CustomCharLoader import get_custom_team_folder, load_team_char_class, normalize_team
+from src.char.CustomCharLoader import get_custom_team_folder, is_team_char_class, load_team_char_class, normalize_team
 from src.coco.characters.base import CocoCharacter
 from src.coco.characters.defaults import resolve_default_class, source_preferences
 
@@ -187,42 +187,34 @@ def _apply_char_config(task, char, info):
     return char
 
 
-def _find_registered_char(task, box, info):
+def _find_registered_char(task, box, info, threshold=0.6):
     template_names = info['template_names']
     if len(template_names) == 1:
-        return task.find_one(template_names[0], box=box, threshold=0.6)
-    return task.find_best_match_in_box(box, template_names, threshold=0.6)
+        return task.find_one(template_names[0], box=box, threshold=threshold)
+    return task.find_best_match_in_box(box, template_names, threshold=threshold)
 
 
 def get_char_by_pos(task, box, index, old_char):
     highest_confidence = 0
     info = None
     name = "unknown"
-    char = None
+    match = None
     if old_char and old_char.confidence > 0.92 and old_char.char_name in char_names:
         info = char_dict.get(old_char.char_name)
-        char = _find_registered_char(task, box, info)
-        if char:
-            cls = info.get('cls')
-            if not isinstance(old_char, cls):
-                return _apply_char_config(task, cls(task, index, char_name=info['canonical_name'],
-                                                    confidence=char.confidence,
-                                                    ring_index=info.get('ring_index', -1),
-                                                    char_type=_get_char_type(task, info),
-                                                    buff_time=_get_buff_time(task, info)), info)
-            _apply_char_config(task, old_char, info)
-            return old_char
-    if not char:
-        char = task.find_best_match_in_box(box, char_names, threshold=0.6)
-        if char:
-            info = char_dict.get(char.name)
-            name = char.name
-            cls = info.get('cls')
-            return _apply_char_config(task, cls(task, index, char_name=info['canonical_name'],
-                                                confidence=char.confidence,
-                                                ring_index=info.get('ring_index', -1),
-                                                char_type=_get_char_type(task, info),
-                                                buff_time=_get_buff_time(task, info)), info)
+        match = _find_registered_char(task, box, info, threshold=0.85)
+    if not match:
+        match = task.find_best_match_in_box(box, char_names, threshold=0.6)
+    if match:
+        info = char_dict[match.name]
+        cls = info['cls']
+        if (old_char and old_char.char_name == info['canonical_name']
+                and (isinstance(old_char, cls) or is_team_char_class(type(old_char)))):
+            return _apply_char_config(task, old_char, info)
+        return _apply_char_config(task, cls(task, index, char_name=info['canonical_name'],
+                                            confidence=match.confidence,
+                                            ring_index=info.get('ring_index', -1),
+                                            char_type=_get_char_type(task, info),
+                                            buff_time=_get_buff_time(task, info)), info)
     task.log_info(task.tr('could not find char {index} {info} {highest_confidence}').format(index=index, info=info, highest_confidence=highest_confidence))
     if old_char:
         return old_char
@@ -234,6 +226,7 @@ def get_char_by_pos(task, box, index, old_char):
 def apply_team_char_classes(task, chars):
     """Resolve a saved team's active code, or the fallback for each recognized character."""
     infos = [char_dict.get(char.char_name) if char is not None else None for char in chars]
+    recognized_team = None
     team = None
     if len(chars) == 3 and all(infos):
         builtin_classes = [info['cls'] for info in infos]
@@ -262,13 +255,15 @@ def apply_team_char_classes(task, chars):
             char_type=char.char_type,
             buff_time=char.buff_time,
         )
-        if isinstance(char, CocoCharacter) or isinstance(replacement, CocoCharacter):
+        from_same_team = recognized_team is not None and is_team_char_class(type(char), recognized_team)
+        reloading_team_code = from_same_team and is_team_char_class(desired_cls, recognized_team)
+        if not reloading_team_code and (isinstance(char, CocoCharacter) or isinstance(replacement, CocoCharacter)):
             replacement.last_switch_time = char.last_switch_time
             replacement.last_switch_in_time = char.last_switch_in_time
             replacement.last_buff_time = char.last_buff_time
-            replacement.is_current_char = char.is_current_char
-        else:
+        elif type(char) is builtin_cls or from_same_team:
             replacement.__dict__.update(char.__dict__)
+        replacement.is_current_char = char.is_current_char
         chars[index] = _apply_char_config(task, replacement, info)
     return chars
 
