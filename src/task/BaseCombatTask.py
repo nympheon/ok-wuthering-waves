@@ -170,16 +170,31 @@ class BaseCombatTask(CombatCheck):
         cd_x = self._cd_ocr_relative_x
         texts = self.ocr(cd_x(0.82), 0.86, cd_x(0.97), 0.93,
                          frame_processor=isolate_white_text_to_black, match=cd_regex)
-        for text in texts:
-            cd = convert_cd(text)
-            if text.x < self.width_of_screen(cd_x(0.86)):
-                cds['resonance'] = cd
-            elif text.x > self.width_of_screen(cd_x(0.91)):
-                cds['liberation'] = cd
-            else:
-                cds['echo'] = cd
+        if texts:
+            slots = {name: self.get_box_by_name(f'box_{name}') for name in ('resonance', 'echo', 'liberation')}
+            ambiguous = set()
+            resolved = set()
+            for text in texts:
+                overlaps = [name for name, box in slots.items()
+                            if text.x < box.x + box.width and text.x + text.width > box.x]
+                if len(overlaps) == 1:
+                    name = overlaps[0]
+                    cds[name] = convert_cd(text)
+                    resolved.add(name)
+                elif len(overlaps) > 1:
+                    ambiguous.update(overlaps)
+            # Liberation flashes can merge all three skills into one OCR box.
+            # Read only the affected slots which lack their own number.
+            for name in slots:
+                if name in ambiguous and name not in resolved:
+                    cds[name] = self.read_skill_cd(name)
         self.scene.cd_refreshed = True
         self.log_debug(f'技能冷却信息已刷新：{cds}，距记录时间 {time.time() - cds["time"]} 秒')
+
+    def read_skill_cd(self, name):
+        box = self.get_box_by_name(f'box_{name}')
+        texts = self.ocr(box=box, frame=self.frame, frame_processor=isolate_white_text_to_black, match=cd_regex)
+        return max((convert_cd(text) for text in texts), default=0.0)
 
     def _cd_ocr_relative_x(self, x):
         """Translate a 16:9 HUD x-coordinate to the current screen width.
@@ -390,27 +405,31 @@ class BaseCombatTask(CombatCheck):
     def check_abyss_start(self, has_f):
         now = time.monotonic()
         last_seen = self.scene.abyss_start_seen_at
-        if not has_f:
-            if last_seen is None or now - last_seen >= 5:
-                self.scene.reset_abyss_start()
-                return False
+        if has_f:
+            marker = self.find_abyss_start_marker(box=None)
+            self.scene.abyss_start_seen_at = time.monotonic() if marker else None
+            self.scene.abyss_f_disappeared_at = None
+            # Leave room for the taller tower template and the marker's motion.
+            self.scene.abyss_start_marker_box = marker.scale(2) if marker else None
+            return False
+        if last_seen is None or now - last_seen >= 5:
+            self.scene.reset_abyss_start()
+            return False
+        box = self.scene.abyss_start_marker_box
+        if box is not None:
             if self.scene.abyss_f_disappeared_at is None:
                 self.scene.abyss_f_disappeared_at = now
             elif now - self.scene.abyss_f_disappeared_at > 0.5:
                 self.scene.reset_abyss_start()
                 return False
-        marker = self.find_abyss_start_marker(box=None if has_f else self.scene.abyss_start_marker_box)
-        if has_f:
-            self.scene.abyss_start_seen_at = time.monotonic() if marker else None
-            self.scene.abyss_f_disappeared_at = None
-            # Keep some margin for the marker's motion while it fades out.
-            self.scene.abyss_start_marker_box = marker.scale(1.5) if marker else None
-            return False
-        if marker:
-            # F can disappear slightly before the start marker fades out.
+            if self.find_abyss_start_marker(box=box):
+                return False
+            self.scene.abyss_start_marker_box = None
+        # Walking away also hides both cues. Allow the challenge HUD to appear.
+        if not self.in_team()[0] or not ((self.get_abyss_remaining_time() or 0) > 0 or self.has_health_bar()):
             return False
         self.scene.reset_abyss_start()
-        if not self.in_team()[0] or not self.load_chars():
+        if not self.load_chars():
             return False
         self.log_info(self.tr('Abyss start prompt disappeared, force enter combat'))
         return self.force_abyss_combat(started_at=last_seen)
@@ -1164,8 +1183,11 @@ class BaseCombatTask(CombatCheck):
                         translated_name = self.tr(official_name) if self._app is not None else official_name
                         translated_names.append(translated_name)
                 self.info_set('Chars', ', '.join(translated_names))
+                message = (self.tr('loaded chars success {c} {confidence}') if self._app is not None
+                           else 'loaded chars success {c} {confidence}')
                 for c in self.chars:
-                    self.log_info(self.tr('loaded chars success {c} {confidence}').format(c=c, confidence=c.confidence))
+                    if c is not None:
+                        self.log_info(message.format(c=c, confidence=c.confidence))
             return True
 
     @staticmethod

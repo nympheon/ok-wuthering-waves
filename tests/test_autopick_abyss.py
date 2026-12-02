@@ -20,8 +20,11 @@ class AutoPickAbyssTest(unittest.TestCase):
         self.marker = Box(500, 400, 80, 60, name='abyss_tower_start_marker')
         self.combat.find_abyss_start_marker = Mock(return_value=self.marker)
         self.combat.load_chars = Mock(return_value=True)
+        self.combat.get_abyss_remaining_time = Mock(return_value=119.9)
+        self.combat.has_health_bar = Mock(return_value=False)
         self.combat.in_team = Mock(return_value=(True, 0, 3))
         self.combat.log_info = Mock()
+        self.combat.tr = str
         self.pick.get_task_by_class = Mock(return_value=self.combat)
         self.clock = patch('src.task.BaseCombatTask.time.monotonic', return_value=100)
         self.now = self.clock.start()
@@ -49,6 +52,22 @@ class AutoPickAbyssTest(unittest.TestCase):
         self.assertFalse(self.combat._in_combat)
         self.assertTrue(self.observe(100.7, False, False))
         self.assertEqual(self.combat._abyss_force_combat_until, 105)
+
+    def test_walking_away_cannot_start_combat(self):
+        self.combat.get_abyss_remaining_time.return_value = None
+        self.observe(100, True, True)
+        self.assertFalse(self.observe(100.2, False, False))
+        self.assertFalse(self.observe(101, False, False))
+        self.combat.load_chars.assert_not_called()
+        self.assertFalse(self.combat._in_combat)
+        self.combat.has_health_bar.return_value = True
+        self.assertTrue(self.observe(101.2, False, False))
+
+    def test_timer_can_appear_after_the_marker_fades(self):
+        self.combat.get_abyss_remaining_time.side_effect = [None, 119.5]
+        self.observe(100, True, True)
+        self.assertFalse(self.observe(100.1, False, False))
+        self.assertTrue(self.observe(100.9, False, False))
 
     def test_late_disappearance_does_not_force_combat(self):
         self.observe(100, True, True)
@@ -122,8 +141,10 @@ class AutoPickAbyssTest(unittest.TestCase):
         other.scene = self.pick.scene
         other.find_abyss_start_marker = Mock(return_value=False)
         other.in_team = Mock(return_value=(True, 0, 3))
+        other.get_abyss_remaining_time = Mock(return_value=119.9)
         other.load_chars = Mock(return_value=True)
         other.log_info = Mock()
+        other.tr = str
         self.now.return_value = 100.2
         self.assertTrue(other.check_abyss_start(False))
         self.assertTrue(other._in_combat)
@@ -137,7 +158,7 @@ class AutoPickAbyssTest(unittest.TestCase):
         self.observe(100.1, False, True)
         region = self.combat.find_abyss_start_marker.call_args.kwargs['box']
         self.assertEqual(region.center(), self.marker.center())
-        self.assertEqual((region.width, region.height), (120, 90))
+        self.assertEqual((region.width, region.height), (160, 120))
         self.observe(100.2, False, False)
         self.combat.find_abyss_start_marker.assert_called_with(box=region)
         self.assertIsNone(self.pick.scene.abyss_start_marker_box)

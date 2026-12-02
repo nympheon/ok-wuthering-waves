@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from config import config
 from ok.test.TaskTestCase import TaskTestCase
@@ -51,6 +52,24 @@ class TestCD(TaskTestCase):
         for image, expected in cases.items():
             with self.subTest(image=image):
                 self.assert_cd_values(image, expected)
+
+    def test_merged_ocr_box_is_read_per_skill(self):
+        # The row reader can return R's number in a single box spanning E/Q/R.
+        self.task.do_reset_to_false()
+        self.set_image('tests/images/in_combat3.png')
+        self.task.chars = [SimpleNamespace(index=0, is_current_char=True), None, None]
+        e_box = self.task.get_box_by_name('box_resonance')
+        r_box = self.task.get_box_by_name('box_liberation')
+        merged = SimpleNamespace(name='20.0', x=e_box.x, width=r_box.x + r_box.width - e_box.x)
+        ocr = self.task.ocr
+
+        def merged_row(*args, **kwargs):
+            return ocr(*args, **kwargs) if 'box' in kwargs else [merged]
+
+        with patch.object(self.task, 'ocr', side_effect=merged_row):
+            self.task.refresh_cd()
+        actual = self.task.cds[0]
+        self.assertEqual((actual['resonance'], actual['echo'], actual['liberation']), (1.3, 14.1, 18.0))
 
 
 if __name__ == '__main__':
