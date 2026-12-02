@@ -27,6 +27,7 @@ git ls-remote --exit-code https://github.com/wk321425/coco-ww.git refs/heads/mai
 
 ### 检查基线
 
+- 2026-12-02，官方 `e061da6976ea1fe999922ca3d3b40015d394ade8`（v3.8.19）合入主分支。同步了大世界刷声骸复活续刷、复活弹窗与月卡识别、每日培养目标回退和活跃度读取、多账号登录，以及 `ok-script 3.0.17`。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/069e8f7...e061da6)
 - 2026-11-29，官方 `069e8f71cd1932f6a842e16aafc150b694917004`（v3.8.18 后的 `master`）合入主分支。同步了莉莉、拉海方块、每日活跃度和 Windows 子会话，含 `ok-script 3.0.15b2` 和 `pyappify 1.0.21`。EchoDesk 使用现有源码发布流程，官方打包工作流及发布日志由官方仓库维护。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/cf60eb9...069e8f7)
 - 2026-11-29，已审阅 coco `617e09afe232ddf62c4b854f8869308e791cf807`（v1.0.11）。这个版本的独立功能已按下列记录移植。[coco 增量](https://github.com/wk321425/coco-ww/compare/cd8c76e...617e09a)
 - 2026-11-30，coco 的换队重识别和跑轴复盘更新已移植，后续审阅基线为 `ceec915cb501599945cfa6952b818eba68a687e7`（v1.0.11 后的 `main`）。[本轮增量](https://github.com/wk321425/coco-ww/compare/617e09a...ceec915)

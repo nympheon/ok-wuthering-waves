@@ -3050,3 +3050,7 @@ msgstr "隊伍已更換"
 
 msgid "current char none"
 msgstr "未辨識到上場角色"
+
+#: src/task/DailyTask.py
+msgid "Cultivation Target requires Simplified Chinese; farming Tacet Suppression instead."
+msgstr "培養目標僅支援簡體中文，改為刷無音區。"

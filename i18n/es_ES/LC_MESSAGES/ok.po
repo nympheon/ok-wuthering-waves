@@ -3024,3 +3024,7 @@ msgstr "El equipo ha cambiado"
 
 msgid "current char none"
 msgstr "No se reconoció al personaje en campo"
+
+#: src/task/DailyTask.py
+msgid "Cultivation Target requires Simplified Chinese; farming Tacet Suppression instead."
+msgstr "El Objetivo de mejora requiere chino simplificado; se usará Supresión Tácita en su lugar."

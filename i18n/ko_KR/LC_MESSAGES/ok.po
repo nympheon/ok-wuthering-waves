@@ -2929,3 +2929,7 @@ msgstr "파티가 변경됨"
 
 msgid "current char none"
 msgstr "출전 중인 캐릭터를 인식할 수 없음"
+
+#: src/task/DailyTask.py
+msgid "Cultivation Target requires Simplified Chinese; farming Tacet Suppression instead."
+msgstr "육성 목표는 중국어 간체에서만 지원됩니다. 대신 무음 구역을 파밍합니다."

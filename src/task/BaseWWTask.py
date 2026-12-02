@@ -1011,7 +1011,8 @@ class BaseWWTask(BaseTask):
         self.team_hud = update_team_hud(self.team_hud, visible, frame_at)
 
     def find_monthly_card(self):
-        return self.find_one('monthly_card', threshold=0.65, horizontal_variance=0.05, vertical_variance=0.05)
+        # Mail screens can match this template at scores up to 0.72 (issue #1890).
+        return self.find_one('monthly_card', threshold=0.75, horizontal_variance=0.05, vertical_variance=0.05)
 
     def handle_monthly_card(self):
         monthly_card = self.find_monthly_card()

@@ -2924,3 +2924,7 @@ msgstr "チーム編成が変わりました"
 
 msgid "current char none"
 msgstr "出場中のキャラを認識できませんでした"
+
+#: src/task/DailyTask.py
+msgid "Cultivation Target requires Simplified Chinese; farming Tacet Suppression instead."
+msgstr "育成目標は簡体字中国語のみ対応しています。代わりに無音区を周回します。"
