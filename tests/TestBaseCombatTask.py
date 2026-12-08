@@ -200,5 +200,69 @@ class TestCombatExit(unittest.TestCase):
                 task.find_one.assert_called_with('revive_confirm_hcenter_vcenter', threshold=0.8)
 
 
+class TestRefreshCd(unittest.TestCase):
+    def _make_task(self, ocr_side_effect):
+        task = BaseCombatTask.__new__(BaseCombatTask)
+        task._executor = Mock()
+        task.scene = Mock(cd_refreshed=False)
+        task.cds = {}
+        task.get_current_char = Mock(return_value=Mock(index=0))
+        task.width_of_screen = Mock(side_effect=lambda x: x * 1920)
+        task.height_of_screen = Mock(side_effect=lambda y: y * 1080)
+        slots = {
+            'box_resonance': FakeBox('box_resonance', x=1592, width=67),
+            'box_echo': FakeBox('box_echo', x=1686, width=67),
+            'box_liberation': FakeBox('box_liberation', x=1785, width=62),
+        }
+        task.get_box_by_name = Mock(side_effect=slots.__getitem__)
+        task.ocr = Mock(side_effect=ocr_side_effect)
+        task.log_debug = Mock()
+        return task
+
+    def test_single_slot_boxes_do_not_trigger_extra_ocr(self):
+        task = self._make_task([[
+            FakeBox("1.7", x=1604, width=35),
+            FakeBox("15.4", x=1690, width=54),
+            FakeBox("20.5", x=1770, width=56),
+        ]])
+
+        task.refresh_cd()
+
+        self.assertEqual(1, task.ocr.call_count)
+        self.assertEqual(1.7, task.cds[0]["resonance"])
+        self.assertEqual(15.4, task.cds[0]["echo"])
+        self.assertEqual(20.5, task.cds[0]["liberation"])
+        self.assertTrue(task.scene.cd_refreshed)
+
+    def test_cross_boundary_eq_box_reads_only_resonance_and_echo_again(self):
+        task = self._make_task([
+            [FakeBox("15.8", x=1579, width=174)],
+            [],
+            [FakeBox("15.8", x=1689, width=57)],
+        ])
+
+        task.refresh_cd()
+
+        self.assertEqual(0, task.cds[0]["resonance"])
+        self.assertEqual(15.8, task.cds[0]["echo"])
+        self.assertEqual(0, task.cds[0]["liberation"])
+        self.assertEqual(['box_resonance', 'box_echo'],
+                         [call.kwargs['box'].name for call in task.ocr.call_args_list[1:]])
+
+    def test_cross_boundary_qr_box_recovers_liberation_cd(self):
+        task = self._make_task([
+            [FakeBox("11.? 116.3", x=1688, width=158)],
+            [],
+            [FakeBox(":6.3", x=1780, width=52)],
+        ])
+
+        task.refresh_cd()
+
+        self.assertEqual(0, task.cds[0]["resonance"])
+        self.assertEqual(0, task.cds[0]["echo"])
+        self.assertEqual(6.3, task.cds[0]["liberation"])
+        self.assertEqual(3, task.ocr.call_count)
+
+
 if __name__ == "__main__":
     unittest.main()

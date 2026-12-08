@@ -132,7 +132,7 @@ class Changli(BaseChar):
                 self.logger.debug('角色界面已隐藏，共鸣解放施放成功')
             else:
                 self.task.in_liberation = False
-                self.logger.error('已按共鸣解放键，但未检测到技能响应')
+                self.logger.warning('已按共鸣解放键，但未检测到技能响应')
                 return False
         start = time.time()
         hold = False
