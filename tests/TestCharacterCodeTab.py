@@ -304,8 +304,8 @@ class TestCharacterCodeTab(unittest.TestCase):
                 return json.dumps(payload).encode("utf-8")
 
         with (
-            patch("src.gui.CharacterCodeTab.urlopen", return_value=Response()) as open_url,
-            patch("src.gui.CharacterCodeTab.logger.info") as log_info,
+            patch("src.char.Workshop.urlopen", return_value=Response()) as open_url,
+            patch("src.char.Workshop.logger.info") as log_info,
         ):
             codes = fetch_workshop_codes((Aemeath, Augusta, Baizhi))
         self.assertEqual([code["name"] for code in codes], ["newer", "older"])
@@ -319,13 +319,13 @@ class TestCharacterCodeTab(unittest.TestCase):
 
     def test_workshop_404_is_an_empty_list(self):
         error = HTTPError("https://example.invalid", 404, "Not Found", {}, None)
-        with patch("src.gui.CharacterCodeTab.urlopen", side_effect=error):
+        with patch("src.char.Workshop.urlopen", side_effect=error):
             self.assertEqual(fetch_workshop_codes((Aemeath, Augusta, Baizhi)), [])
 
     def test_workshop_index_sends_app_user_agent(self):
         payload = {"teams": [{"team": "Test team", "members": ["Aemeath"],
                               "codes": [{"name": "Test code", "timestamp": 1}]}]}
-        with patch("src.gui.CharacterCodeTab.urlopen") as open_url:
+        with patch("src.char.Workshop.urlopen") as open_url:
             open_url.return_value.__enter__.return_value.read.return_value = json.dumps(payload).encode()
             codes = fetch_all_workshop_teams()
 
@@ -350,8 +350,8 @@ class TestCharacterCodeTab(unittest.TestCase):
             ):
                 with (
                     self.subTest(url=url),
-                    patch("src.gui.CharacterCodeTab.urlopen") as open_url,
-                    patch("src.gui.CharacterCodeTab.inspect_team_archive") as inspect_archive,
+                    patch("src.char.Workshop.urlopen") as open_url,
+                    patch("src.char.Workshop.inspect_team_archive") as inspect_archive,
                     patch.object(tab, "_confirm_and_import") as preview,
                 ):
                     open_url.return_value.__enter__.return_value.read.return_value = b"archive contents"

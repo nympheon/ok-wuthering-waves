@@ -1,0 +1,21 @@
+{
+  "_说明": "工坊轴的手工校正, 按工坊文件名(codes/ 下的 zip 名)。自动从说明里读的类别/号位/命座不准时在这里改。字段都可省: kind = wheelchair 轮椅 / normal 普通 / advanced 进阶 / farm 刷图(打本不用); modes = tower 深塔 / matrix 矩阵 / wastes 海墟; positions = 一二三号位的框架类名(可以只写前几个); chain_reqs = 硬性命座 {类名: 链数}; chain_samples = 作者样本(不够只提示); rover_form = 漂泊者形态(雷主/风主/光主/暗主); char_modes = 双模态角色用哪个模态 {类名: 模态}(心: 同奏/电磁, 爱弥斯: 聚爆/震谐); skip = true 打本不用这份; note = 配队页上显示的提示。",
+  "by_file": {
+    "Buling_Hsin_Rover_coyomii_1.0.1.zip": {
+      "kind": "wheelchair",
+      "note": "参考长风ei心雷卜灵25秒轮椅轴"
+    },
+    "心卜雷_亦_1.0.0.zip": {
+      "positions": ["Rover"],
+      "note": "雷主先手"
+    },
+    "Iuno_Lynae_Verina_天煞_1.0.0.zip": {
+      "positions": ["Iuno", "Linnai", "Verina"],
+      "chain_reqs": {"Iuno": 6}
+    },
+    "Aemeath_Lynae_Mornye_楽山_3.1.0.zip": {
+      "positions": ["Aemeath", "Linnai", "Mornye"],
+      "note": "矩阵深塔小爱起手; 海墟上半要莫宁起手"
+    }
+  }
+}

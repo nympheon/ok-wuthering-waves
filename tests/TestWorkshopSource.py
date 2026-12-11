@@ -5,7 +5,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ok.util.config import Config
-from src.char.WorkshopSource import DEFAULT_BASE_URL, archive_url, index_url, load_settings, repository_url, save_settings
+from src.char.WorkshopSource import (
+    DEFAULT_BASE_URL, archive_url, index_url, load_settings, repository_url, save_settings, upload_instructions_url,
+)
 
 
 class TestWorkshopSource(unittest.TestCase):
@@ -78,6 +80,10 @@ class TestWorkshopSource(unittest.TestCase):
     def test_repository_link_follows_saved_pages_source(self):
         save_settings({'base_url': 'https://another.github.io/custom-workshop/'})
         self.assertEqual(repository_url(), 'https://github.com/another/custom-workshop')
+        self.assertEqual(upload_instructions_url(), repository_url())
+
+    def test_default_upload_goes_to_readme_tutorial(self):
+        self.assertEqual(upload_instructions_url(), f'{repository_url()}#-如何导出与提交队伍配置-pr-教程')
 
 
 if __name__ == '__main__':

@@ -779,10 +779,13 @@ class BaseCombatTask(CombatCheck):
         else:
             self.support_chain_without_intro = getattr(self, 'support_chain_without_intro', 0) + 1
 
+    def switchable(self, char):
+        return True
+
     def _choose_switch_target(self, current_char, has_intro, target_low_con=False):
         candidates = [
             char for char in self.chars
-            if char is not None and char != current_char
+            if char is not None and char != current_char and self.switchable(char)
         ]
         if not candidates:
             return current_char

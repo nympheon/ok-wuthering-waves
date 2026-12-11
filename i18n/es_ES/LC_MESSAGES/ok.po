@@ -3028,3 +3028,47 @@ msgstr "No se reconoció al personaje en campo"
 #: src/task/DailyTask.py
 msgid "Cultivation Target requires Simplified Chinese; farming Tacet Suppression instead."
 msgstr "El Objetivo de mejora requiere chino simplificado; se usará Supresión Tácita en su lugar."
+
+msgid "Auto Endgame"
+msgstr "Contenido final automático"
+
+msgid "Auto Tower"
+msgstr "Torre automática"
+
+msgid "Auto Matrix"
+msgstr "Matriz automática"
+
+msgid "Auto Wastes"
+msgstr "Yermos automáticos"
+
+msgid "Endgame Settings"
+msgstr "Ajustes de contenido final"
+
+msgid "Formation only"
+msgstr "Solo formar equipos"
+
+msgid "Progress {count}"
+msgstr "Progreso {count}"
+
+msgid "Last run {date} · {count}"
+msgstr "Última sesión {date} · {count}"
+
+msgid "Last run formed teams only"
+msgstr "En la última sesión solo se formaron equipos"
+
+msgid ""
+"Form teams and clear Tower of Adversity floors using the Auto Endgame plan."
+msgstr ""
+"Forma equipos y supera los pisos de la Torre de la Adversidad según el plan."
+
+msgid ""
+"Form teams, select buffs, and fight in the Matrix using the Auto Endgame "
+"plan."
+msgstr "Forma equipos, elige mejoras y combate en la Matriz según el plan."
+
+msgid ""
+"Form teams, equip tokens, and clear Whimpering Wastes stages using the Auto "
+"Endgame plan."
+msgstr ""
+"Forma equipos, equipa fichas y supera las etapas de los Yermos según el "
+"plan."

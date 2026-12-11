@@ -33,6 +33,7 @@ git ls-remote --exit-code https://github.com/wk321425/coco-ww.git refs/heads/mai
 - 2026-11-29，官方 `069e8f71cd1932f6a842e16aafc150b694917004`（v3.8.18 后的 `master`）合入主分支。同步了莉莉、拉海方块、每日活跃度和 Windows 子会话，含 `ok-script 3.0.15b2` 和 `pyappify 1.0.21`。EchoDesk 使用现有源码发布流程，官方打包工作流及发布日志由官方仓库维护。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/cf60eb9...069e8f7)
 - 2026-11-29，已审阅 coco `617e09afe232ddf62c4b854f8869308e791cf807`（v1.0.11）。这个版本的独立功能已按下列记录移植。[coco 增量](https://github.com/wk321425/coco-ww/compare/cd8c76e...617e09a)
 - 2026-11-30，coco 的换队重识别和跑轴复盘更新已移植，后续审阅基线为 `ceec915cb501599945cfa6952b818eba68a687e7`（v1.0.11 后的 `main`）。[本轮增量](https://github.com/wk321425/coco-ww/compare/617e09a...ceec915)
+- 2026-12-11，coco `a78d9860b05edee3b39e64cc750b802cc2ab22d3`（v2.0.1）已移植。包含自动深塔、终焉矩阵、冥歌海墟、角色库、首页入口、标准队及命座排序、矩阵疲劳和工坊上传教程。MCP 端口冲突修复由 `ok-script 3.0.26` 提供。[coco 增量](https://github.com/wk321425/coco-ww/compare/ceec915...a78d986)
 
 ### EchoDesk 中的 coco 功能
 
@@ -46,5 +47,6 @@ git ls-remote --exit-code https://github.com/wk321425/coco-ww.git refs/heads/mai
 - Windows 子会话中的拉海方块和宏长按走子会话输入，战斗录制通过任务调用记录输入。手动录制热键和按 F 开战适用于宿主机前台游戏窗口。
 - 自动战斗复核队伍头像，确认成员更换或识别出原先未知的角色后重新匹配队伍代码。同队代码热重载保留角色状态。[换队重识别](https://github.com/wk321425/coco-ww/commit/24fc455) · [热重载与当前角色恢复](https://github.com/wk321425/coco-ww/commit/11df4a7)
 - 跑轴复盘从本地记录统计切人耗时和自动 F，切人计时扣除队伍 HUD 消失的时段。两局对比可查看圈速、切人和角色站场差异，优先使用同队记录作为基准。[诊断与对比](https://github.com/wk321425/coco-ww/commit/944d8d7) · [基准局选择](https://github.com/wk321425/coco-ww/commit/ceec915)
+- 「自动打本」按角色库和共鸣链推荐队伍，通过现有工坊下载轴到同队存档。打本时按任务选择代码，常规战斗继续按当前生效的队伍和角色默认代码匹配。海墟上下半使用现有头像复核识别换队。[自动打本](https://github.com/wk321425/coco-ww/commit/9858ef0) · [配队与疲劳规则](https://github.com/wk321425/coco-ww/commit/400658b) · [上传教程](https://github.com/wk321425/coco-ww/commit/43e144a)
 - 同步时优先在 `src/coco/` 更新移植功能，核对 `config.py` 与现有任务的接入点。工坊继续使用现有 HTTPS 请求。后台窗口激活修正和异常截图已由 EchoDesk 当前使用的 ok-script 提供。
 - 用户已跳过预置队伍功能（第 6 项）。队伍轴继续从工坊获取。[工坊索引](https://github.com/wk321425/coco-ww-char-code/blob/190a832/teams.json)

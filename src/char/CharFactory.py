@@ -58,7 +58,9 @@ from src.char.Youhu import Youhu
 from src.char.Yuanwu import Yuanwu
 from src.char.Zani import Zani
 from src.char.Zhezhi import Zhezhi
-from src.char.CustomCharLoader import get_custom_team_folder, is_team_char_class, load_team_char_class, normalize_team
+from src.char.CustomCharLoader import (
+    get_custom_team_folder, get_team_key, is_team_char_class, load_team_char_class, normalize_team,
+)
 from src.coco.characters.base import CocoCharacter
 from src.coco.characters.defaults import resolve_default_class, source_preferences
 
@@ -228,12 +230,16 @@ def apply_team_char_classes(task, chars):
     infos = [char_dict.get(char.char_name) if char is not None else None for char in chars]
     recognized_team = None
     team = None
+    override = None
     if len(chars) == 3 and all(infos):
         builtin_classes = [info['cls'] for info in infos]
         if len(set(builtin_classes)) == 3:
             recognized_team = normalize_team(builtin_classes)
+            overrides = getattr(task, 'team_code_overrides', None)
+            if isinstance(overrides, dict):
+                override = overrides.get(get_team_key(recognized_team))
             folder = get_custom_team_folder(recognized_team)
-            if any((folder / f'{member}.py').is_file() for member in recognized_team):
+            if override is not None or any((folder / f'{member}.py').is_file() for member in recognized_team):
                 team = recognized_team
     preferences = source_preferences() if team is None else {}
     for index, (char, info) in enumerate(zip(chars, infos)):
@@ -243,7 +249,7 @@ def apply_team_char_classes(task, chars):
         if team is None:
             desired_cls = resolve_default_class(builtin_cls, preferences)
         else:
-            desired_cls = load_team_char_class(builtin_cls, team)
+            desired_cls = load_team_char_class(builtin_cls, team, override)
         if type(char) is desired_cls:
             continue
         replacement = desired_cls(

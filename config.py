@@ -187,6 +187,7 @@ config = {
     'custom_tabs': [
         ["src.coco.gui.HomeTab", "HomeTab"],
         ["src.gui.CharacterCodeTab", "CharacterCodeTab"],
+        ["src.coco.gui.EndgameTab", "EndgameTab"],
         ["src.coco.gui.DefaultCharacterTab", "DefaultCharacterTab"],
         ["src.coco.recorder.RecorderTab", "AxisRecorderTab"],
         ["src.coco.gui.DashboardTab", "DashboardTab"],
@@ -289,6 +290,9 @@ config = {
         ["src.task.GalGameTask", "GalGameTask"],
         ["src.task.RahaiBlocksTask", "RahaiBlocksTask"],
         ["src.task.FarmEchoTask", "FarmEchoTask"],
+        ["src.coco.endgame.TowerTask", "TowerTask"],
+        ["src.coco.endgame.MatrixTask", "MatrixTask"],
+        ["src.coco.endgame.WastesTask", "WastesTask"],
         ["src.task.NightmareNestTask", "NightmareNestTask"],
         ["src.task.TacetTask", "TacetTask"],
         ["src.task.ForgeryTask", "ForgeryTask"],

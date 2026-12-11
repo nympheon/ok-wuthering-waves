@@ -2928,3 +2928,44 @@ msgstr "出場中のキャラを認識できませんでした"
 #: src/task/DailyTask.py
 msgid "Cultivation Target requires Simplified Chinese; farming Tacet Suppression instead."
 msgstr "育成目標は簡体字中国語のみ対応しています。代わりに無音区を周回します。"
+
+msgid "Auto Endgame"
+msgstr "高難度コンテンツ自動攻略"
+
+msgid "Auto Tower"
+msgstr "深塔自動攻略"
+
+msgid "Auto Matrix"
+msgstr "マトリクス自動攻略"
+
+msgid "Auto Wastes"
+msgstr "海墟自動攻略"
+
+msgid "Endgame Settings"
+msgstr "高難度攻略設定"
+
+msgid "Formation only"
+msgstr "編成のみ"
+
+msgid "Progress {count}"
+msgstr "進捗 {count}"
+
+msgid "Last run {date} · {count}"
+msgstr "前回 {date} · {count}"
+
+msgid "Last run formed teams only"
+msgstr "前回は編成のみ"
+
+msgid ""
+"Form teams and clear Tower of Adversity floors using the Auto Endgame plan."
+msgstr "自動攻略の計画に沿って編成し、深塔の各階に挑みます。"
+
+msgid ""
+"Form teams, select buffs, and fight in the Matrix using the Auto Endgame "
+"plan."
+msgstr "自動攻略の計画に沿って編成し、バフを選んでマトリクスに挑みます。"
+
+msgid ""
+"Form teams, equip tokens, and clear Whimpering Wastes stages using the Auto "
+"Endgame plan."
+msgstr "自動攻略の計画に沿って編成し、印を装備して海墟の各ステージに挑みます。"

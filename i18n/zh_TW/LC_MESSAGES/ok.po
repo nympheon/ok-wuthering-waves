@@ -3054,3 +3054,44 @@ msgstr "未辨識到上場角色"
 #: src/task/DailyTask.py
 msgid "Cultivation Target requires Simplified Chinese; farming Tacet Suppression instead."
 msgstr "培養目標僅支援簡體中文，改為刷無音區。"
+
+msgid "Auto Endgame"
+msgstr "自動打本"
+
+msgid "Auto Tower"
+msgstr "自動深塔"
+
+msgid "Auto Matrix"
+msgstr "自動矩陣"
+
+msgid "Auto Wastes"
+msgstr "自動海墟"
+
+msgid "Endgame Settings"
+msgstr "打本設定"
+
+msgid "Formation only"
+msgstr "只編隊不開打"
+
+msgid "Progress {count}"
+msgstr "進度 {count}"
+
+msgid "Last run {date} · {count}"
+msgstr "上次 {date} · {count}"
+
+msgid "Last run formed teams only"
+msgstr "上次只編隊"
+
+msgid ""
+"Form teams and clear Tower of Adversity floors using the Auto Endgame plan."
+msgstr "依自動打本的配隊攻略逆境深塔各層。"
+
+msgid ""
+"Form teams, select buffs, and fight in the Matrix using the Auto Endgame "
+"plan."
+msgstr "依自動打本的配隊編隊、選增幅並挑戰終焉矩陣。"
+
+msgid ""
+"Form teams, equip tokens, and clear Whimpering Wastes stages using the Auto "
+"Endgame plan."
+msgstr "依自動打本的配隊編隊、換信物並挑戰冥歌海墟。"

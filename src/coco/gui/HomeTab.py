@@ -1,5 +1,7 @@
 """Home quick controls adapted from coco-ww cd8c76e (HomeTab.py)."""
 
+from datetime import datetime
+
 from PySide6.QtCore import QPoint, QTimer, Qt
 from PySide6.QtWidgets import QHBoxLayout, QMenu, QVBoxLayout
 
@@ -7,13 +9,29 @@ from ok import og
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.cards import Card
 from ok.ui.qt.kit.labels import Label
+from ok.ui.qt.kit.tabs import TabStrip
 from ok.ui.qt.shell.run_bar import game_display_name
 from ok.ui.qt.tasks.tasks_page import set_trigger_enabled, start_task, stop_task, task_active, task_status
 from ok.ui.qt.widget.CustomTab import CustomTab
+from ok.util.config import Config
 
+from src.coco.endgame.axis_catalog import MODE_MATRIX, MODE_TOWER, MODE_WASTES
+from src.coco.endgame.last_runs import count_done, load_last_runs
+from src.coco.endgame.planner import COPY_NONE, COPY_TO_2, COPY_TO_3, wastes_level_label
+from src.coco.endgame.settings import load_settings, matrix_stable, tower_copy, wastes_level_picks
 from src.coco.gui.DashboardTab import DashboardTab
+from src.coco.gui.EndgameTab import EndgameTab
 from src.coco.recorder.RecorderTab import AxisRecorderTab
 from src.coco.recorder.recording import party_snapshot
+
+
+FARM_MODE = 'farm'
+QUICK_TASKS = {
+    FARM_MODE: ('FarmEchoTask', 'Farm 4C Echo'),
+    MODE_TOWER: ('TowerTask', 'Auto Tower'),
+    MODE_MATRIX: ('MatrixTask', 'Auto Matrix'),
+    MODE_WASTES: ('WastesTask', 'Auto Wastes'),
+}
 
 
 class HomeTab(CustomTab):
@@ -51,10 +69,18 @@ class HomeTab(CustomTab):
         cards = QHBoxLayout()
         combat_card, self.combat_status, self.combat_details, self.combat_button = self._card(
             'Auto Combat', self._toggle_combat, lambda: self._settings('AutoCombatTask'))
+        self.quick_settings = Config('EchoDeskHome', {'quick_mode': FARM_MODE})
+        self.active_quick_mode = None
         farm_card, self.farm_status, self.farm_details, self.farm_button = self._card(
-            'Farm 4C Echo', self._toggle_farm, lambda: self._settings('FarmEchoTask'))
+            None, self._toggle_quick_task, self._open_quick_settings)
+        self.quick_tabs = TabStrip()
+        for mode, (_, label) in QUICK_TASKS.items():
+            self.quick_tabs.add_tab(mode, self.tr(label))
+        mode = self.quick_settings.get('quick_mode', FARM_MODE)
+        self.quick_tabs.set_current(mode if mode in QUICK_TASKS else FARM_MODE)
+        farm_card.layout().insertWidget(0, self.quick_tabs)
         self.farm_target = Button(self.tr('Farm target'), 'chevron-down')
-        self.farm_target.clicked.connect(self._farm_menu)
+        self.farm_target.clicked.connect(self._open_quick_target)
         farm_card.layout().addWidget(self.farm_target, alignment=Qt.AlignmentFlag.AlignLeft)
         cards.addWidget(combat_card, 1)
         cards.addWidget(farm_card, 1)
@@ -72,12 +98,14 @@ class HomeTab(CustomTab):
         self.timer = QTimer(self)
         self.timer.setInterval(500)
         self.timer.timeout.connect(self.refresh)
+        self.quick_tabs.current_changed.connect(self._on_quick_mode_changed)
 
     def _card(self, title, trigger, settings):
         card = Card()
         layout = QVBoxLayout(card)
         layout.setContentsMargins(18, 16, 18, 16)
-        layout.addWidget(Label(self.tr(title), 'subtitle'))
+        if title:
+            layout.addWidget(Label(self.tr(title), 'subtitle'))
         status = Label('', 'body')
         layout.addWidget(status)
         details = Label('', 'secondary', word_wrap=True)
@@ -137,7 +165,20 @@ class HomeTab(CustomTab):
         self.team.setText('  ·  '.join(self.tr(member['name']) for member in members)
                           or self.tr('Party not recognized yet'))
         self._show_combat(auto, current)
-        self._show_farm(farm, window, executor)
+        quick_tasks = {mode: self._task(name) for mode, (name, _) in QUICK_TASKS.items()}
+        active = [mode for mode, task in quick_tasks.items() if task is not None and task_active(task)]
+        running = next((mode for mode in active if quick_tasks[mode] is current), active[0] if active else None)
+        if running != self.active_quick_mode:
+            self.active_quick_mode = running
+            if running is not None:
+                self.quick_tabs.set_current(running)
+        mode = self.quick_tabs.current_key()
+        task = quick_tasks[mode]
+        self._show_quick_status(task, window, executor)
+        if mode == FARM_MODE:
+            self._show_farm(task)
+        else:
+            self._show_endgame(mode, task)
 
     def _show_combat(self, task, current):
         self.combat_button.setEnabled(task is not None)
@@ -150,7 +191,7 @@ class HomeTab(CustomTab):
         options = [self.tr(key) for key in keys if task is not None and task.config.get(key, False)]
         self.combat_details.setText('  ·  '.join(options))
 
-    def _show_farm(self, task, window, executor):
+    def _show_quick_status(self, task, window, executor):
         self.farm_button.setEnabled(task is not None and window is not None)
         self.farm_target.setEnabled(task is not None)
         active = task is not None and task_active(task)
@@ -159,6 +200,10 @@ class HomeTab(CustomTab):
         self.farm_status.setText(status[0] if status else self.tr('Ready'))
         self.farm_button.setText(self.tr('Stop' if active else 'Resume' if paused else 'Start'))
         self.farm_button.set_icon('stop' if active else 'play')
+
+    def _show_farm(self, task):
+        self.farm_target.setText(self.tr('Farm target'))
+        self.farm_target.set_icon('chevron-down')
         if task is None:
             self.farm_details.clear()
             return
@@ -180,6 +225,48 @@ class HomeTab(CustomTab):
         if (rate := task.info.get('Echo per Hour')) is not None:
             configs.append(self.tr('{rate} per hour').format(rate=rate))
         self.farm_details.setText('  ·  '.join(configs))
+
+    def _show_endgame(self, mode, task):
+        self.farm_target.setText(self.tr('Endgame Settings'))
+        self.farm_target.set_icon('chevron-right')
+        if task is None:
+            self.farm_details.clear()
+            return
+        options = load_settings()
+        if mode == MODE_TOWER:
+            copy_label = {COPY_NONE: '三座塔 12 层', COPY_TO_2: '残响、回音第 3–4 层 + 深境之塔',
+                          COPY_TO_3: '残响、回音第 4 层 + 深境之塔'}
+            target = task.config.get(task.CONFIG_ONLY) or copy_label[tower_copy(options)]
+        elif mode == MODE_MATRIX:
+            target = task.config.get(task.CONFIG_SUB, '奇点扩张') if matrix_stable(options) else '奇点扩张'
+            if limit := task.config.get(task.CONFIG_MAX):
+                target += f' · 最多 {limit} 队'
+        else:
+            target = '、'.join(wastes_level_label(level) for level in wastes_level_picks(options))
+        details = [target] if target else []
+        if task.config.get(task.CONFIG_REHEARSAL, False):
+            details.append(self.tr('Formation only'))
+        if task_active(task) and getattr(task, 'running', False):
+            done = count_done(mode, getattr(task, 'results', ()))
+            total = getattr(task, 'planned', 0)
+            progress = f'{done}/{total}' if total else str(done)
+            details.append(self.tr('Progress {count}').format(count=progress))
+        elif record := load_last_runs().get(mode):
+            try:
+                date = datetime.fromtimestamp(float(record['time'])).strftime('%Y-%m-%d')
+                done = record['done']
+                count = f"{done}/{record['total']}" if mode != MODE_MATRIX else str(done)
+            except (KeyError, TypeError, ValueError, OSError, OverflowError):
+                pass
+            else:
+                details.append(self.tr('Last run {date} · {count}').format(date=date, count=count))
+                if record.get('rehearsal'):
+                    details.append(self.tr('Last run formed teams only'))
+        self.farm_details.setText('  ·  '.join(details))
+
+    def _on_quick_mode_changed(self, mode):
+        self.quick_settings['quick_mode'] = mode
+        self.refresh()
 
     def _farm_menu(self):
         task = self._task('FarmEchoTask')
@@ -217,13 +304,28 @@ class HomeTab(CustomTab):
             set_trigger_enabled(task, not task.enabled)
             self.refresh()
 
-    def _toggle_farm(self):
-        if (task := self._task('FarmEchoTask')) is not None:
+    def _toggle_quick_task(self):
+        name, _ = QUICK_TASKS[self.quick_tabs.current_key()]
+        if (task := self._task(name)) is not None:
             if task_active(task):
                 stop_task(task)
             else:
                 start_task(task, self)
             self.refresh()
+
+    def _open_quick_target(self):
+        if self.quick_tabs.current_key() == FARM_MODE:
+            self._farm_menu()
+        else:
+            self._open_quick_settings()
+
+    def _open_quick_settings(self):
+        mode = self.quick_tabs.current_key()
+        if mode == FARM_MODE:
+            self._settings('FarmEchoTask')
+        elif (window := og.main_window) is not None and (tab := window.findChild(EndgameTab)) is not None:
+            tab.show_mode(mode)
+            window.switch_to(tab)
 
     def _connection(self):
         if (run_bar := self._run_bar()) is not None:

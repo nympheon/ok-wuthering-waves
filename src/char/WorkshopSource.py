@@ -107,3 +107,10 @@ def repository_url():
         project = parsed.path.strip('/').split('/')[0]
         return f'https://github.com/{owner}/{project}'
     return base
+
+
+def upload_instructions_url():
+    url = repository_url()
+    if url == 'https://github.com/wk321425/coco-ww-char-code':
+        return f'{url}#-如何导出与提交队伍配置-pr-教程'
+    return url

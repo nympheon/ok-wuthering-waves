@@ -1,13 +1,7 @@
 import difflib
-import json
-import re
-import tempfile
 import threading
 from datetime import datetime
 from pathlib import Path
-from urllib.error import HTTPError
-from urllib.parse import quote
-from urllib.request import Request, urlopen
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QSize, QUrl, Signal, Slot
 from PySide6.QtGui import (
@@ -43,11 +37,14 @@ from src.char.CustomCharLoader import (
 from src.coco.team_variants import (
     activate_team_variant, delete_team_variant, import_active_team_variant, list_team_variants, store_team_variant,
 )
-from src.char.WorkshopSource import archive_url, index_url, load_settings, repository_url, save_settings
+from src.char.Workshop import (
+    download_workshop_archive, fetch_all_workshop_teams, fetch_workshop_codes, matches_workshop_team,
+    workshop_code_members, workshop_team_members, workshop_team_url,
+)
+from src.char.WorkshopSource import load_settings, save_settings, upload_instructions_url
 from src.coco.characters.portraits import character_portrait
 
 BASE_CHAR_URL = "https://raw.githubusercontent.com/ok-oldking/ok-wuthering-waves/refs/heads/master/src/char/BaseChar.py"
-WORKSHOP_USER_AGENT = "EchoDesk"
 logger = Logger.get_logger(__name__)
 
 # The team list marks each team with a haloed dot, and both switch buttons wear the
@@ -550,112 +547,6 @@ def team_variant_label(manifest):
     version = str(manifest.get("version") or "").strip()
     author = str(manifest.get("author") or "").strip()
     return " · ".join(part for part in (title or translate_ui("Current code"), version, author) if part)
-
-
-def workshop_team_slug(team):
-    names = sorted((
-        re.sub(r"[^A-Za-z0-9-]+", "_", get_english_char_name(name)).strip("_")
-        for name in normalize_team(team)
-    ), key=str.casefold)
-    return "_".join(names)
-
-
-def workshop_team_url(team):
-    return index_url(f'teams/{quote(workshop_team_slug(team), safe="_-")}.json')
-
-
-def fetch_all_workshop_teams():
-    url = index_url()
-    logger.info(f"向角色代码工坊请求所有队伍：{url}")
-    try:
-        with urlopen(Request(url, headers={"User-Agent": WORKSHOP_USER_AGENT}), timeout=15) as response:
-            content = response.read(5_000_001)
-    except HTTPError as error:
-        if error.code == 404:
-            return []
-        raise
-    if len(content) > 5_000_000:
-        raise ValueError(translate_ui("Workshop response is too large."))
-    try:
-        payload = json.loads(content.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise ValueError(translate_ui("Workshop returned invalid JSON.")) from error
-    if not isinstance(payload, dict) or not isinstance(payload.get("teams"), list):
-        raise ValueError(translate_ui("Workshop response is invalid."))
-
-    all_codes = []
-    for team_entry in payload["teams"]:
-        if not isinstance(team_entry, dict):
-            continue
-        team_str = team_entry.get("team", "")
-        members = team_entry.get("members", [])
-        codes = team_entry.get("codes")
-        if not isinstance(codes, list):
-            continue
-        for code in codes:
-            if not isinstance(code, dict):
-                continue
-            item = dict(code)
-            if "team" not in item or not item["team"]:
-                item["team"] = team_str
-            if "members" not in item or not item["members"]:
-                item["members"] = members
-            all_codes.append(item)
-
-    return sorted(all_codes, key=lambda code: int(code.get("timestamp") or 0), reverse=True)
-
-
-def fetch_workshop_codes(team):
-    expected_members = sorted((get_english_char_name(name) for name in normalize_team(team)), key=str.casefold)
-    url = workshop_team_url(team)
-    logger.info(f"向角色代码工坊请求队伍：{url}")
-    try:
-        with urlopen(Request(url, headers={"User-Agent": WORKSHOP_USER_AGENT}), timeout=15) as response:
-            content = response.read(2_000_001)
-    except HTTPError as error:
-        if error.code == 404:
-            return []
-        raise
-    if len(content) > 2_000_000:
-        raise ValueError(translate_ui("Workshop response is too large."))
-    try:
-        payload = json.loads(content.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise ValueError(translate_ui("Workshop returned invalid JSON.")) from error
-    if not isinstance(payload, dict) or not isinstance(payload.get("codes"), list):
-        raise ValueError(translate_ui("Workshop response is invalid."))
-    members = payload.get("members")
-    if members is not None and sorted(members, key=str.casefold) != expected_members:
-        raise ValueError(translate_ui("Workshop returned a different team."))
-    codes = [code for code in payload["codes"] if isinstance(code, dict)]
-    return sorted(codes, key=lambda code: int(code.get("timestamp") or 0), reverse=True)
-
-
-def workshop_code_members(code):
-    members = code.get("members")
-    if not isinstance(members, list) or not members:
-        members = str(code.get("team") or "").split(",")
-    return [member.strip() for member in members if isinstance(member, str) and member.strip()]
-
-
-def workshop_team_members(team):
-    return sorted(get_english_char_name(name).casefold() for name in normalize_team(team))
-
-
-def matches_workshop_team(code, members):
-    return sorted(name.casefold() for name in workshop_code_members(code)) == members
-
-
-def download_workshop_archive(code):
-    url = archive_url(code.get("downloadUrl") or code.get("rawUrl"))
-    with urlopen(Request(url, headers={"User-Agent": WORKSHOP_USER_AGENT}), timeout=30) as response:
-        content = response.read(20_000_001)
-    if len(content) > 20_000_000:
-        raise ValueError(translate_ui("Workshop archive is too large."))
-    with tempfile.TemporaryDirectory() as temp_dir:
-        archive_path = Path(temp_dir) / "team.zip"
-        archive_path.write_bytes(content)
-        return inspect_team_archive(archive_path)
 
 
 def format_workshop_local_time(code, date_only=False):
@@ -1848,7 +1739,7 @@ class CharacterCodeTab(CustomTab):
 
         def done(codes, error):
             if error is not None:
-                show_info_bar(self.window(), str(error), title=self.tr("Workshop Error"), error=True)
+                show_info_bar(self.window(), translate_ui(str(error)), title=self.tr("Workshop Error"), error=True)
                 return
             team = self.current_team
             dialog = WorkshopDialog(codes, parent=self.window(), team=team)
@@ -1873,7 +1764,7 @@ class CharacterCodeTab(CustomTab):
                 return
             dialog.set_download_pending(False)
             if error is not None:
-                show_info_bar(dialog, str(error), title=self.tr("Workshop Error"), error=True)
+                show_info_bar(dialog, translate_ui(str(error)), title=self.tr("Workshop Error"), error=True)
                 return
             self._confirm_and_import(info)
 
@@ -1912,7 +1803,7 @@ class CharacterCodeTab(CustomTab):
             if parent is dialog:
                 dialog.set_download_pending(False)
             if error is not None:
-                show_info_bar(parent, str(error), title=self.tr("Workshop Error"), error=True)
+                show_info_bar(parent, translate_ui(str(error)), title=self.tr("Workshop Error"), error=True)
                 return
             downloaded, failed = result
             if not downloaded and not failed:
@@ -2033,7 +1924,7 @@ class CharacterCodeTab(CustomTab):
         show_info_bar(self.window(), self.tr("Ask AI template copied. Paste it into an AI chatbot."), title=self.tr("Copied"))
 
     def _open_upload_team(self):
-        QDesktopServices.openUrl(QUrl(repository_url()))
+        QDesktopServices.openUrl(QUrl(upload_instructions_url()))
 
     def _update_char_image(self):
         self.char_image_label.clear()

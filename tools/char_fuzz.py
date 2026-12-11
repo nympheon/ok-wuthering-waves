@@ -26,6 +26,7 @@ from src.task.BaseCombatTask import BaseCombatTask, NotInCombatException  # noqa
 from src.char.CharFactory import char_dict, _apply_char_config  # noqa: E402
 from src.coco.characters.defaults import COCO, NATIVE, resolve_default_class, source_versions  # noqa: E402
 from src.coco.combat_timing import check_rotation, forget_held_input, remember_held_input  # noqa: E402
+from src.coco.endgame.axis_catalog import NATIVE_STANDARD_TEAMS as STANDARD_TEAMS  # noqa: E402
 
 CHOICES = {}
 
@@ -570,19 +571,6 @@ def run_team(team, seed, seconds, frozen_ratio=0.0):
 def all_native_names():
     names = sorted({v['cls'].__name__ for v in char_dict.values()})
     return names
-
-
-STANDARD_TEAMS = [
-    'Aemeath,Denia,Chisa', 'Aemeath,Linnai,Mornye', 'Hiyuki,Lucilla,Suisui', 'Hiyuki,Lucilla,Chisa',
-    'Cartethyia,Ciaccona,Chisa', 'Augusta,Iuno,ShoreKeeper', 'Galbrena,Lupa,Mornye', 'Hsin,Suoming,ShoreKeeper',
-    'Cantarella,Mornye,Phrolova', 'Cantarella,Douling,Phrolova', 'Changli,Hiyuki,Jinhsi', 'Qingxiao,Denia,Mornye',
-    'Carlotta,Zhezhi,Douling', 'Lucy,Rebecca,ShoreKeeper', 'Lucy,Rebecca,Verina', 'Lucy,Rebecca,Mornye',
-    'Iuno,JingRan,ShoreKeeper', 'Changli,Lupa,Brant', 'Zani,Phoebe,Verina', 'Xigelika,Qiuyuan,ShoreKeeper',
-    'Galbrena,Qiuyuan,ShoreKeeper', 'YangYangSp,Chisa,Suisui', 'Suoming,Sanhua,Verina', 'Cartethyia,Ciaccona,Rover',
-    'Cartethyia,Ciaccona,Youhu', 'Hsin,Douling,Suisui', 'Hsin,Rover,Suisui', 'Hsin,Jinhsi,ShoreKeeper',
-    'Changli,Jinhsi,Verina', 'Chixia,Hiyuki,Youhu', 'Douling,Lucy,Rebecca', 'Camellya,Sanhua,ShoreKeeper',
-    'Jinhsi,Zhezhi,Verina', 'Jiyan,Mortefi,Verina', 'Encore,Sanhua,Baizhi', 'Roccia,Cantarella,Phrolova',
-]
 
 
 def main():
