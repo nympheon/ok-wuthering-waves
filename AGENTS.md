@@ -27,6 +27,7 @@ git ls-remote --exit-code https://github.com/wk321425/coco-ww.git refs/heads/mai
 
 ### 检查基线
 
+- 2026-12-11，官方 `c4d69678495a4747a40d33a51477d56739e0968e`（v3.8.26 后的 `master`）合入主分支。同步副本内重登日常、芬莱克副本续刷、培养材料、GalGame 和拉海方块重试、YOLO 回退、云游戏浏览器顺序及依赖更新。暗色冷却补读沿用 EchoDesk 的实际技能槽位识别。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/3b508b8...c4d6967)
 - 2026-12-08，官方 `3b508b8bf663e93542e34efc49e57c428c2730be`（v3.8.21）合入主分支。同步了重锁时先等待再刷新画面、月卡检查的防重入、战斗日志级别和 `ok-script 3.0.19`，沿用 EchoDesk 按实际技能槽位重读冷却时间和深塔开战识别的实现。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/e061da6...3b508b8)
 - 2026-12-02，官方 `e061da6976ea1fe999922ca3d3b40015d394ade8`（v3.8.19）合入主分支。同步了大世界刷声骸复活续刷、复活弹窗与月卡识别、每日培养目标回退和活跃度读取、多账号登录，以及 `ok-script 3.0.17`。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/069e8f7...e061da6)
 - 2026-11-29，官方 `069e8f71cd1932f6a842e16aafc150b694917004`（v3.8.18 后的 `master`）合入主分支。同步了莉莉、拉海方块、每日活跃度和 Windows 子会话，含 `ok-script 3.0.15b2` 和 `pyappify 1.0.21`。EchoDesk 使用现有源码发布流程，官方打包工作流及发布日志由官方仓库维护。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/cf60eb9...069e8f7)
