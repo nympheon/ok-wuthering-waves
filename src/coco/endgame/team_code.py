@@ -10,6 +10,7 @@
 认人时按它加载。configs/custom_teams 一个文件都不碰, 任务结束清掉覆盖就恢复, 中途崩了也不会留下换过去的状态,
 角色代码页显示的也还是原来那份。
 """
+import hashlib
 import time
 from contextlib import contextmanager
 from dataclasses import replace
@@ -21,6 +22,12 @@ from src.char.CustomCharLoader import TEAM_CODE_OVERRIDE_BUILTIN, get_custom_tea
 from src.coco.endgame.characters import team_zh
 
 logger = Logger.get_logger(__name__)
+
+# 程序按了 F 以后等「F 之后等待(秒)」时多等的一点: 等完马上开打, 第一下 do_perform 紧接着就来问启动轴门, 差一毫秒也会被挡
+F_DELAY_MARGIN = 0.05
+# 等的时候按键时刻可能被往后挪(物理 F 监视看得到前台发的键, 会再记一次, 比这里晚一点), 跟着多等, 但最多多等这么久
+F_DELAY_EXTRA_CAP = 1.0
+F_DELAY_TRIES = 10  # sleep 没睡够也别在这里打转
 
 CODE_BUILTIN = 'builtin'
 CODE_LIVE = 'live'
@@ -71,6 +78,29 @@ def ensure_local_copy(entry):
     return replace(entry, local_folder=str(folder), is_live=False, variant_id=folder.name)
 
 
+def code_tag(entry):
+    """这份轴打的时候实际跑的代码的指纹(10 位摘要), 出分模型拿它分「换没换过代码」(matrix_model.code_weight):
+    几个人各自加载的角色代码(队伍目录或存档里的 <类名>.py, 没有就是内置的)连起来取摘要, 内置标准队就是几个人的内置代码。
+    共用的模块(MacroKit 之类)不算。还没下到本地的、找不到的、读不了的: ''(不知道, 不分)。"""
+    status = code_status(entry)
+    if status in (CODE_DOWNLOAD, CODE_MISSING):
+        return ''
+    try:
+        from src.char.CharFactory import char_dict
+        from src.char.CustomCharLoader import read_builtin_char_code
+        classes = {info['cls'].__name__: info['cls'] for info in char_dict.values()}
+        digest = hashlib.md5()
+        for name in sorted(entry.members):
+            path = Path(entry.local_folder) / f'{name}.py' if status != CODE_BUILTIN else None
+            text = path.read_text(encoding='utf-8') if path is not None and path.is_file() \
+                else read_builtin_char_code(classes[name])
+            digest.update(f'{name}\n{text.replace(chr(13) + chr(10), chr(10))}\n'.encode('utf-8'))
+    except Exception as e:  # noqa: BLE001 算不出来就当不知道
+        logger.warning(f'endgame: code tag of {entry.team_key} failed: {e}')
+        return ''
+    return digest.hexdigest()[:10]
+
+
 def override_for(entry):
     """这份代码在覆盖表里写什么: 'builtin' / 存档目录 / None(就用生效的那份, 不用覆盖)。"""
     status = code_status(entry)
@@ -106,12 +136,77 @@ def use_team_code(task, overrides):
         task.team_code_overrides = previous
 
 
-def note_program_f_press(task, now=None):
-    """程序自己按了 F 开战: 记成玩家亲手按的。
+def program_f_delay(task):
+    """「F 之后等待(秒)」(自动战斗的设置): 手动按 F 时等这么久才开打, 持宏队伍的启动轴门也按它等怪。读不到当 0。"""
+    try:
+        for card in task.executor.trigger_tasks:
+            if type(card).__name__ == 'FStartCombatTask':
+                return max(0.0, float(card.f_start_delay))
+        return 0.0
+    except Exception:  # noqa: BLE001 设置读不出来就当不用等, 别让打本停在这
+        return 0.0
 
-    持宏队伍的启动轴靠 task._f_last_press(物理 F)重新武装, 程序发的 F 物理 F 监视看不到;
-    这里补上, 「F 之后等待秒数」照样生效, 每层都从启动轴第一格开始。"""
+
+def note_program_f_press(task, now=None, pressed=True):
+    """程序自己开打: 记成玩家亲手按了 F, 持宏队伍第一下 do_perform 就从启动轴第一格开始。返回记下的按键时刻。
+
+    持宏队伍的启动轴靠 task._f_last_press(物理 F)重新武装, 程序发的 F 物理 F 监视看不到, 这里补上。
+    队伍代码的启动轴门(opener_blocked_by)在按键后不满「F 之后等待(秒)」时说「还在等怪」、不跑启动轴:
+    有的队先跑一整圈循环轴、打完才补启动轴, 有的交回框架空一秒。手动按 F 碰不上, 因为自动战斗等够这个秒数才开打
+    (AutoCombatTask.should_start_combat_by_key); 打本以前按完 F 立刻开打(12-14 矩阵实机: 第一下离 F 才
+    0.00~0.02 秒, 赞菲维/长露船/日月守/心锁莉都是开打 40~60 秒后才跑启动轴)。所以照手动的来:
+        pressed=True   程序刚按了 F: 等够这个秒数再返回, 跟手动一样对齐刷怪
+        pressed=False  没按 F(计时已经在走就直接打、海墟过图换下半): 不用等怪, 按键时刻往前记这么多(再多一点), 门直接放行
+    """
+    delay = program_f_delay(task)
     now = time.time() if now is None else now
+    if not pressed:
+        now -= delay + F_DELAY_MARGIN
     task._f_last_press = now
     task._f_pressed_at = now
+    if pressed and delay > 0:
+        _wait_after_f(task, delay)
     return now
+
+
+def _wait_after_f(task, delay):
+    """等到最近一次按键(task._f_last_press, 物理 F 监视可能刚把它往后挪过)过去 delay 秒。停任务时 task.sleep 会抛出去。"""
+    sleep = getattr(task, 'sleep', None) or time.sleep
+    give_up = time.time() + delay + F_DELAY_MARGIN + F_DELAY_EXTRA_CAP
+    for _ in range(F_DELAY_TRIES):
+        left = min(task._f_last_press + delay + F_DELAY_MARGIN, give_up) - time.time()
+        if left <= 0:
+            return
+        sleep(left)
+
+
+OPENER_PRESSES = 3  # 切回 1 号位最多按几次「1」
+OPENER_POLLS = 5  # 每按一次最多看几回队伍 HUD(每回隔 OPENER_POLL 秒): 切人动画加刚进场的切人冷却, 一秒内换得过来
+OPENER_POLL = 0.2
+
+
+def put_opener_on_field(task):
+    """按 F 开打以前让 1 号位站场。编队时轴的起手排在 1 号位(axis_catalog: 写了号位/开局角色的放第一个),
+    第一次进场站场的就是它; 重开、再次挑战以后站场的是上一把最后在场的人(用户 12-20 说的),
+    启动轴从起手那人的第一招开始, 不切回来整轴都乱。看队伍 HUD 谁在场(in_team), 不是 1 号位就按「1」, 换过来为止。
+    返回 True = 1 号位在场(本来就在或切回来了); HUD 认不出谁在场、切不过来 False(照原样开打)。"""
+    visible, current, _count = task.in_team()
+    if not visible or current <= 0:
+        return bool(visible) and current == 0
+    first = current
+    for press in range(OPENER_PRESSES):
+        task.send_key('1')
+        for _ in range(OPENER_POLLS):
+            task.sleep(OPENER_POLL)
+            next_frame = getattr(task, 'next_frame', None)
+            if next_frame is not None:
+                next_frame()
+            visible, current, _count = task.in_team()
+            if visible and current == 0:
+                logger.info(f'开打前站场的是 {first + 1} 号位, 切回 1 号位(按了 {press + 1} 次「1」)')
+                for char in getattr(task, 'chars', None) or ():
+                    if char is not None:
+                        char.is_current_char = char.index == 0
+                return True
+    logger.info(f'开打前站场的是 {first + 1} 号位, 按了 {OPENER_PRESSES} 次「1」没切回 1 号位, 照这样开打')
+    return False

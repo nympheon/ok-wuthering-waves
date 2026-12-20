@@ -325,7 +325,8 @@ class CombatCheck(BaseWWTask):
             best = self.find_best_match_in_box(self.get_box_by_name(has_name).scale(1.1, 2.0),
                                                [has_name, no_name],
                                                threshold=threshold)
-            if best and self.esc_count == 0:
+            # 深塔、矩阵、海墟里 esc 是暂停菜单、会把结算页按掉, 不这样修
+            if best and self.esc_count == 0 and not getattr(self, '_abyss_combat_active', False):
                 if double_check:
                     logger.error('尝试处理熊形声骸技能导致的异常')
                     self.send_key('esc', after_sleep=2)

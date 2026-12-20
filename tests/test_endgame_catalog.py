@@ -9,7 +9,7 @@ import unittest
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from src.char.BaseChar import Elements  # noqa: E402
+from src.char.BaseChar import CharType, Elements  # noqa: E402
 from src.char.CustomCharLoader import get_english_char_name  # noqa: E402
 from src.coco.endgame import axis_catalog as catalog  # noqa: E402
 from src.coco.endgame.axis_catalog import (  # noqa: E402
@@ -17,7 +17,10 @@ from src.coco.endgame.axis_catalog import (  # noqa: E402
     AxisEntry, merge_local_into_workshop, parse_chain_requirements, parse_kind, parse_modes, parse_opener,
     parse_char_modes, parse_positions, parse_rover_form, workshop_entries,
 )
-from src.coco.endgame.characters import class_from_display, match_member  # noqa: E402
+from src.coco.endgame.characters import (  # noqa: E402
+    DUAL_MODES, MODE_RULES, ROVER, ROVER_FORMS, all_characters, class_from_display, match_member, mode_by_team,
+    team_modes,
+)
 
 
 def code(members, name='Pack', author='楽山', version='1.0.0', description='某某轮椅轴\n样本：61心', filename=None,
@@ -231,7 +234,7 @@ class RoverFormTest(unittest.TestCase):
 
 
 class CharModesTest(unittest.TestCase):
-    """双模态角色(心: 同奏/电磁, 爱弥斯: 聚爆/震谐): 从名字/说明里读出这条轴要哪个模态, 没写的不切。"""
+    """双模态角色(心: 同奏/电磁, 爱弥斯: 震谐/聚爆…): 从名字/说明里读出这条轴要哪个模态, 没写的按队友定。"""
 
     def test_first_mode_word_wins(self):
         self.assertEqual(parse_char_modes('心卜穗轮椅轴', '电磁心一号位, 不要用同奏', ('Douling', 'Hsin', 'Suisui')),
@@ -251,6 +254,97 @@ class CharModesTest(unittest.TestCase):
         self.assertEqual(entry.char_modes, {'Hsin': '同奏'})  # 穗穗没有两种模态, 写了也不认
         [entry] = workshop_entries([raw], overrides={'m.zip': {'char_modes': {'Hsin': '乱写'}}})
         self.assertEqual(entry.char_modes, {})
+
+    def test_words_shared_with_effects_need_mode_beside_them(self):
+        """洛瑟菈、达妮娅、琳奈的模态名也是异常效应、声骸装备的叫法: 连着「模态」写的才算。"""
+        team = ('Hiyuki', 'Lucilla', 'Suisui')
+        self.assertEqual(parse_char_modes('绯洛穗', '洛瑟菈声骸: 5 件套, 霜渐叠满再开大', team), {})
+        self.assertEqual(parse_char_modes('绯洛穗', '洛瑟菈用共鸣模态·霜渐, 别用声骸模态', team), {'Lucilla': '霜渐'})
+        self.assertEqual(parse_char_modes('清达莫', '达妮娅集谐模态', ('Denia', 'Mornye', 'Qingxiao')), {'Denia': '集谐'})
+        self.assertEqual(parse_char_modes('爱琳莫', '打出集谐以后再切琳奈', ('Aemeath', 'Linnai', 'Mornye')), {})
+
+    def test_play_modes(self):
+        """打的时候用的模态: 说明写明的照写的, 没写的按队友定, 定不下来的不在里面。"""
+        def modes(members, description=''):
+            [entry] = workshop_entries([code(members, name='队', description=description)], overrides={})
+            return entry.play_modes
+
+        self.assertEqual(modes(('Hsin', 'Lily', 'Suoming')), {'Hsin': '同奏'})
+        self.assertEqual(modes(('Hsin', 'Lily', 'Suoming'), '这条轴用电磁心'), {'Hsin': '电磁'})
+        self.assertEqual(modes(('Aemeath', 'Chisa', 'Denia'), '爱弥斯聚爆'), {'Aemeath': '聚爆', 'Denia': '聚爆'})
+        self.assertEqual(modes(('Aemeath', 'Augusta', 'Baizhi')), {})
+        self.assertEqual(modes(('Sanhua', 'Suoming', 'Verina')), {})
+
+
+class ModeRulesTest(unittest.TestCase):
+    """没写模态的按队友定用哪个(characters.MODE_RULES)。"""
+
+    def test_table(self):
+        self.assertEqual(set(MODE_RULES), set(DUAL_MODES))
+        known = all_characters()
+        for name, rules in MODE_RULES.items():
+            self.assertIn(name, known)
+            for index, (mode, partners, why) in enumerate(rules):
+                self.assertIn(mode, DUAL_MODES[name])
+                self.assertTrue(why)
+                if partners is None:
+                    self.assertEqual(index, len(rules) - 1, f'{name}: 不管队友的那条要放最后')
+                    continue
+                for partner in partners:
+                    if isinstance(partner, tuple):  # 漂泊者连形态一起写
+                        self.assertTrue(partner[0] == ROVER and partner[1] in ROVER_FORMS, partner)
+                    elif not isinstance(partner, (Elements, CharType)):
+                        self.assertIn(partner, known)
+                        self.assertNotEqual(partner, ROVER)
+
+    def test_teams(self):
+        """前 6 支是我们队伍代码注释里写明模态的; 后面的照技能原文。"""
+        cases = [
+            (('Douling', 'Hsin', 'Suisui'), {'Hsin': '电磁'}),
+            (('Hsin', 'Rover', 'Suisui'), {'Hsin': '电磁'}),
+            (('Hsin', 'Jinhsi', 'ShoreKeeper'), {'Hsin': '同奏'}),
+            (('Hsin', 'Lily', 'Suoming'), {'Hsin': '同奏'}),
+            (('Hsin', 'ShoreKeeper', 'Suoming'), {'Hsin': '同奏'}),
+            (('Aemeath', 'Chisa', 'Denia'), {'Aemeath': '聚爆', 'Denia': '聚爆'}),
+            (('Aemeath', 'Linnai', 'Mornye'), {'Aemeath': '震谐', 'Linnai': '震谐'}),
+            (('Aemeath', 'Denia', 'Mornye'), {'Aemeath': '聚爆', 'Denia': '聚爆'}),  # 达妮娅在就打聚爆
+            (('Denia', 'Mornye', 'Qingxiao'), {'Denia': '集谐'}),
+            (('Denia', 'Luhesi', 'Mornye'), {'Denia': '集谐'}),
+            (('Linnai', 'Mornye', 'Qingxiao'), {'Linnai': '集谐'}),
+            (('Hiyuki', 'Linnai', 'Mornye'), {'Linnai': '震谐'}),
+            (('Hiyuki', 'Lucilla', 'Suisui'), {'Lucilla': '霜渐'}),
+            (('Carlotta', 'Lucilla', 'ShoreKeeper'), {'Lucilla': '霜渐'}),  # 主C是冷凝就行
+            (('Lily', 'Lucilla', 'Xigelika'), {'Lucilla': '声骸'}),
+            (('Galbrena', 'Lily', 'Lucilla'), {'Lucilla': '声骸'}),
+            (('Carlotta', 'Denia', 'Mornye'), {'Denia': '集谐'}),
+            (('Camellya', 'Lucilla', 'ShoreKeeper'), {}),  # 哪个模态都帮不上: 不切
+            (('Hsin', 'Verina', 'Yinlin'), {}),
+            (('Denia', 'Mornye', 'ShoreKeeper'), {}),  # 没有别的主C: 不切
+        ]
+        for members, modes in cases:
+            self.assertEqual(team_modes(members), modes, members)
+
+    def test_rover_form(self):
+        """给怪挂电磁的是雷主, 别的形态不算; 没认出形态的, 和心一队按雷主。"""
+        members = ('Hsin', 'Rover', 'Verina')
+        self.assertEqual(team_modes(members, rover_form=Elements.ELECTRIC), {'Hsin': '电磁'})
+        self.assertEqual(team_modes(members), {'Hsin': '电磁'})
+        for form in (Elements.SPECTRO, Elements.WIND, Elements.HAVOC):
+            self.assertEqual(team_modes(members, rover_form=form), {}, form)
+        self.assertEqual(AxisEntry(members=members, source=SOURCE_LOCAL, kind=KIND_NORMAL,
+                                   rover_form=Elements.WIND).play_modes, {})
+        self.assertEqual(mode_by_team('Denia', ('Denia', 'Mornye', 'Rover'), Elements.WIND),
+                         ('集谐', '风主不是热熔, 用给下一个人全伤害加深的'))
+
+    def test_why_names_the_teammate(self):
+        self.assertEqual(mode_by_team('Hsin', ('Hsin', 'Rover', 'Suisui')), ('电磁', '雷主给怪挂电磁'))
+        self.assertEqual(mode_by_team('Aemeath', ('Aemeath', 'Linnai', 'Mornye')), ('震谐', '琳奈、莫宁能响应震谐'))
+        self.assertEqual(mode_by_team('Hsin', ('Hsin', 'Verina', 'Yinlin')), (None, ''))
+        self.assertEqual(mode_by_team('Sanhua', ('Sanhua', 'Suoming')), (None, ''))
+
+    def test_written_wins(self):
+        self.assertEqual(team_modes(('Hsin', 'Lily', 'Suoming'), {'Hsin': '电磁'}), {'Hsin': '电磁'})
+        self.assertEqual(team_modes(('Sanhua', 'Suoming'), {'Sanhua': '电磁'}), {})  # 没有两种模态的写了也不认
 
 
 class StandardLineupTest(unittest.TestCase):
@@ -300,6 +394,47 @@ class MergeLocalTest(unittest.TestCase):
         # 工坊说明比本地那份规整, 号位按工坊的
         self.assertEqual(merged[0].positions, ('Suisui', 'Douling', 'Hsin'))
         self.assertIs(merged[1], other)
+
+
+class MergeSameVersionTest(unittest.TestCase):
+    """同作者同版本号的两个包(进入光明的绯洛穗 2链洛 / 0链洛 都叫 Hiyuki_Lucilla_Suisui 1.0.0):
+    各对各的本地目录, 不能两份都跑同一份代码。"""
+    MEMBERS = ('Hiyuki', 'Lucilla', 'Suisui')
+    TWO = '4R首4居循环3居合稳定轮椅轴，2链洛'
+    ZERO = '4R首4居循环3居合稳定轮椅轴，0链洛'
+
+    def workshop(self):
+        return workshop_entries([
+            code(self.MEMBERS, name='Hiyuki_Lucilla_Suisui', author='进入光明', description=f'{title}\n样本：62绯雪',
+                 filename=filename) for title, filename in ((self.TWO, 'two.zip'), (self.ZERO, 'zero.zip'))],
+            overrides={})
+
+    def local(self, title, folder, **extra):
+        return AxisEntry(members=self.MEMBERS, source=SOURCE_LOCAL, kind=KIND_WHEELCHAIR, name='Hiyuki_Lucilla_Suisui',
+                         author='进入光明', version='1.0.0', description=f'{title}\n样本：62绯雪', local_folder=folder,
+                         **extra)
+
+    def test_each_package_gets_its_own_folder(self):
+        two, zero = self.workshop()
+        self.assertEqual(two.identity(), zero.identity())
+        zero_local, two_local = self.local(self.ZERO, 'v/_1.0.0_2'), self.local(self.TWO, 'v/_1.0.0')
+        merged = merge_local_into_workshop([two, zero], [zero_local, two_local])  # 本地顺序反过来也对得上
+        self.assertEqual([entry.local_folder for entry in merged], ['v/_1.0.0', 'v/_1.0.0_2'])
+
+    def test_only_one_package_downloaded(self):
+        two, zero = self.workshop()
+        merged = merge_local_into_workshop([two, zero], [self.local(self.ZERO, 'v/_1.0.0_2')])
+        self.assertEqual([entry.local_folder for entry in merged], [None, 'v/_1.0.0_2'])  # 2链洛不借 0链洛的目录
+
+    def test_local_description_rewritten(self):
+        """本地说明改过(标题对不上): 还按包名版本对, 只对还没被认走的; 生效的优先。"""
+        two, zero = self.workshop()
+        mine = self.local('进入光明的绯洛穗（2链洛）, 本地改过说明', 'v/mine')
+        live = self.local('进入光明的绯洛穗（2链洛）, 本地改过说明', 'custom_teams/Hiyuki__Lucilla__Suisui', is_live=True)
+        merged = merge_local_into_workshop([two, zero], [self.local(self.ZERO, 'v/_1.0.0_2'), mine, live])
+        self.assertEqual([entry.local_folder for entry in merged],
+                         ['custom_teams/Hiyuki__Lucilla__Suisui', 'v/_1.0.0_2'])
+        self.assertTrue(merged[0].is_live)
 
 
 if __name__ == '__main__':

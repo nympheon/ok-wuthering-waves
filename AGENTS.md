@@ -27,6 +27,9 @@ git ls-remote --exit-code https://github.com/wk321425/coco-ww.git refs/heads/mai
 
 ### 检查基线
 
+- 2026-12-20，官方 `b382a7f53999c4ed53590706864e0550e501aca4`（v3.8.36）功能同步。包含声骸主副词条、图鉴和复活、日常培养、多账号、云游戏、兑换码及精简依赖。保留 EchoDesk 源码发布流程。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/c4d6967...b382a7f)
+- 2026-12-20，已审阅 coco `49291402b044c289411ce8f5f762e42feaabf971`（v2.0.4）。本轮选定第 1～7 项，复盘只支持明文日志。未选繁体识别和弹窗、关于页改动。用户要求不引入 coco 的游戏进程内存操作。[coco 增量](https://github.com/wk321425/coco-ww/compare/a78d986...4929140)
+
 - 2026-12-11，官方 `c4d69678495a4747a40d33a51477d56739e0968e`（v3.8.26 后的 `master`）合入主分支。同步副本内重登日常、芬莱克副本续刷、培养材料、GalGame 和拉海方块重试、YOLO 回退、云游戏浏览器顺序及依赖更新。暗色冷却补读沿用 EchoDesk 的实际技能槽位识别。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/3b508b8...c4d6967)
 - 2026-12-08，官方 `3b508b8bf663e93542e34efc49e57c428c2730be`（v3.8.21）合入主分支。同步了重锁时先等待再刷新画面、月卡检查的防重入、战斗日志级别和 `ok-script 3.0.19`，沿用 EchoDesk 按实际技能槽位重读冷却时间和深塔开战识别的实现。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/e061da6...3b508b8)
 - 2026-12-02，官方 `e061da6976ea1fe999922ca3d3b40015d394ade8`（v3.8.19）合入主分支。同步了大世界刷声骸复活续刷、复活弹窗与月卡识别、每日培养目标回退和活跃度读取、多账号登录，以及 `ok-script 3.0.17`。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/069e8f7...e061da6)
@@ -36,6 +39,9 @@ git ls-remote --exit-code https://github.com/wk321425/coco-ww.git refs/heads/mai
 - 2026-12-11，coco `a78d9860b05edee3b39e64cc750b802cc2ab22d3`（v2.0.1）已移植。包含自动深塔、终焉矩阵、冥歌海墟、角色库、首页入口、标准队及命座排序、矩阵疲劳和工坊上传教程。MCP 端口冲突修复由 `ok-script 3.0.26` 提供。[coco 增量](https://github.com/wk321425/coco-ww/compare/ceec915...a78d986)
 
 ### EchoDesk 中的 coco 功能
+
+- 「自动打本」增加全自动分析、按怪物词条和增幅卡估分、进阶轴重打与普通轴保底、总分达到目标停止、深塔抗性与疲劳配队。沿用本地队伍存档和任务级代码覆盖。[分析与战斗修复](https://github.com/wk321425/coco-ww/commit/385f5b4) · [模态与共鸣链](https://github.com/wk321425/coco-ww/commit/eb34e61) · [深塔](https://github.com/wk321425/coco-ww/commit/18169ee) · [期望重打](https://github.com/wk321425/coco-ww/commit/9b0c345) · [起手位](https://github.com/wk321425/coco-ww/commit/a526b9f) · [重开](https://github.com/wk321425/coco-ww/commit/ad6f8d7) · [目标分](https://github.com/wk321425/coco-ww/commit/00fd52d) · [怪物词条](https://github.com/wk321425/coco-ww/commit/4adc89d) · [进阶轴保底](https://github.com/wk321425/coco-ww/commit/a7bccda)
+- 队伍导出与工坊支持结构化详情，跑轴记录从明文 Client.log 选取本局事件写入录制目录下的 events.game.json，跳过无法识别的格式。[队伍详情](https://github.com/wk321425/coco-ww/commit/0b43196) · [日志复盘](https://github.com/wk321425/coco-ww/commit/b318ed5)
 
 - 「角色默认代码」可以逐个角色选择 EchoDesk 原生版或 coco 加固版。先按完整阵容匹配本地队伍代码，再找角色默认版本。独立角色实现和源提交、日期放在 `src/coco/characters/`。原生版日期优先从当前 Git 历史读取，加固版日期对应移植的源文件提交。[原生角色加固](https://github.com/wk321425/coco-ww/commit/0025424)
 - 「角色代码」中的同队存档放在 `configs/custom_team_variants/`。工坊可在后台按当前阵容批量拉取，用户切换存档时才应用代码。[同队多版本](https://github.com/wk321425/coco-ww/commit/a50d6ff) · [角色排列](https://github.com/wk321425/coco-ww/commit/ef403ca)

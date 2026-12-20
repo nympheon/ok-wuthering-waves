@@ -25,6 +25,7 @@ class AxisRecorderTask(TriggerTask):
             'Record other combat tasks': False,
             'Record combat recognition': True,
             'Record combat logs': True,
+            'Record game events from plaintext Client.log': True,
             'Combat recording media': 'Images',
             'Combat recording quality': 'High',
             'Save recognition crops': False,
@@ -67,7 +68,8 @@ class AxisRecorderTask(TriggerTask):
         config = self.config
         keep = max(1, config.get('Keep combat recordings'))
         quality = config.get('Combat recording quality')
-        return {'reads': config.get('Record combat recognition'), 'logs': config.get('Record combat logs'),
+        return {'game_log': config.get('Record game events from plaintext Client.log', True),
+                'reads': config.get('Record combat recognition'), 'logs': config.get('Record combat logs'),
                 'media': config.get('Combat recording media'), 'quality': quality if quality in QUALITY else 'High',
                 'crops': config.get('Save recognition crops'), 'keep': keep,
                 'keep_media': min(keep, max(1, config.get('Keep combat media')))}

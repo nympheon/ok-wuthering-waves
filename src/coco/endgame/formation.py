@@ -31,6 +31,7 @@
 认准的分 0.79~0.95, 和第二像的差 0.39 以上。
 """
 import re
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -107,6 +108,16 @@ PREVIEW_RADIUS = 80  # 圆心周围看多大一块
 PREVIEW_SIZES = (132, 138, 144, 150, 156)
 PREVIEW_MIN_SCORE = 0.55
 PREVIEW_MIN_MARGIN = 0.08
+# 深塔层列表每层右边三个小圆头像 = 这层现在的记录是谁打的: 圆更小, 只看得见头像中间一块(比 RECORD_MASK 那么大的圆),
+# 每个角色画多大、往哪偏不一样, 所以多试几个尺寸。12-17 实机 29 个全认对: 最低 0.82 分、比第二像高 0.13 以上,
+# 空位最高 0.68 分、高 0.08
+RECORD_XS = (578, 722, 866)
+RECORD_YS = {1: 307, 2: 513, 3: 716, 4: 920}
+RECORD_RADIUS = 84
+RECORD_SIZES = tuple(range(112, 141, 4))
+RECORD_MASK = 0.30
+RECORD_MIN_SCORE = 0.75
+RECORD_MIN_MARGIN = 0.1
 
 # ---- 终焉矩阵(12-09 用户截图, 2560 下量的) ----
 # 队伍页「角色编队」那条: 三个圆头像(一二三号位, 认法同预览; 圆底下有「⚡1」牌子挡一点, 截图上认准 0.74~0.81),
@@ -128,6 +139,13 @@ BUFF_CONFIRM_REF = (2100, 1270, 2400, 1330)
 BUFF_CONFIRM_ON = 150
 # 角色列表卡上的疲劳牌子(相对普通卡头像框左上角): 够的是黄闪电 + 白字, 用光了是红色「⚡0」(卡也变灰)
 MATRIX_FATIGUE_BOX = (112, 128, 186, 180)
+# 深塔的卡写「⚡10 ❯ ⚡6」: 现在剩 10, 打完这层剩 6; 只写一个「⚡2」的是这层记录里的人(重打这层不另扣), 写在右边。
+# 左右两个数各读各的(12-17 实机 5 页 3 种分辨率, 合着读箭头、闪电老被认成数字)
+TOWER_FATIGUE_BOXES = ((30, 134, 102, 180), (118, 134, 182, 180))
+# 两个数中间的白箭头。左边那个没读出来时靠它知道写的是两个数, 不然会把打完剩的当成现在剩的
+TOWER_ARROW_BOX = (106, 138, 124, 170)
+TOWER_ARROW_WHITE = 215  # B G R 都比这亮算白
+TOWER_ARROW_SHARE = 0.1  # 实测有箭头的 0.15~0.20, 只写一个数的最多 0.05
 EXHAUSTED_RED_MIN = 0.03  # 实测「⚡0」0.073~0.075, 正常卡 0~0.05(头发红的角色会沾一点)
 EXHAUSTED_YELLOW_MAX = 0.02  # 正常卡黄闪电 0.05~0.10, 「⚡0」0
 FATIGUE_DIGIT_HSV = ((15, 80, 150), (40, 255, 255))  # 牌子上的黄闪电和数字
@@ -159,11 +177,18 @@ SCROLLBAR_THUMB_MIN = 30  # 滑块至少这么长
 SCROLLBAR_END_SLACK = 4  # 滑块离轨道头尾这么近就算到顶/到底(1080p 下一行像素合 2560 下 1.3 行, 量出来差一两个)
 SCROLLBAR_PAGE = 0.6  # 一次往下翻 0.6 个滑块长(= 0.6 屏): 每张卡总有一页整张露出来
 
-# 「共鸣模态临时切换」面板(编队页「角色详情」左边的 ✦ 按钮打开, 12-08 实机): 三张卡依次是一二三号位,
-# 只有一种模态的写「无法切换」(漂泊者也是: 形态只能在共鸣者界面切); 有两种的卡底下写「共鸣模态·同奏」,
-# 再下面一条左右两个模态图标, 选中的那边底色发金、图标带金圈。点另一个图标就切过去
-# (弹「已切换为共鸣模态·电磁, 仅在本玩法内临时生效」), 不开打就不算数。esc 关面板
-MODE_BUTTON = (1260, 1312)
+# 「共鸣模态临时切换」面板(编队页的 ✦ 按钮打开; 深塔 12-08、海墟 12-09、矩阵 12-16 实机是同一个面板): 三张卡依次是
+# 一二三号位, 只有一种模态的写「无法切换」(漂泊者也是: 形态只能在共鸣者界面切); 有两种的卡底下写「共鸣模态·同奏」,
+# 再下面一条左右两个模态图标, 选中的那边底色发金、图标带金圈。点一下就换成另一个, 点哪边都是翻转(点已经选中的那边
+# 也会切走), 所以先看现在是哪个、不对才点; 弹「已切换为共鸣模态·电磁, 仅在本玩法内临时生效」。esc 关面板。
+# 矩阵的角色编队页右边详情里也有这个开关(切的是同一个东西), 但那儿不写现在是哪个, 高低还跟着标签行数变, 不用它。
+# 切了以后一直留着(点确定、退出去再进来都在); 矩阵的模板角色和自己的角色各留各的
+MODE_BUTTON = (1260, 1312)  # 深塔编队页「角色详情」左边
+# 矩阵编队页「前往」左边(队里有双模态的人才有): 半径 36 的白圈。「前往」就在它右边 74 像素, 点之前先看白圈在不在
+MATRIX_MODE_BUTTON = (1767, 1298)
+MODE_DISC_HALF = 30
+MODE_DISC_HSV = ((0, 0, 200), (180, 45, 255))
+MODE_DISC_MIN = 0.4  # 有按钮时 0.69(中间是黑色的 ✦), 没有时 0
 MODE_TITLE_BOX = (140, 130, 700, 200)  # 面板标题「共鸣模态临时切换」
 MODE_CARD_LEFTS = (510, 1038, 1566)
 MODE_LABEL_BOX = (10, 975, 460, 1045)  # 写模态名那行: x 相对卡左边, y 是画面上的
@@ -252,9 +277,12 @@ def _wastes_overlay_mask(size):
 CARD_MASKS = {'card': _card_overlay_mask, 'card_wastes': _wastes_overlay_mask}
 
 
-def _preview_circle_mask(size):
+CIRCLE_MASKS = {'preview': 0.40, 'record': RECORD_MASK}  # 圆头像比中间多大的圆(半径占头像边长)
+
+
+def _circle_mask(size, share):
     mask = np.zeros((size, size), np.uint8)
-    cv2.circle(mask, (size // 2, size // 2), int(size * 0.40), 255, -1)
+    cv2.circle(mask, (size // 2, size // 2), int(size * share), 255, -1)
     return mask
 
 
@@ -274,7 +302,7 @@ def _read_png(path):
 def _make_template(image, size, kind):
     bgr = cv2.resize(image[:, :, :3], (size, size), interpolation=cv2.INTER_AREA)
     alpha = cv2.resize(image[:, :, 3], (size, size), interpolation=cv2.INTER_AREA)
-    shape = CARD_MASKS[kind](size) if kind in CARD_MASKS else _preview_circle_mask(size)
+    shape = CARD_MASKS[kind](size) if kind in CARD_MASKS else _circle_mask(size, CIRCLE_MASKS[kind])
     mask = cv2.min(alpha, shape)
     return bgr, cv2.merge([mask, mask, mask])
 
@@ -341,7 +369,7 @@ class HeadLibrary:
 
     def templates(self, name, size, kind):
         """[_Template(BGR 模板, 三通道遮罩, 分数下限)], 默认头像在前; 没有这个角色 []。
-        kind: 'card'(深塔/矩阵列表) / 'card_wastes'(海墟列表, 遮罩不一样) / 'preview'(预览不用截的、学到的卡面)。
+        kind: 'card'(深塔/矩阵列表) / 'card_wastes'(海墟列表, 遮罩不一样) / 'preview'、'record'(圆头像不用截的、学到的卡面)。
         截的、学到的卡面下限是 FACE_MIN_SCORE, 别的不设。"""
         key = (name, size, kind)
         if key not in self._templates:
@@ -497,6 +525,31 @@ def parse_fatigue(text):
     没有数字 None。"""
     digits = [char for char in str(text or '') if char.isdigit()]
     return int(digits[-1]) if digits else None
+
+
+def tower_fatigue_boxes(column_x, top):
+    """深塔卡上左右两个疲劳数字的位置, 2560 下的 ((x1, y1, x2, y2), …)。"""
+    return tuple((column_x + x1, top + y1, column_x + x2, top + y2) for x1, y1, x2, y2 in TOWER_FATIGUE_BOXES)
+
+
+def tower_fatigue_arrow(frame, column_x, top):
+    """深塔卡上有没有「10 ❯ 6」中间那个白箭头(有 = 写了两个数)。column_x、top 是 2560 下的。"""
+    k = frame.shape[1] / REF_WIDTH
+    x1, y1, x2, y2 = (int(round((base + value) * k)) for base, value in zip((column_x, top) * 2, TOWER_ARROW_BOX))
+    part = frame[max(y1, 0):y2, max(x1, 0):x2, :3]
+    return part.size > 0 and float((part.min(axis=2) > TOWER_ARROW_WHITE).mean()) >= TOWER_ARROW_SHARE
+
+
+def parse_tower_fatigue(lefts, rights, cost, arrow=False):
+    """深塔卡上「⚡10 ❯ ⚡6」左右两个数各读几遍出来的字 -> 现在剩几点: 左边读出来的, 和右边 + 这层扣的(cost)一起数,
+    多的算。左边没有数字、中间也没有箭头(arrow) = 只写了一个数(这层记录里的人), 就是右边那个。读不出 None。"""
+    def digits(text):
+        return ''.join(char for char in str(text or '') if char.isdigit())
+
+    left = [10 if text.endswith('10') else int(text[-1]) for text in map(digits, lefts) if text]
+    right = [int(text[-1]) for text in map(digits, rights) if text]
+    votes = Counter(left + [value + cost for value in right] if left or arrow else right)
+    return max(votes, key=lambda value: (votes[value], value in left[:1])) if votes else None
 
 
 def fatigue_ocr_image(image):
@@ -947,6 +1000,20 @@ def preview_names(preview):
     return tuple(item.name if item is not None else None for item in preview)
 
 
+def read_record_team(frame, floor, names, library):
+    """深塔层列表上这层现在的记录是谁打的: 认准了的类名(空位、认不准的不在里面)。names 给得越少越快。"""
+    k, scale = frame_scale(frame), match_scale(frame)
+    found = []
+    for cx in RECORD_XS:
+        region, _origin = _region(frame, cx - RECORD_RADIUS, RECORD_YS[floor] - RECORD_RADIUS,
+                                  cx + RECORD_RADIUS, RECORD_YS[floor] + RECORD_RADIUS, scale=scale)
+        ranked = _rank(region, names, library, RECORD_SIZES, 'record', k * scale)
+        runner = ranked[1][0] if len(ranked) > 1 else 0.0
+        if ranked and ranked[0][0] >= RECORD_MIN_SCORE and ranked[0][0] - runner >= RECORD_MIN_MARGIN:
+            found.append(ranked[0][1])
+    return tuple(found)
+
+
 # 队伍页圆里有人、但认不出是谁(素材里没有这个角色)
 UNKNOWN_MEMBER = '?'
 
@@ -1067,6 +1134,14 @@ def mode_selected_side(frame, slot):
     if max(ratios) < MODE_SIDE_MIN or abs(ratios[0] - ratios[1]) < MODE_SIDE_MIN:
         return None
     return 0 if ratios[0] > ratios[1] else 1
+
+
+def matrix_mode_button_shown(frame):
+    """矩阵编队页「前往」左边的 ✦ 按钮在不在(队里有双模态的人才有)。"""
+    x, y = MATRIX_MODE_BUTTON
+    region, _origin = _region(frame, x - MODE_DISC_HALF, y - MODE_DISC_HALF, x + MODE_DISC_HALF, y + MODE_DISC_HALF,
+                              scale=1)
+    return region.size > 0 and _hsv_ratio(region, (MODE_DISC_HSV,)) >= MODE_DISC_MIN
 
 
 def parse_mode_label(text, choices):

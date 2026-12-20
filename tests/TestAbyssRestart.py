@@ -11,6 +11,7 @@ class TestAbyssRestart(unittest.TestCase):
     def make_task(self):
         task = BaseCombatTask.__new__(BaseCombatTask)
         task.scene = WWScene()
+        task.keep_target_locked = Mock()
         task.skip_combat_check = False
         task._in_combat = False
         task._abyss_force_combat_until = 0

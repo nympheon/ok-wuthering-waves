@@ -18,6 +18,10 @@ class Globals:
         self._yolo_model = None
         self.mini_map_arrow = None
         self.logged_in = False
+        # DeviceManager shares this browser config and reads it when creating capture.
+        if og.config.get('browser'):
+            from src.cloud_compat import apply_browser_settings
+            apply_browser_settings(og.config['browser'])
 
     @property
     def yolo_model(self):

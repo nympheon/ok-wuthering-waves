@@ -3072,3 +3072,85 @@ msgid ""
 msgstr ""
 "Forma equipos, equipa fichas y supera las etapas de los Yermos según el "
 "plan."
+
+msgid "🎁 4.0 Livestream Code Redemption"
+msgstr "🎁 Canje de códigos de la transmisión 4.0"
+
+msgid "Redeem the 4.0 livestream codes NEWFEDERATION, CHAPTEROFTHEYEAR and MECHREADY and claim the mail rewards. The Daily Task also runs this once per account until the codes expire."
+msgstr "Canjea los códigos de la transmisión 4.0 NEWFEDERATION, CHAPTEROFTHEYEAR y MECHREADY y recoge las recompensas del correo. Hasta que caduquen los códigos, la tarea diaria también la ejecuta una vez por cuenta."
+
+msgid "Code redemption failed"
+msgstr "Error al canjear los códigos"
+
+msgid "Redemption codes have expired"
+msgstr "Los códigos de canje han caducado"
+
+msgid "Redeem codes: {results}"
+msgstr "Canje de códigos: {results}"
+
+msgid "Redemption code dialog did not open"
+msgstr "No se abrió la ventana de canje de códigos"
+
+msgid "Cloud Game"
+msgstr "Juego en la nube"
+
+msgid "Compat Mode"
+msgstr "Modo de compatibilidad"
+
+msgid "Screen Resolution"
+msgstr "Resolución de pantalla"
+
+msgid ""
+"Limit cloud ESC presses to 5 per 10 seconds and 3 per 15 seconds while "
+"returning to the main screen."
+msgstr ""
+"Limita las pulsaciones de ESC en la nube a 5 cada 10 segundos y a 3 cada 15 "
+"segundos al volver a la pantalla principal."
+
+msgid "Browser viewport size. Restart EchoDesk to apply."
+msgstr ""
+"Tamaño del área visible del navegador. Reinicia EchoDesk para aplicar el "
+"cambio."
+
+msgid "Cloud ESC rate limit reached. Waiting before retrying."
+msgstr ""
+"Se alcanzó el límite de pulsaciones de ESC en la nube. Se reintentará en "
+"breve."
+
+msgid "Nightmare Nest retry limit reached. Skipping this nest for this run."
+msgstr ""
+"Se alcanzó el límite de reintentos. Se omitirá este nido de pesadilla en "
+"esta ejecución."
+
+msgid "Enable Cloud Game"
+msgstr "Activar el juego en la nube"
+
+msgid "Turn off to remove the browser from the device list. Restart EchoDesk to apply."
+msgstr "Desactiva esta opción para quitar el navegador de la lista de dispositivos. Reinicia EchoDesk para aplicar el cambio."
+
+msgid "Alternate Substats"
+msgstr "Atributos secundarios alternativos"
+
+msgid "Optional second group. Either group must meet the same rules on its own."
+msgstr "Segundo grupo opcional. Se conserva si cualquiera de los grupos cumple por sí solo los mismos requisitos."
+
+msgid "The map opened instead of the challenge. Check the cultivation target."
+msgstr "Se abrió el mapa en lugar del desafío. Revisa el objetivo de desarrollo."
+
+msgid "Battle Pass page not detected. Skipping rewards."
+msgstr "No se detectó la página del pase de batalla. Se omitirá la recogida de recompensas."
+
+msgid "Daily tasks finished. Battle Pass rewards skipped because the page was not detected."
+msgstr "Tareas diarias finalizadas. Se omitieron las recompensas del pase de batalla porque no se detectó la página."
+
+msgid "Could not verify the Rechallenge button. Stopped."
+msgstr "No se pudo verificar el botón para volver a desafiar. Tarea detenida."
+
+msgid "Rechallenge did not finish loading. Stopped."
+msgstr "La carga del nuevo desafío tardó demasiado. Tarea detenida."
+
+msgid "Record game events from plaintext Client.log"
+msgstr "Registrar eventos del juego desde Client.log en texto plano"
+
+msgid "Game events"
+msgstr "Eventos del juego"

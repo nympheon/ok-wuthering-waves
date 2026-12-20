@@ -481,6 +481,7 @@ class HsinRotationTest(unittest.TestCase):
             with self.subTest(animation=animation):
                 char = _Hsin(self.clock)
                 char.task.use_liberation = True
+                char.task.stop_after_fight = create_autospec(BaseCombatTask.stop_after_fight.__get__(char.task))
                 sent = []
                 char.send_liberation_key = lambda *args, **kwargs: sent.append(self.clock.now)
                 char.liberation_available = lambda check_color=True: not sent
@@ -489,6 +490,7 @@ class HsinRotationTest(unittest.TestCase):
                 char.add_freeze_duration = lambda start, duration=-1, freeze_time=0.1: char.freeze.append((start, duration))
                 char.click_liberation = lambda **kwargs: BaseChar.click_liberation(char, **kwargs)
                 self.assertEqual(char.wait_for_lib2(after_heavy=True), animation)
+                self.assertEqual(char.task.stop_after_fight.called, animation)
                 self.assertEqual(char.lib2_cast_this_turn, animation)
                 self.assertEqual(len(sent), 1)
 

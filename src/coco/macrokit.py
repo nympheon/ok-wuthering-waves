@@ -40,6 +40,9 @@ def update_team_hud(history, visible, frame_at):
     return seen, missing, frame_at
 
 
+# 队伍 HUD 不在这么多秒以后, 问任务这一局是不是打完了(任务写了 fight_over 才问, 见 macro_mark)
+FIGHT_OVER_AFTER = 2.0
+
 # ---- SendInput 左键 (attack_down / release_attack 用; 系统级按下, 游戏才认长按) ----
 _INPUT_MOUSE = 0
 _MOUSEEVENTF_LEFTDOWN = 0x0002
@@ -156,6 +159,11 @@ class MacroKit:
         # A stalled capture or a long gap between reads cannot prove HUD loss.
         if gone <= max(started, seen) or now - gone > 1.0:
             return
+        over = getattr(self.task, 'fight_over', None)
+        if over is not None and now - max(started, missing) >= FIGHT_OVER_AFTER and over():
+            self.hud_watch_since = None
+            self.task.stop_at_result(f'{self.name}: 队伍 HUD {now - max(started, seen):.1f}s 没出现, '
+                                     f'任务说这一局打完了(结算画面), 交回框架')
         duration = now - max(started, missing)
         if duration >= getattr(self, 'HUD_LOST_ABORT', 16.0):
             self.hud_watch_since = None

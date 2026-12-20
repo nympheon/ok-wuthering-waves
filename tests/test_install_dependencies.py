@@ -14,6 +14,9 @@ spec.loader.exec_module(installer)
 
 class TestInstallDependencies(unittest.TestCase):
     def setUp(self):
+        legacy = patch.object(installer, 'legacy_backends', return_value=[])
+        self.legacy = legacy.start()
+        self.addCleanup(legacy.stop)
         self.python_version = patch.object(installer.sys, 'version_info', (3, 14, 10))
         self.python_version.start()
         self.addCleanup(self.python_version.stop)
@@ -55,6 +58,17 @@ class TestInstallDependencies(unittest.TestCase):
                 patch.object(installer.subprocess, 'run', return_value=subprocess.CompletedProcess([], 2)) as run:
             self.assertEqual(2, installer.main())
         self.assertEqual(1, run.call_count)
+
+    def test_upgrade_replaces_overlapping_vision_packages(self):
+        self.legacy.return_value = ['opencv-python', 'openvino']
+        with patch.object(installer.metadata, 'version', return_value='0.13.9'), \
+                patch.object(installer.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run:
+            self.assertEqual(0, installer.main())
+        uninstall, install, _ = [c.args[0] for c in run.call_args_list]
+        self.assertIn('uninstall', uninstall)
+        self.assertEqual(uninstall[-2:], self.legacy.return_value)
+        self.assertIn('ok-opencv-minimal', install)
+        self.assertIn('openvino-minimal', install)
 
     def test_installation_honors_overrides_and_checks_result(self):
         with patch.object(installer.metadata, 'version', return_value='0.13.9'), \

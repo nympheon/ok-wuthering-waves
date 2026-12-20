@@ -15,6 +15,8 @@ from time import monotonic
 
 import cv2
 
+from . import gamelog
+
 
 RUN_FOLDER = re.compile(r'\d{8}_\d{6}_\d{6}')
 MEDIA_FILE = re.compile(r'(?:frame_\d+\.jpg|read_\d+\.png|video\.mp4)')
@@ -45,6 +47,7 @@ def _prune(root, keep_runs, keep_media):
             if MEDIA_FILE.fullmatch(path.name):
                 path.unlink(missing_ok=True)
         if index >= keep_runs:
+            (folder / 'events.game.json').unlink(missing_ok=True)
             (folder / 'events.jsonl').unlink(missing_ok=True)
             try:
                 folder.rmdir()
@@ -116,6 +119,7 @@ class Recording:
         self.settings = settings
         self.thread_id = threading.get_ident()
         wall = datetime.now().astimezone()
+        self.wall_start = wall.timestamp()
         self.path = root / wall.strftime('%Y%m%d_%H%M%S_%f')
         self.started = monotonic()
         task_name = 'Manual combat' if mode == 'Manual' else task.name
@@ -355,8 +359,21 @@ class Recorder:
             run.close(reason)
             logger.removeHandler(self.log_tap)
             self.last, self.run = run, None
+            if run.settings.get('game_log'):
+                timer = threading.Timer(gamelog.CAPTURE_DELAY, self._capture_game_events, args=(run,))
+                timer.daemon = True
+                timer.start()
             if getattr(self.executor, '_axis_recording', None) is self:
                 self.executor._axis_recording = None
+
+    def _capture_game_events(self, run):
+        path = run.path / 'events.jsonl'
+        if run.error or not path.is_file():
+            return
+        try:
+            gamelog.capture(path, run.wall_start, run.wall_start + run.ending['t'], busy=lambda: self.run is not None)
+        except (OSError, gamelog.GameLogError) as error:
+            logger.info('Game events unavailable for %s: %s', run.path.name, error)
 
     def frame(self, run, frame):
         with self.lock:

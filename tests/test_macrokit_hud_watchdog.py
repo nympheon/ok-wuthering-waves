@@ -53,6 +53,15 @@ class TestMacroHudWatchdog(unittest.TestCase):
             with self.subTest(shared=shared):
                 self.assertEqual(26, self.run_rotation(TaskProbe(lambda now: now < 10, shared)))
 
+    def test_recognized_result_stops_macro_before_the_hud_timeout(self):
+        task = TaskProbe(lambda now: now < 10, True)
+        task.fight_over = Mock(return_value=True)
+        task.stop_at_result = Mock(side_effect=RuntimeError("result"))
+        with self.assertRaisesRegex(RuntimeError, "result"):
+            self.run_rotation(task, read_team=True)
+        self.assertEqual(12, task.executor._last_frame_time)
+        task.stop_at_result.assert_called_once()
+
     def test_team_reads_count_during_long_intervals_between_macro_marks(self):
         task = TaskProbe(lambda now: now < 8, shared=True)
         self.assertEqual(24, self.run_rotation(task, mark_every=8, read_team=True))

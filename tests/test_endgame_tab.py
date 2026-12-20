@@ -208,6 +208,85 @@ class EndgameTabTest(unittest.TestCase):
         tab._sync_matrix_options()
         self.assertEqual((tab.matrix_level_box.value(), tab.matrix_low_combo.currentText()), (90, LOW_TEMPLATE))
 
+    def test_matrix_retry_option(self):
+        """自动矩阵「每队最多重打几次」「估计多拿多少分也重打」「椰果轴凹几次」: 存在矩阵任务的设置里,
+        没设过是 4 次、1000 分、2 次。"""
+        from types import SimpleNamespace
+        from src.coco.endgame.MatrixTask import MatrixTask
+        tab = self.make_tab()
+        task = SimpleNamespace(config={MatrixTask.CONFIG_RETRY: 2, MatrixTask.CONFIG_LUCK: 3000,
+                                       MatrixTask.CONFIG_COCO: 3}, info={})
+        tab._task_of = lambda cls: task if cls is MatrixTask else None
+        tab._sync_matrix_options()
+        boxes = (tab.matrix_retry_box, tab.matrix_luck_box, tab.matrix_coco_box)
+        self.assertEqual(tuple(box.value() for box in boxes), (2, 3000, 3))
+        for box in boxes:
+            box.setValue(0)
+        self.assertEqual(tuple(task.config[key] for key in (MatrixTask.CONFIG_RETRY, MatrixTask.CONFIG_LUCK,
+                                                             MatrixTask.CONFIG_COCO)), (0, 0, 0))
+        task.config = {}
+        tab._sync_matrix_options()
+        self.assertEqual(tuple(box.value() for box in boxes), (4, 1000, 2))
+
+    def test_style_per_mode(self):
+        """打法每个本各选各的: 全自动分析的配队表不看手选(手选的留着, 换回按配队表又用上), 点格子不开选人面板,
+        「全部改回自动」、矩阵加队藏起来; 自动打那张卡的说明跟着换, 全自动分析的矩阵才有「打差了重打」。"""
+        from src.coco.endgame.settings import STYLE_AUTO, STYLE_PLAN, mode_style, style_from_label, style_label
+        from src.coco.gui.EndgameTab import RUN_CAPTIONS, TEAM_COLUMN
+        teams = [('Hsin', 'Lily', 'Suoming'), ('Aemeath', 'Linnai', 'Mornye'), ('Lucy', 'Rebecca', 'Verina')]
+        tab = self.make_tab()
+        self.use(tab, *(name for team in teams for name in team))
+        tab.catalog = [native(*team) for team in teams]
+        tab.mode_tabs.set_current(MODE_MATRIX)
+        tab.generic_check.setChecked(False)
+
+        def row_of(key):
+            return next(row for row in tab.plan.rows if row.key == key)
+
+        first = next(row for row in tab.plan.rows if isinstance(row, TeamPick) and row.key[1] == MATRIX_SINGULARITY)
+        other = next(team for team in teams if set(team) != set(first.entry.members))
+        slot = slot_id(first.key)
+        tab.options['manual_teams'] = {slot: team_value(other)}
+        tab._replan()
+        self.assertEqual(set(row_of(first.key).entry.members), set(other))
+
+        def slot_text():
+            return tab.plan_table.item(tab.plan.rows.index(row_of(first.key)), 0).text()
+
+        self.assertIn('(手选)', slot_text())
+        self.assertEqual(tab.style_combo.currentText(), STYLE_PLAN)
+        self.assertTrue(all(widget.isHidden() for widget in tab.matrix_retry_widgets))
+        self.assertEqual(tab.matrix_caption.text(), RUN_CAPTIONS[MODE_MATRIX][STYLE_PLAN])
+        # 下拉里全自动分析标着「测试」, 存盘的还是原来的值
+        self.assertIn('测试', style_label(STYLE_AUTO))
+        self.assertEqual(style_from_label(style_label(STYLE_AUTO)), STYLE_AUTO)
+        self.assertIsNone(style_from_label('全自动分析'))
+        tab.style_combo.setCurrentText(style_label(STYLE_AUTO))
+        self.assertEqual(mode_style(tab.options, MODE_MATRIX), STYLE_AUTO)
+        self.assertEqual(set(row_of(first.key).entry.members), set(first.entry.members))  # 不看手选的
+        self.assertNotIn('(手选)', slot_text())
+        self.assertEqual(tab.options['manual_teams'], {slot: team_value(other)})  # 手选的留着
+        self.assertTrue(tab.auto_button.isHidden())
+        self.assertTrue(tab.add_team_buttons[MATRIX_SINGULARITY].isHidden())
+        self.assertFalse(any(widget.isHidden() for widget in tab.matrix_retry_widgets))
+        self.assertEqual(tab.matrix_caption.text(), RUN_CAPTIONS[MODE_MATRIX][STYLE_AUTO])
+        with mock.patch('src.coco.gui.EndgameTab.show_toast') as toast, \
+                mock.patch.object(tab.team_picker, 'open_for') as opened:
+            tab.plan_table.cellWidget(tab.plan.rows.index(row_of(first.key)), TEAM_COLUMN).showPopup()
+        toast.assert_called_once()
+        opened.assert_not_called()
+        # 别的本还是按配队表
+        tab.mode_tabs.set_current(MODE_TOWER)
+        self.assertEqual(tab.style_combo.currentText(), STYLE_PLAN)
+        self.assertFalse(tab.auto_button.isHidden())
+        self.assertEqual(tab.tower_caption.text(), RUN_CAPTIONS[MODE_TOWER][STYLE_PLAN])
+        # 矩阵换回按配队表: 手选的又用上
+        tab.mode_tabs.set_current(MODE_MATRIX)
+        self.assertEqual(tab.style_combo.currentText(), style_label(STYLE_AUTO))
+        tab.style_combo.setCurrentText(STYLE_PLAN)
+        self.assertEqual(set(row_of(first.key).entry.members), set(other))
+        self.assertFalse(tab.add_team_buttons[MATRIX_SINGULARITY].isHidden())
+
     def test_tower_copy_rows(self):
         tab = self.make_tab()
         self.use(tab, 'Hsin', 'Suisui', 'Lily', 'Suoming', 'ShoreKeeper', 'Galbrena', 'Qiuyuan', 'Lucy', 'Rebecca',
@@ -675,6 +754,49 @@ class EndgameTabTest(unittest.TestCase):
         self.assertFalse(tab.matrix_sub_combo.isHidden())
         self.assertEqual(tab.auto_button.text(), '全部改回自动(1)')
         self.assertTrue(self.make_tab().stable_check.isChecked())
+
+    def test_axis_picker_tells_same_package_titles_apart(self):
+        """同一作者同一队包名也一样、说明第一行不一样的几条轴: 下拉里都列, 选了旧的那条记得住;
+        12-15 以前存的不带标题的 id: 用的是最新版, 点开勾上的也是它。"""
+        from src.coco.endgame import planner
+        from src.coco.gui.EndgameTab import AXIS_COLUMN, VALUE_ROLE
+        tab = self.make_tab()
+        self.use(tab, 'Hsin', 'Lily', 'Suoming', 'Aemeath', 'Linnai', 'Mornye', 'Lucy', 'Rebecca', 'Verina')
+        members = ('Hsin', 'Lily', 'Suoming')
+
+        def pack(title, version):
+            return AxisEntry(members=members, source=SOURCE_WORKSHOP, kind=KIND_WHEELCHAIR, name='Hsin_Lily_Suoming',
+                             author='楽山', version=version, description=f'{title}\n一条测试用的轴, 说明写得够长',
+                             modes=frozenset(MODE_LABELS))
+
+        old, new = pack('心锁莉22居', '1.0.0'), pack('心锁莉启动3居', '1.1.1')
+        tab.catalog = [old, new, native('Lucy', 'Rebecca', 'Verina')]
+        tab._replan()
+        key = next(item.key for item in tab.plan.rows if isinstance(item, TeamPick) and 'Hsin' in item.entry.members)
+        slot = slot_id(key)
+
+        def row_of():
+            return next(row for row, item in enumerate(tab.plan.rows) if item.key == key)
+
+        self.assertEqual(tab.plan.rows[row_of()].entry.version, '1.1.1')  # 自动: 最新版
+        tab.plan_table.cellWidget(row_of(), AXIS_COLUMN).showPopup()
+        picker = tab.axis_picker
+        self.assertEqual(set(picker.visible_values()[2:]), {axis_id(old), axis_id(new)})
+        self.assertTrue(picker.choose_value(axis_id(old)))
+        self.app.processEvents()
+        self.assertEqual(tab.options['manual_picks'], {slot: axis_id(old)})
+        self.assertEqual(tab.plan.rows[row_of()].entry.version, '1.0.0')
+        tab.plan_table.cellWidget(row_of(), AXIS_COLUMN).showPopup()
+        self.assertEqual(picker.list.currentItem().data(VALUE_ROLE), axis_id(old))
+        picker.close_popover()
+        # 以前存的不带标题
+        tab.options['manual_picks'] = {slot: planner._legacy_axis_id(new)}
+        tab._replan()
+        self.assertEqual(tab.plan.rows[row_of()].entry.version, '1.1.1')
+        tab.plan_table.cellWidget(row_of(), AXIS_COLUMN).showPopup()
+        self.assertEqual(picker.list.currentItem().data(VALUE_ROLE), axis_id(new))
+        picker.close_popover()
+
 
 if __name__ == '__main__':
     unittest.main()

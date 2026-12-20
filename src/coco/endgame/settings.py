@@ -3,8 +3,12 @@
 页面和自动打本任务共用这一份换算: 任务开打前自己读存档重排一遍, 打的就是页面上看到的配队
 (页面每改一处马上存盘)。这里只读不写: 任务那边不能把用户的选项文件写坏。
 深塔、矩阵、海墟的选项各存各的(mode_options); 12-09 以前三个玩法共用的那两项留在顶层, 哪个玩法还没单独改过就照它。
+每个本还各有一个「打法」(mode_style): 按配队表 = 原来的, 照配队表(手选的照用)排好的打; 全自动分析 = 不看手选,
+打的时候读怪的属性、抗性、BUFF 现挑队(矩阵用出分模型、打差了重打或换队; 深塔先读每层的怪和干扰、各人剩的疲劳)。
+矩阵两种打法都读怪、每局记下来给出分模型学(按配队表只记, 挑队不用模型; 见 MatrixTask.reads_model)。
 """
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from ok import Logger
@@ -13,6 +17,7 @@ from src.coco.endgame.planner import (
     COPY_NONE, COPY_TO_2, COPY_TO_3, COPY_TOWERS, WASTES_ALL_LEVELS, WASTES_DEFAULT_LEVELS, PlanOptions,
     matrix_team_counts, parse_team_value,
 )
+from src.coco.endgame.tower_run import load_effects
 from src.coco.endgame.wastes_run import load_resist
 from src.coco.endgame.wastes_tokens import load_gold
 
@@ -22,6 +27,11 @@ SETTINGS_FILE = Path('configs') / 'EndgameTab.json'
 COPY_CHOICES = (COPY_TO_3, COPY_TO_2, COPY_NONE)
 COPY_FLOORS = (1, 2, 3)  # 复写最多到第 3 层
 MODE_OPTION_KEYS = ('allow_advanced', 'allow_generic')  # 每个玩法单独存的开关
+STYLE_PLAN = '按配队表'
+STYLE_AUTO = '全自动分析'
+STYLES = (STYLE_PLAN, STYLE_AUTO)
+# 界面、日志上显示的打法名(存盘的还是 STYLES 里的值, 以后去掉「测试」不影响存过的选项)
+STYLE_LABELS = {STYLE_PLAN: STYLE_PLAN, STYLE_AUTO: '全自动分析(测试)'}
 OPTIONS_DEFAULT = {
     'mode': MODE_TOWER,  # 页面停在哪个玩法的页签
     'mode_options': {},  # {玩法: {'allow_advanced': bool, 'allow_generic': bool}}
@@ -149,6 +159,46 @@ def with_mode_option(options, mode, key, value):
     return result
 
 
+def mode_style(options, mode):
+    """这个本的打法(STYLES 里的, 存在 mode_options[玩法]['style']); 没存过 = 按配队表。"""
+    stored = options.get('mode_options')
+    values = stored.get(mode) if isinstance(stored, dict) else None
+    value = values.get('style') if isinstance(values, dict) else None
+    return value if value in STYLES else STYLE_PLAN
+
+
+def style_label(style):
+    """打法 -> 界面上显示的名字(全自动分析带「测试」)。"""
+    return STYLE_LABELS.get(style, style)
+
+
+def style_from_label(label):
+    """界面上显示的名字 -> 打法; 认不出 None。"""
+    return next((style for style, shown in STYLE_LABELS.items() if shown == label), None)
+
+
+def is_auto(options, mode):
+    return mode_style(options, mode) == STYLE_AUTO
+
+
+def with_mode_style(options, mode, style):
+    """改完这个本打法的 mode_options(新的字典, 整个赋回选项才会存盘)。"""
+    stored = options.get('mode_options')
+    result = {name: dict(values) for name, values in stored.items() if isinstance(values, dict)} \
+        if isinstance(stored, dict) else {}
+    result.setdefault(mode, {})['style'] = style if style in STYLES else STYLE_PLAN
+    return result
+
+
+def for_style(plan_options, auto):
+    """按打法改排配队的选项(PlanOptions): 全自动分析不看配队表上手改的(挑的人、指定的轴、矩阵加删的队、
+    海墟挑的信物), 都交给程序挑, 深塔按怪的抗性、主C命座、疲劳排(tower_auto); 按配队表不看深塔的怪和干扰
+    (原来的排法, 悬停照样能看)。"""
+    if auto:
+        return replace(plan_options, manual={}, teams={}, matrix_teams={}, wastes_tokens={}, tower_auto=True)
+    return replace(plan_options, tower_auto=False, tower_effects={})
+
+
 def wastes_token_picks(options):
     """海墟每格自己挑的信物 {位置: 全名}; 返回新的字典, 改完整个赋回选项才会存盘。"""
     raw = options.get('wastes_tokens')
@@ -166,13 +216,17 @@ def wastes_level_picks(options):
     return tuple(level for level in WASTES_ALL_LEVELS if level in chosen)
 
 
-def plan_options(options, mode, wastes_gold=None, wastes_resist=None):
-    """存的选项 -> 这个玩法的 PlanOptions(和页面上排配队用的一样)。
-    wastes_gold / wastes_resist: 打本时读到的本期金色信物、每格的怪物抗性(没给就读缓存)。"""
+def plan_options(options, mode, wastes_gold=None, wastes_resist=None, tower_effects=None):
+    """存的选项 -> 这个玩法的 PlanOptions(和页面上排配队用的一样, 按这个本的打法改过, 见 for_style)。
+    wastes_gold / wastes_resist: 打本时读到的本期金色信物、每格的怪物抗性; tower_effects: 深塔每层的怪和深境干扰
+    (没给就读缓存)。"""
     if mode == MODE_WASTES:
         wastes_gold = load_gold() if wastes_gold is None else wastes_gold
         wastes_resist = load_resist() if wastes_resist is None else wastes_resist
-    return PlanOptions(allow_advanced=mode_option(options, mode, 'allow_advanced'),
+    auto = is_auto(options, mode)
+    if mode == MODE_TOWER and auto:
+        tower_effects = load_effects() if tower_effects is None else tower_effects
+    plan = PlanOptions(allow_advanced=mode_option(options, mode, 'allow_advanced'),
                        allow_generic=mode_option(options, mode, 'allow_generic'),
                        tower_copy=tower_copy(options),
                        copy_teams=copy_teams_for_plan(options),
@@ -183,4 +237,6 @@ def plan_options(options, mode, wastes_gold=None, wastes_resist=None):
                        wastes_levels=wastes_level_picks(options),
                        wastes_tokens=wastes_token_picks(options),
                        wastes_gold=tuple(wastes_gold or ()),
-                       wastes_resist=wastes_resist or {})
+                       wastes_resist=wastes_resist or {},
+                       tower_effects=tower_effects or {})
+    return for_style(plan, auto)

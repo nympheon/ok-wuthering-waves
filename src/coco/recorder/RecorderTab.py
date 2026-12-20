@@ -16,14 +16,16 @@ from ok.ui.qt.widget.CustomTab import CustomTab
 
 from .diagnostics import analyze_run, comparison_rows, diagnostic_text, team_names
 from .hooks import recorder_for
+from .gamelog import game_text, load_game_log
 from .recording import recordings, run_directory
 from .replay import CROP_NAME, ReplayMedia, local_image, read_header, read_recording
 
 
-LANES = (('field', 'On field'), ('input', 'Inputs'), ('action', 'Actions'), ('read', 'Recognition'), ('log', 'Logs'))
+LANES = (('field', 'On field'), ('input', 'Inputs'), ('action', 'Actions'), ('read', 'Recognition'), ('log', 'Logs'),
+         ('game', 'Game events'))
 KINDS = dict(LANES) | {'note': 'Events'}
 SLOT_COLORS = ('#3f86dc', '#a05bd1', '#d67d43')
-MARK_COLORS = {'input': '#307ee5', 'action': '#1e9d81', 'read': '#a872d0', 'log': '#8592a3'}
+MARK_COLORS = {'input': '#307ee5', 'action': '#1e9d81', 'read': '#a872d0', 'log': '#8592a3', 'game': '#b77c17'}
 
 
 def tr(text):
@@ -50,6 +52,25 @@ def slot_name(team, slot):
     if slot is None:
         return tr('HUD hidden')
     return team.get(slot) or tr('Slot {slot}').format(slot=slot + 1)
+
+
+def game_events(game, events, team, duration):
+    fields = [e for e in events if e['kind'] == 'field']
+    times = [e['t'] for e in fields]
+
+    def active_slot(t):
+        i = bisect_right(times, t) - 1
+        return fields[i].get('slot') if i >= 0 else None
+
+    presses = [(e['t'], int(e['key']) - 1) for e in events if e['kind'] == 'input'
+               and e.get('action') in ('key', 'key down') and e.get('key') in ('1', '2', '3', '4')]
+    game.assign(presses, active_slot, team)
+
+    def name(entity):
+        return game.name(entity, lambda slot: slot_name(team, slot))
+
+    return [{'kind': 'game', 't': e['t'], 'message': game_text(e, name)}
+            for e in game.shown() if 0 <= e['t'] <= duration]
 
 
 def event_text(event, team):
@@ -464,6 +485,8 @@ class AxisRecorderTab(CustomTab):
             return
         try:
             stamp = (folder / 'events.jsonl').stat().st_mtime_ns
+            game_file = folder / 'events.game.json'
+            stamp = (stamp, game_file.stat().st_mtime_ns if game_file.is_file() else None)
             if self.folder == folder and self.file_stamp == stamp:
                 self._fill_baselines()
                 return
@@ -489,6 +512,11 @@ class AxisRecorderTab(CustomTab):
         self.duration = self.report.duration
         caption = [self.tr(header.get('mode', '')), self.tr(header.get('task', '')), ' · '.join(self.team.values()),
                    self.tr(end.get('reason', '')) if end else self.tr('Recording or interrupted')]
+        game = load_game_log(folder / 'events.jsonl')
+        if game:
+            caption.append(game.summary())
+            self.events.extend(game_events(game, events, self.team, self.duration))
+            self.events.sort(key=lambda event: event['t'])
         if end and (dropped := end.get('dropped_frames')):
             caption.append(self.tr('{count} dropped frames').format(count=dropped))
         self.status.setText('  ·  '.join(item for item in caption if item))

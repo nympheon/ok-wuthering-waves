@@ -17,7 +17,7 @@ from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QFontDatabase, QImage, QPainter
 
 from PySide6.QtWidgets import QApplication, QStyleOptionViewItem
-from PySide6.QtWidgets import QLabel, QLineEdit, QTableWidget, QTextEdit, QWidget
+from PySide6.QtWidgets import QLabel, QLineEdit, QTableWidget, QPlainTextEdit, QWidget
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.dialogs import Dialog
 from ok.ui.qt.kit.inputs import ComboBox
@@ -373,7 +373,7 @@ class TestCharacterCodeTab(unittest.TestCase):
         try:
             create_dialog = TeamSelectionDialog(
                 [Aemeath, Augusta, Baizhi], [Aemeath, Augusta, Baizhi], parent)
-            export_dialog = ExportTeamDialog("Aemeath_Augusta_Baizhi", parent)
+            export_dialog = ExportTeamDialog(["Aemeath", "Augusta", "Baizhi"], {}, parent)
             import_dialog = ImportTeamDialog(
                 {"name": "Team", "description": "Description", "version": "1.0.0"},
                 "Aemeath, Augusta, Baizhi", parent)
@@ -384,8 +384,9 @@ class TestCharacterCodeTab(unittest.TestCase):
             dialogs = (create_dialog, export_dialog, import_dialog, workshop_dialog)
             self.assertTrue(all(isinstance(dialog, Dialog) for dialog in dialogs))
             self.assertTrue(all(isinstance(combo, ComboBox) for combo in create_dialog.combos))
+            self.assertEqual(len(export_dialog.cards), 3)
             self.assertIsInstance(export_dialog.name_edit, QLineEdit)
-            self.assertIsInstance(export_dialog.description_edit, QTextEdit)
+            self.assertIsInstance(export_dialog.notes_edit, QPlainTextEdit)
             self.assertIsNotNone(workshop_dialog.findChild(QTableWidget))
             self.assertIn("Aemeath, Augusta, Baizhi", workshop_dialog.windowTitle())
             self.assertEqual(workshop_dialog.ok_button.text(), "Close")

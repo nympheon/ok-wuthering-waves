@@ -149,6 +149,7 @@ class Changli(BaseChar):
             if time.time() - start > 7:
                 self.task.in_liberation = False
                 self.task.raise_not_in_combat('共鸣解放动画超时，首领可能已被击败')
+            self.task.stop_after_fight()  # 自动打本: 大招打死了 Boss, 结算页出来了就不等满 7 秒
             self.task.next_frame()
         duration = time.time() - start
         self.add_freeze_duration(start, duration)

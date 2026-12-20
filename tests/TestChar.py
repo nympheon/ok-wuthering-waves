@@ -1,6 +1,6 @@
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from config import config
 from ok.test.TaskTestCase import TaskTestCase
 from src.Labels import Labels
@@ -487,6 +487,7 @@ class TestChar(TaskTestCase):
             def __init__(self, clock):
                 self.clock = clock
                 self.in_liberation = True
+                self.stop_after_fight = Mock()
                 self.animation_start = clock.now
                 self.sent_keys = []
 
@@ -510,6 +511,7 @@ class TestChar(TaskTestCase):
             task = Task(clock)
             self.assertTrue(BaseChar(task, 0).click_liberation(animation_min_duration=0.2))
 
+            task.stop_after_fight.assert_called()
             f_times = [sent_at for key, sent_at in task.sent_keys if key == 'f']
             self.assertGreaterEqual(len(f_times), 2)
             self.assertGreaterEqual(f_times[0] - task.animation_start, 0.2)

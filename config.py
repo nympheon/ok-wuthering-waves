@@ -6,6 +6,7 @@ from ok import Box, ConfigOption, Icon
 from ok.util.GlobalConfig import create_basic_options
 from src.game_launcher import get_game_launch_arguments
 from src.coco.foreground_input import SendInput
+from src.task.redeem_codes import codes_active
 from src.task.process_feature import process_feature
 from src.task.task_icons import task_icon
 from src.identity import DISPLAY_NAME, LOG_NAME
@@ -161,6 +162,21 @@ monthly_card_config_option = ConfigOption('Monthly Card Config', {
     'Monthly Card Time': 'Your computer\'s local time when the monthly card will popup, hour in (1-24)'
 })
 
+cloud_config_option = ConfigOption('Cloud Game', {
+    'Enable Cloud Game': True,
+    'Compat Mode': False,
+    'Screen Resolution': '1920x1080',
+}, config_type={
+    'Screen Resolution': {
+        'type': 'drop_down',
+        'options': ['1920x1080', '1600x900', '1280x720'],
+    },
+}, config_description={
+    'Enable Cloud Game': 'Turn off to remove the browser from the device list. Restart EchoDesk to apply.',
+    'Compat Mode': 'Limit cloud ESC presses to 5 per 10 seconds and 3 per 15 seconds while returning to the main screen.',
+    'Screen Resolution': 'Browser viewport size. Restart EchoDesk to apply.',
+})
+
 config = {
     'debug': False,  # Optional, default: False
     'custom_tasks': True,
@@ -183,7 +199,7 @@ config = {
     'config_folder': 'configs',
     'blur_area': blur_area,
     'gui_icon': 'icons/icon.png',
-    'global_configs': [basic_config_option, key_config_option, char_config_option, monthly_card_config_option],
+    'global_configs': [basic_config_option, key_config_option, char_config_option, monthly_card_config_option, cloud_config_option],
     'custom_tabs': [
         ["src.coco.gui.HomeTab", "HomeTab"],
         ["src.gui.CharacterCodeTab", "CharacterCodeTab"],
@@ -287,6 +303,8 @@ config = {
     'version': version,
     'onetime_tasks': [  # tasks to execute
         ["src.task.DailyTask", "DailyTask"],
+        # Listed only until the hard-coded codes expire.
+        *([["src.task.RedeemCodeTask", "RedeemCodeTask"]] if codes_active() else []),
         ["src.task.GalGameTask", "GalGameTask"],
         ["src.task.RahaiBlocksTask", "RahaiBlocksTask"],
         ["src.task.FarmEchoTask", "FarmEchoTask"],

@@ -58,6 +58,7 @@ class CombatTransitionTest(unittest.TestCase):
         task.reset_combat_state = Mock()
         task.load_chars = Mock(return_value=True)
         task.force_abyss_combat = Mock()
+        task.lock_first_target = Mock()
         task.combat_end = Mock()
 
         task.combat_loop()
@@ -65,6 +66,7 @@ class CombatTransitionTest(unittest.TestCase):
         task.reset_combat_state.assert_called_once_with('wastes team changed')
         task.load_chars.assert_called_once_with()
         task.force_abyss_combat.assert_called_once_with()
+        task.lock_first_target.assert_called_once_with()
         second.perform.assert_called_once_with()
         self.assertIsNone(task._team_refresh)
 

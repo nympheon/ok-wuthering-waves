@@ -21,6 +21,15 @@ from src.task.BaseWWTask import isolate_white_text_to_black, isolate_dim_text_to
 logger = Logger.get_logger(__name__)
 cd_regex = re.compile(r'\d{1,2}\.\d')
 
+# 深塔、矩阵、海墟打着打着没锁到怪: 隔这么久点一下中键
+RELOCK_INTERVAL = 0.5
+# 程序自己开打时先锁怪: 没锁上隔这么久再点, 最多等这么久(怪刷出来的一瞬间锁不上), 还锁不上照样开打
+FIRST_LOCK_INTERVAL = 0.3
+FIRST_LOCK_TIME_OUT = 1.0
+# 自动打本, 宏跑着的时候: 这么久没见到队伍 HUD 了, 按键前看一眼是不是已经出结算页; 最快隔 FIGHT_OVER_INTERVAL 看一次(秒)
+HUD_GONE_LOOK = 2.0
+FIGHT_OVER_INTERVAL = 1.0
+
 
 class NotInCombatException(Exception):
     """未处于战斗状态异常。"""
@@ -55,6 +64,8 @@ class BaseCombatTask(CombatCheck):
     CD_OCR_REFERENCE_ASPECT_RATIO = 16 / 9
     hot_key_verified = False  # 热键是否已验证
     freeze_durations = []  # 记录冻结/卡肉的持续时间
+    # 自动打本: 这一局已经见过结算页了(stop_at_result 记, force_abyss_combat、combat_end 清)
+    _result_seen = False
 
     def __init__(self, *args, **kwargs):
         """初始化战斗任务。
@@ -72,6 +83,8 @@ class BaseCombatTask(CombatCheck):
         self._abyss_combat_active = False
         self._abyss_timer_checked_at = 0
         self._abyss_timer_value = None
+        self._relock_at = 0.0  # 上一次补锁的时刻(keep_target_locked)
+        self._over_looked = 0.0  # 上一次在宏按键前看打完没有的时刻(stop_after_fight)
 
         self.char_texts = ['char_1_text', 'char_2_text', 'char_3_text']
         self.add_text_fix({'Ｅ': 'e'})
@@ -293,33 +306,39 @@ class BaseCombatTask(CombatCheck):
     def revive_at_tower_and_heal(self):
         """搜索对应语言的无冠者/Crownless→探测打开地图→找最近传送点回血。
 
+
         不再依赖已被移除的 go_to_tower。改用 F2 图鉴搜索对应语言的目标名称后点"探测"，
         游戏会把地图定位到固定位置，从该位置寻找传送点回血，结果稳定可复现。
-        只点一次"探测"，等待地图打开后再操作，防止二次点击误触地图上的传送图标。
-        前提：调用前已回到大世界 (副本内死亡需先退本)。
+        每次打开图鉴只点一次"探测"，未确认地图打开时，从大世界重新打开图鉴再试一次。
         """
-        # 退本后可能仍在加载黑屏, 给足超时等待真正回到大世界 (原 go_to_tower 用 80s)
-        self.ensure_main(time_out=120)
-        # ① F2 图鉴 → 全部怪物 → 搜索对应语言的无冠者
-        gray_book = self.openF2Book("gray_book_all_monsters")
-        self.click_box(gray_book, after_sleep=1)
-        self.click(0.13, 0.14, after_sleep=0.5)  # 搜索图标
-        self.input_text(self.get_revive_search_boss_name())
-        self.sleep(0.3)
-        self.click(0.20, 0.14, after_sleep=0.3)  # 点搜索框确保焦点
-        self.send_key('enter', after_sleep=0.5)  # 回车确认搜索, 刷新结果列表
-        self.click(0.13, 0.24, after_sleep=0.5)  # 选中第一条结果
-        # ② 点"探测"打开地图并定位到目标 boss (只点一次, 避免地图打开后误触传送点)
-        self.click(0.89, 0.92, after_sleep=1)
-        # ③ 等待地图打开 (检测地图传送点), 若未打开则补点一次兜底
-        if not self.wait_until(lambda: self.find_best_match_in_box(
-                self.box_of_screen(0.1, 0.1, 0.9, 0.9),
-                ['map_way_point', 'map_way_point_big'], 0.6) is not None,
-                               time_out=4, raise_if_not_found=False):
-            logger.warning('复活后治疗：地图尚未打开，重试检测')
+        for _ in range(2):
+            # The party HUD can remain visible inside a timed instance during revival.
+            self.ensure_main(time_out=120)
+            if not self.wait_until(lambda: self.in_world() and not self.find_one(
+                    'revive_confirm_hcenter_vcenter', threshold=0.8), time_out=20, raise_if_not_found=False):
+                logger.warning('Open world not detected after revival')
+                continue
+            gray_book = self.openF2Book("gray_book_all_monsters", select_tab=False)
+            # Both the HUD and the revive item dialog can match the guide tab (#1900).
+            if self.in_team_and_world() or self.find_one('revive_confirm_hcenter_vcenter', threshold=0.8):
+                logger.warning('Party HUD or revive prompt still visible after opening the guide')
+                continue
+            self.click_box(gray_book, after_sleep=1.5)
+            self.click(0.13, 0.14, after_sleep=0.5)  # 搜索图标
+            self.input_text(self.get_revive_search_boss_name())
+            self.sleep(0.3)
+            self.click(0.20, 0.14, after_sleep=0.3)  # 点搜索框确保焦点
+            self.send_key('enter', after_sleep=0.5)
+            self.click(0.13, 0.24, after_sleep=0.5)  # 选中第一条结果
             self.click(0.89, 0.92, after_sleep=1)
-        # ④ 在已打开的地图上找最近传送点回血
-        self._travel_to_nearest_waypoint()
+            if self.wait_until(lambda: self.find_best_match_in_box(
+                    self.box_of_screen(0.1, 0.1, 0.9, 0.9),
+                    ['map_way_point', 'map_way_point_big'], 0.6) is not None,
+                    time_out=4, raise_if_not_found=False):
+                self._travel_to_nearest_waypoint()
+                return
+            logger.warning('No waypoint detected after opening the map from the guide')
+        raise RuntimeError(self.tr('Can not find a teleport to heal'))
 
     def teleport_to_heal(self):
         """按 M 开图, 就近找传送点回血 (供 FarmEchoTask 在 boss 点使用)。"""
@@ -335,11 +354,16 @@ class BaseCombatTask(CombatCheck):
         self.sleep(2)
         area = self.box_of_screen(0.1, 0.1, 0.9, 0.9)
         teleports = []
-        for name in ('map_way_point', 'map_way_point_big'):
-            for box in self.find_feature(name, box=area, threshold=0.6):
-                if all(abs(box.x - other.x) > 30 or abs(box.y - other.y) > 30
-                       for other in teleports):
-                    teleports.append(box)
+        for scan in range(3):
+            if scan:
+                self.sleep(1)
+            for name in ('map_way_point', 'map_way_point_big'):
+                for box in self.find_feature(name, box=area, threshold=0.6):
+                    if all(abs(box.x - other.x) > 30 or abs(box.y - other.y) > 30
+                           for other in teleports):
+                        teleports.append(box)
+            if teleports:
+                break
         if not teleports:
             raise RuntimeError(self.tr('Can not find a teleport to heal'))
         center_x, center_y = self.width / 2, self.height / 2
@@ -395,14 +419,42 @@ class BaseCombatTask(CombatCheck):
 
     def do_check_in_combat(self, target):
         if time.monotonic() < self._abyss_force_combat_until:
+            self.keep_target_locked()
             return True
         # A lost lock-on during an Abyss phase is not the end of the challenge.
         # Require actual timer OCR instead of trusting white HUD pixels.
         if getattr(self, '_abyss_combat_active', False) and self.in_team()[0]:
             remaining = self.get_abyss_remaining_time()
             if remaining is not None and remaining > 0:
+                self.keep_target_locked()
                 return self.scene.set_in_combat()
         return super().do_check_in_combat(target)
+
+    def keep_target_locked(self):
+        """深塔、矩阵、海墟: 计时在走就不判脱战, 没锁到怪也接着打(上面 do_check_in_combat), 锁定丢了在这里补:
+        点一下中键, 不等它锁上。宏跑着的时候框架不判脱战, 也就不补, 每段宏之间补一次(跟别的地方自动战斗一样)。"""
+        if time.monotonic() - self._relock_at < RELOCK_INTERVAL or self.in_liberation:
+            return
+        if not self.config.get('Auto Target', True):
+            return
+        char = self.get_current_char()
+        if char is not None and char.skip_combat_check():
+            return  # 这会儿锁不了怪(守岸人飞着、莉莉睡着……)
+        if not self.has_target() and self.in_team()[0]:
+            self._relock_at = time.monotonic()
+            self.middle_click()
+
+    def lock_first_target(self):
+        """程序自己开打(深塔、矩阵、海墟): force_abyss_combat 以后、出招以前先点中键锁怪, 跟手动按 F 一样
+        (AutoCombatTask.start_combat_by_key)。不先锁, 持宏队伍整段启动轴都是对着镜头方向打(12-17 用户看出来的)。返回锁没锁上。"""
+        started, clicked = time.monotonic(), 0.0
+        while not (locked := self.has_target()) and time.monotonic() - started < FIRST_LOCK_TIME_OUT:
+            if time.monotonic() - clicked >= FIRST_LOCK_INTERVAL:
+                clicked = time.monotonic()
+                self.middle_click()
+            super().next_frame()  # 不顺带查换没换队: 队伍刚认过, 这里抛出去没人接
+        self.log_info(f'开打前锁怪: {"锁上了" if locked else "没锁上, 照样开打"}({time.monotonic() - started:.1f}s)')
+        return locked
 
     def get_abyss_remaining_time(self, force=False):
         now = time.monotonic()
@@ -461,6 +513,7 @@ class BaseCombatTask(CombatCheck):
         return self.force_abyss_combat(started_at=last_seen)
 
     def force_abyss_combat(self, started_at=None):
+        self._result_seen = False
         self._in_combat = True
         self._abyss_combat_active = True
         self._abyss_force_combat_until = (time.monotonic() if started_at is None else started_at) + 5
@@ -1033,10 +1086,21 @@ class BaseCombatTask(CombatCheck):
         """战斗结束时调用的清理方法。"""
         current_char = self.get_current_char(raise_exception=False)
         if current_char:
-            current_char.on_combat_end(self.chars)
+            if self.at_result():
+                logger.info(f'结算页上了, 不做 {current_char} 收尾的切人')
+            else:
+                current_char.on_combat_end(self.chars)
         for char in self.chars:
             if char:
                 char.reset_state()
+        self._result_seen = False
+
+    def at_result(self):
+        """自动打本(任务写了 fight_over)这一局打完、已经在结算页上了: 见过结算页(stop_at_result), 或者队伍 HUD 不在了。
+        这时角色收尾的切人(on_combat_end)不做: 结算页上没人可切, 切人那几步只会干等到超时(12-17 深塔爱弥斯 6 秒)。"""
+        if getattr(self, 'fight_over', None) is None:
+            return False
+        return self._result_seen or not self.in_team()[0]
 
     def switch_healer(self):
         if self.switch_healer_enabled():
@@ -1078,6 +1142,48 @@ class BaseCombatTask(CombatCheck):
         frame = super().next_frame()
         check_rotation(self)
         return frame
+
+    def click(self, *args, **kwargs):
+        self.stop_after_fight()
+        return super().click(*args, **kwargs)
+
+    def send_key(self, *args, **kwargs):
+        self.stop_after_fight()
+        return super().send_key(*args, **kwargs)
+
+    def sleep(self, timeout):
+        if self._result_seen:
+            self.stop_after_fight()  # 结算页上了, 角色代码接住脱战还在等: 不陪它等
+        return super().sleep(timeout)
+
+    def stop_after_fight(self):
+        """自动打本(任务写了 fight_over): 宏按键前、等大招演完的时候(BaseChar.click_liberation)看一眼打完没有,
+        出结算页了就按脱战停手。这两种时候框架都不判脱战: 工坊下载的轴大多没有自己的看门狗(有的也是照几十秒前的旧画面看的),
+        会在结算页上一直按(12-17 深塔实机 26 秒~3 分钟); 大招打死 Boss 的那一下, 等大招演完要等满 7 秒才算(12-17 爱弥斯)。
+        按住的键由 BaseChar.perform 松开。见过结算页以后再按键、再等(sleep)就直接停, 不用再看。"""
+        if self._result_seen:
+            if not self.in_team()[0]:
+                raise NotInCombatException('结算页上了, 宏停手')
+            self._result_seen = False  # 队伍 HUD 又出来了: 刚才看错了, 接着打
+        over = getattr(self, 'fight_over', None)
+        if over is None or not (self._abyss_combat_active and (self.skip_combat_check or self.in_liberation)):
+            return
+        now = time.time()
+        if now - self.team_hud[0] < HUD_GONE_LOOK or now - self._over_looked < FIGHT_OVER_INTERVAL:
+            return
+        self._over_looked = now
+        self.executor.next_frame()  # 宏连按的时候不截图, 手上的是旧的
+        if not self.in_team()[0] and over():
+            self.stop_at_result('结算页出来了, 宏停手')
+
+    def stop_at_result(self, message):
+        """自动打本: 结算页出来了, 按脱战交回任务的 combat_loop。不走 raise_not_in_combat: 那里先等 2 秒复活框, 结算页上不会有。
+        记下见过结算页: 角色代码接住了脱战还接着按键、等待的(12-17 绯雪离场失败, 转去按数字键直接切人, 在结算页上又耗了 8 秒),
+        再按、再等就直接停(stop_after_fight), 收尾的切人也不做(combat_end); 这一局收完尾或者下一局开打(force_abyss_combat)才清掉。"""
+        logger.info(message)
+        self.reset_to_false(reason=message)
+        self._result_seen = True
+        raise NotInCombatException(message)
 
     def send_key_down(self, key, after_sleep=0):
         super().send_key_down(key)

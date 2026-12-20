@@ -166,6 +166,29 @@ class CodeStatusTest(TempConfigCase):
         self.assertEqual(chars[0].MARK, 'live')
 
 
+class CodeTagTest(TempConfigCase):
+    """代码指纹(出分模型分「换没换过代码」): 几个人实际加载的代码; 改一个字就变, 换行符不算; 不知道的 ''。"""
+
+    def test_tags(self):
+        native = team_code.code_tag(entry(SOURCE_NATIVE, KIND_NATIVE))
+        live = team_code.code_tag(entry(SOURCE_LOCAL, local_folder=str(self.live), is_live=True))
+        variant = team_code.code_tag(entry(local_folder=str(self.variant)))
+        self.assertEqual(len({native, live, variant}), 3)
+        self.assertTrue(all(len(tag) == 10 for tag in (native, live, variant)))
+        self.assertEqual(team_code.code_tag(entry(SOURCE_NATIVE, KIND_NATIVE)), native)
+        self.assertEqual(team_code.code_tag(entry(code={'filename': 'x.zip'})), '')  # 还没下到本地
+        self.assertEqual(team_code.code_tag(entry(SOURCE_LOCAL, local_folder=str(Path(self.temp.name) / 'gone'))), '')
+        path = self.variant / 'Hsin.py'
+        data = path.read_bytes()  # 换行符换成另一种(write_text 在 Windows 上写的是 CRLF)
+        path.write_bytes(data.replace(b'\r\n', b'\n') if b'\r\n' in data else data.replace(b'\n', b'\r\n'))
+        self.assertEqual(team_code.code_tag(entry(local_folder=str(self.variant))), variant)
+        path.write_text(custom_code('Hsin', 'variant2'), encoding='utf-8')
+        self.assertNotEqual(team_code.code_tag(entry(local_folder=str(self.variant))), variant)
+        # 存档里没有的人按内置代码: 和整队内置的只差心那一份
+        (self.variant / 'Hsin.py').unlink()
+        self.assertEqual(team_code.code_tag(entry(local_folder=str(self.variant))), native)
+
+
 class EnsureLocalCopyTest(TempConfigCase):
     def archive(self, hsin_mark):
         codes = {name: custom_code(name, 'live') for name in TEAM}
@@ -204,6 +227,20 @@ class EnsureLocalCopyTest(TempConfigCase):
                 team_code.ensure_local_copy(wanted)
 
 
+def f_start_card(delay):
+    """执行器里那张「F 开始战斗」兼容卡片: 队伍代码和 AxisWatch.f_settings 都按类名找它, 读「F 之后等待(秒)」。"""
+    card = type('FStartCombatTask', (), {})()
+    card.enabled = True
+    card.f_start_delay = delay
+    return card
+
+
+def gate_open(task, now, delay, last_opener=-1.0):
+    """照持宏队伍 opener_blocked_by 里按 F 的那一段: 按过 F、而且离按键够 delay 秒, 启动轴才放行。"""
+    f_press = task._f_last_press
+    return f_press > last_opener and now - f_press >= delay
+
+
 class ProgramFTest(unittest.TestCase):
     def test_program_f_press_looks_like_a_physical_one(self):
         task = types.SimpleNamespace(_f_last_press=-1)
@@ -213,6 +250,105 @@ class ProgramFTest(unittest.TestCase):
         team_code.note_program_f_press(task)
         self.assertGreaterEqual(task._f_last_press, before)
         self.assertEqual(task._f_last_press, task._f_pressed_at)
+
+    def clocked(self, delay, on_sleep=None):
+        """假钟, sleep 让它往前走。返回 (task, clock, slept, 换掉 team_code.time 的 patch)。"""
+        clock = [1000.0]
+        slept = []
+
+        def sleep(seconds):
+            slept.append(round(seconds, 3))
+            clock[0] += seconds
+            if on_sleep:
+                on_sleep(task)
+
+        executor = types.SimpleNamespace(trigger_tasks=[f_start_card(delay)], onetime_tasks=[])
+        task = types.SimpleNamespace(_f_last_press=-1, executor=executor, sleep=sleep)
+        fake_time = types.SimpleNamespace(time=lambda: clock[0], sleep=sleep)
+        return task, clock, slept, mock.patch.object(team_code, 'time', fake_time)
+
+    def test_pressed_waits_out_the_f_delay(self):
+        # 12-14 矩阵实机: 按完 F 立刻开打, 第一下离 F 0.00 秒, 门说「还在等怪」, 赞菲维这些队先跑了一整圈循环轴
+        task, clock, slept, patch = self.clocked(0.3)
+        with patch:
+            pressed_at = team_code.note_program_f_press(task)
+        self.assertEqual((pressed_at, task._f_last_press, task._f_pressed_at), (1000.0, 1000.0, 1000.0))
+        self.assertFalse(gate_open(task, 1000.0, 0.3))  # 不等就开打: 第一下被挡
+        self.assertEqual(slept, [0.35])  # 跟手动一样等够(多等一点余量)
+        self.assertTrue(gate_open(task, clock[0], 0.3, last_opener=900.0))  # 第一下就跑启动轴
+
+        task, clock, slept, patch = self.clocked(0.0)
+        with patch:
+            team_code.note_program_f_press(task)
+        self.assertEqual((slept, task._f_last_press), ([], 1000.0))  # 设成 0 = 按下就开打
+
+    def test_not_pressed_opens_the_gate_at_once(self):
+        # 没按 F(矩阵计时已经在走就直接打、海墟过图换下半): 不用等怪, 按键时刻往前记, 第一下就放行
+        task, clock, slept, patch = self.clocked(0.3)
+        with patch:
+            pressed_at = team_code.note_program_f_press(task, pressed=False)
+        self.assertEqual(slept, [])
+        self.assertEqual(clock[0], 1000.0)
+        self.assertAlmostEqual(pressed_at, 999.65)
+        self.assertEqual(task._f_last_press, task._f_pressed_at)
+        self.assertTrue(gate_open(task, clock[0], 0.3, last_opener=900.0))
+
+    def test_wait_follows_a_later_press(self):
+        # 前台发键时物理 F 监视也会记一次, 时刻比程序记的晚一点: 以晚的为准, 不然第一下还是差那一点被挡
+        def watcher(task):
+            if task._f_last_press == 1000.0:
+                task._f_last_press = task._f_pressed_at = 1000.04
+
+        task, clock, slept, patch = self.clocked(0.3, on_sleep=watcher)
+        with patch:
+            team_code.note_program_f_press(task)
+        self.assertEqual(slept, [0.35, 0.04])
+        self.assertTrue(gate_open(task, clock[0], 0.3))
+
+    def test_sleep_that_does_not_sleep_does_not_hang(self):
+        task, clock, slept, patch = self.clocked(0.3)
+        task.sleep = lambda seconds: slept.append(seconds)  # 钟不走
+        with patch:
+            team_code.note_program_f_press(task)
+        self.assertEqual(len(slept), team_code.F_DELAY_TRIES)
+
+
+class OpenerTest(unittest.TestCase):
+    """开打前站场的不是 1 号位(重开、再次挑战以后是上一把最后在场的人)就按「1」切回来, 换过来为止。"""
+
+    def task(self, field, switch_after=1, visible=True):
+        keys, slept, state = [], [], {'field': field}
+
+        def send_key(key):
+            keys.append(key)
+            if switch_after is not None and len(keys) >= switch_after:
+                state['field'] = 0
+
+        chars = [types.SimpleNamespace(index=index, is_current_char=index == field) for index in range(3)]
+        task = types.SimpleNamespace(in_team=lambda: (visible, state['field'] if visible else -1, 3),
+                                     send_key=send_key, sleep=slept.append, chars=chars)
+        return task, keys, slept
+
+    def test_switch_back(self):
+        task, keys, slept = self.task(2)
+        self.assertTrue(team_code.put_opener_on_field(task))
+        self.assertEqual((keys, slept), (['1'], [team_code.OPENER_POLL]))
+        self.assertEqual([char.is_current_char for char in task.chars], [True, False, False])
+        task, keys, slept = self.task(1, switch_after=2)  # 刚进场切人还在冷却: 一秒没换过来再按
+        self.assertTrue(team_code.put_opener_on_field(task))
+        self.assertEqual((keys, len(slept)), (['1', '1'], team_code.OPENER_POLLS + 1))
+
+    def test_nothing_to_do(self):
+        for field, visible, expected in ((0, True, True), (1, False, False)):  # 已经是 1 号位; HUD 认不出谁在场
+            task, keys, slept = self.task(field, visible=visible)
+            self.assertEqual(team_code.put_opener_on_field(task), expected)
+            self.assertEqual((keys, slept), ([], []))
+
+    def test_gives_up(self):
+        task, keys, slept = self.task(1, switch_after=None)
+        self.assertFalse(team_code.put_opener_on_field(task))
+        self.assertEqual(keys, ['1'] * team_code.OPENER_PRESSES)
+        self.assertEqual(len(slept), team_code.OPENER_PRESSES * team_code.OPENER_POLLS)
 
 
 if __name__ == '__main__':

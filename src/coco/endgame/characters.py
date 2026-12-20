@@ -71,14 +71,22 @@ ROVER = 'Rover'
 # 命座不算「高命座」的人(配队排先后时不看他们几链): 四星、常驻五星(歪出来的)、漂泊者(剧情送链)。
 # 他们 6 链很常见, 说明不了队强(12-11 用户的角色库: 6 链的除了心、爱弥斯、绯雪全是这几类)。
 # 12-11 网上核对过: 卜灵、灯灯、釉瑚是四星, 丽贝卡、莉莉是限定五星, 常驻池到 3.8 还是这五个; 以后出了四星在这里补
-CHEAP_CHAINS = frozenset({
-    # 四星
+# 四星单独一份: 导出队伍时他们没有专武可选
+FOUR_STARS = frozenset({
     'Aalto', 'Baizhi', 'Chixia', 'Danjin', 'Douling', 'Lumi', 'Mortefi', 'Sanhua', 'Taoqi', 'Yangyang', 'Youhu',
     'Yuanwu',
+})
+CHEAP_CHAINS = FOUR_STARS | frozenset({
     # 常驻五星
     'Calcharo', 'Encore', 'Jianxin', 'Lingyang', 'Verina',
     'Rover',
 })
+# 角色新旧看框架的登记顺序(planner.release_rank); 登记的位置和上线先后对不上的, 在这里写他排在谁后面。
+# 12-17 照 nanoka 上游戏头像的编号核对的(秧秧·玄翎登记在秧秧后面, 以前被当成最老的角色)
+RELEASE_AFTER = {
+    'ShoreKeeper': 'Xiangliyao', 'Lumi': 'Camellya', 'Denia': 'Aemeath', 'YangYangSp': 'Rebecca',
+    'Suisui': 'YangYangSp',
+}
 # 终焉矩阵里有两点疲劳的人(能上两队; 用户 12-11 说的奶位), 别人一点。稳态、奇点各算各的
 MATRIX_TWO_STAMINA = frozenset({'Baizhi', 'Verina', 'ShoreKeeper', 'Mornye', 'Suisui', 'Lily'})
 
@@ -109,11 +117,78 @@ ROVER_FORM_BY_TEAMMATE = {
 
 
 # 有两种共鸣模态的角色(编队卡片上带 ✦): 模态名照游戏里「共鸣模态·同奏」的写法, 顺序 = 切换面板上左右两个图标
-# (心 12-08 实机核对过; 爱弥斯的左右没核对, 切的时候按金圈认当前是哪边, 不靠这个顺序)。轴的说明里一般写了用哪个
+# (12-16 实机一个个切过, 照游戏弹的「已切换为共鸣模态·X」核对的; 达妮娅没有这个角色, 照技能说明里写的先后,
+# 另外四个的先后都和左右对得上)
 DUAL_MODES = {
     'Hsin': ('同奏', '电磁'),
-    'Aemeath': ('聚爆', '震谐'),
+    'Aemeath': ('震谐', '聚爆'),
+    'Lucilla': ('霜渐', '声骸'),
+    'Denia': ('聚爆', '集谐'),
+    'Linnai': ('震谐', '集谐'),
 }
+# 这支队用哪个模态: 轴的名字/说明/校正表写了的照写的(手法是照那个模态写的), 没写的按队友定——两种模态各要队友给不同的
+# 东西, 队里有谁就用哪种。从上往下第一条队里有这些人的算: 写类名的是这个人(漂泊者连形态一起写), 写属性的是「这个属性的
+# 主C」, 写 MAIN_DPS 的是随便哪个主C, None = 不管队友是谁; 一条都对不上就不切(照游戏里现在的)。第三项是为什么(日志里写,
+# 前面接那几个队友的名字)。
+# 依据是技能原文(nanoka 4.0.3, 12-16), 我们队伍代码注释里写明模态的 6 支队都和这张表一致
+MODE_RULES = {
+    'Hsin': (
+        ('同奏', ('Suoming', 'Jinhsi'), '能获得同奏, 心才响应得了'),
+        ('电磁', ('Douling', (ROVER, Elements.ELECTRIC)), '给怪挂电磁'),
+        ('电磁', ('Suisui', 'Chisa'), '加电磁层数上限'),
+        ('同奏', ('Lily',), '只给能响应同奏的人加攻击'),
+    ),
+    'Aemeath': (
+        ('聚爆', ('Denia',), '给怪挂聚爆、加深聚爆'),
+        ('震谐', ('Linnai', 'Mornye'), '能响应震谐'),
+        ('聚爆', ('Chisa', 'Suisui'), '加聚爆层数上限'),
+    ),
+    'Lucilla': (
+        ('声骸', ('Xigelika', 'Galbrena', 'Qiuyuan', 'Phrolova'), '靠声骸技能打伤害, 她给声骸技能加成、加深'),
+        ('霜渐', (Elements.ICE, 'Suisui'), '是冷凝, 她降冷凝抗性、加深霜渐'),
+    ),
+    'Denia': (
+        ('集谐', ('Luhesi', 'Qingxiao'), '能挂集谐, 吃她的全伤害加深'),
+        ('聚爆', (Elements.FIRE,), '是热熔, 她给全队热熔加成、加深聚爆'),
+        ('集谐', (CharType.MAIN_DPS,), '不是热熔, 用给下一个人全伤害加深的'),
+    ),
+    'Linnai': (
+        ('集谐', ('Luhesi', 'Qingxiao'), '能响应集谐'),
+        ('震谐', None, '没有要集谐的主C, 震谐她自己就能响应'),
+    ),
+}
+
+
+def mode_by_team(name, members, rover_form=None):
+    """轴没写模态的双模态角色按队友定用哪个(MODE_RULES) -> (模态, 为什么); 定不下来 (None, '')。"""
+    if rover_form is None:
+        rover_form = ROVER_FORM_BY_TEAMMATE.get(name)
+    for mode, partners, why in MODE_RULES.get(name, ()):
+        if partners is None:
+            return mode, why
+        mates = [mate for mate in members if mate != name and _is_partner(mate, partners, rover_form)]
+        if mates:
+            return mode, '、'.join(member_zh(mate, rover_form) for mate in mates) + why
+    return None, ''
+
+
+def _is_partner(mate, partners, rover_form):
+    if mate == ROVER:
+        key, role, element = (ROVER, rover_form), rover_role(rover_form), rover_form
+    else:
+        info = char_info(mate)
+        key, role, element = mate, info and info.role, info and info.element
+    return key in partners or (role == CharType.MAIN_DPS and (role in partners or element in partners))
+
+
+def team_modes(members, written=None, rover_form=None):
+    """这支队里双模态角色各用哪个模态 {类名: 模态}: written(轴里写的)有的照写的, 没有的按队友定; 定不下来的不放。"""
+    modes = {}
+    for name in members:
+        mode = (written or {}).get(name) or mode_by_team(name, members, rover_form)[0]
+        if mode and name in DUAL_MODES:
+            modes[name] = mode
+    return modes
 
 
 def rover_role(form):

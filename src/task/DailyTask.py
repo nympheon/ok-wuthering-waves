@@ -94,6 +94,7 @@ class DailyTask(EchoBoxMixin, WWOneTimeTask, BaseCombatTask):
         self.logged_in = False
         self.ensure_main(time_out=180)
         self.leave_realm_after_login()
+        self.redeem_codes_once()
 
         used_stamina, daily_reward_ready = self.open_daily()
         need_stamina = not daily_reward_ready and used_stamina < 180
@@ -167,11 +168,15 @@ class DailyTask(EchoBoxMixin, WWOneTimeTask, BaseCombatTask):
 
         self.claim_mail()
         self.sleep(1)
-        self.claim_battle_pass()
+        battle_pass_opened = self.claim_battle_pass()
         self.run_additional_tasks()
         if self.config.get(USE_ECHO_BOX_FOR_DAILY, False):
             self.complete_daily_with_echo_box()
-        self.log_info(self.tr('Daily Task Completed'), notify=True)
+        if battle_pass_opened:
+            self.log_info(self.tr('Daily Task Completed'), notify=True)
+        else:
+            self.log_warning(self.tr('Daily tasks finished. Battle Pass rewards skipped because the page was not detected.'),
+                             notify=True)
 
     def complete_daily_with_echo_box(self):
         """原日常领取完成后检查积分，必要时使用一个箱子，成功后复用原领取方法。
@@ -298,23 +303,55 @@ class DailyTask(EchoBoxMixin, WWOneTimeTask, BaseCombatTask):
         finally:
             merge_echo_task.notify_if_not_enough = old_notify_if_not_enough
 
+    def battle_pass_open(self):
+        # A number alone can also appear over the world HUD.
+        if self.in_team()[0] or self.in_world():
+            return False
+        if self.is_browser():
+            if self.find_one(Labels.esc_setting):
+                return False
+            # Reject Terminal IDs and progress fractions in place of a level.
+            return len(self.ocr(0.2, 0.13, 0.32, 0.22, match=re.compile(r'^(?:Lv\.?\s*)?\d{1,3}$', re.I))) == 1
+        return bool(self.ocr(0.2, 0.13, 0.32, 0.22, match=re.compile(r'\d+')))
+
+    def _terminal_battle_pass(self):
+        if not self.find_one(Labels.esc_setting):
+            return None
+        entries = self.ocr(0.40, 0.20, 0.94, 0.36,
+                           match=re.compile(r'^(?:先[约約][电電][台臺]|Pioneer\s*Podcast|先駆ラジオ)$', re.I))
+        return entries[0] if len(entries) == 1 else None
+
+    def _open_battle_pass(self):
+        if self.is_browser():
+            # Escape opens the Terminal without holding a browser modifier.
+            self.send_key('esc')
+            entry = self.wait_until(self._terminal_battle_pass, time_out=5, settle_time=0.3)
+            if not entry:
+                return False
+            # The icon is directly above its caption in the first row.
+            self.click(entry.center()[0], round(self.height * 0.19))
+        else:
+            try:
+                self.send_key_down('alt')
+                self.sleep(0.05)
+                self.click_relative(0.86, 0.05)
+            finally:
+                self.send_key_up('alt')
+        return self.wait_until(self.battle_pass_open, time_out=10, settle_time=1)
+
     def claim_battle_pass(self):
         self.log_info(self.tr('battle pass'))
-        self.send_key_down('alt')
-        self.sleep(0.05)
-        self.click_relative(0.86, 0.05)
-        self.send_key_up('alt')
-        if not self.wait_ocr(0.2, 0.13, 0.32, 0.22, match=re.compile(r'\d+'), settle_time=1, raise_if_not_found=False):
-            self.log_error(self.tr('can not battle pass, maybe ended'))
-        else:
+        opened = self._open_battle_pass()
+        if opened:
             self.click_relative(0.04, 0.3, after_sleep=1)
             self.click_relative(0.68, 0.91, hcenter=True, after_sleep=3)
             self.click_relative(0.04, 0.17, after_sleep=2)
             self.click_relative(0.68, 0.91, hcenter=True, after_sleep=2)
-            self.wait_ocr(0.2, 0.13, 0.32, 0.22, match=re.compile(r'\d+'),
-                          post_action=lambda: self.click(0.68, 0.91, after_sleep=1), settle_time=1,
-                          raise_if_not_found=False)
+            self.wait_until(self.battle_pass_open, time_out=10, settle_time=1)
+        else:
+            self.log_warning(self.tr('Battle Pass page not detected. Skipping rewards.'), screenshot=True)
         self.ensure_main()
+        return bool(opened)
 
     def open_daily(self):
         self.log_info(self.tr('open_daily'))
@@ -373,13 +410,6 @@ class DailyTask(EchoBoxMixin, WWOneTimeTask, BaseCombatTask):
             self.click(0.885, 0.250, after_sleep=2)
         self.log_info(self.tr('claim daily reward via  coordinate'))
         self.click(0.930, 0.882, after_sleep=1)
-        self.ensure_main(time_out=10)
-
-    def claim_mail(self):
-        self.info_set('current task', 'claim mail')
-        self.back(after_sleep=1.5)
-        self.click(0.64, 0.95, after_sleep=1)
-        self.click(0.14, 0.9, after_sleep=1)
         self.ensure_main(time_out=10)
 
 

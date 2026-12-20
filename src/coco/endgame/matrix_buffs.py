@@ -15,6 +15,7 @@ from pathlib import Path
 
 from ok import Logger
 from src.coco.endgame.characters import ROVER
+from src.coco.endgame.matrix_cards import join_lines
 
 logger = Logger.get_logger(__name__)
 
@@ -89,6 +90,30 @@ def titles_from_boxes(boxes, width, centers, half):
                 titles[index] = clean_title(titles[index] + str(box.name))
                 break
     return tuple(titles)
+
+
+def texts_from_boxes(boxes, width, centers, half):
+    """增幅回路页卡名下面说明的 OCR 结果 -> 四张卡各自的说明(一张卡的几行从上到下接起来; 读不出的是 '')。
+    同一行被拆成几个框的按 x 排。"""
+    lines = [[] for _ in centers]
+    for box in boxes or ():
+        x = (box.x + box.width / 2) / width
+        for index, center in enumerate(centers):
+            if abs(x - center) <= half:
+                lines[index].append(box)
+                break
+    texts = []
+    for found in lines:
+        rows = []
+        for box in sorted(found, key=lambda item: item.y + item.height / 2):
+            middle = box.y + box.height / 2
+            if rows and abs(middle - rows[-1][0]) <= max(box.height, 1) / 2:
+                rows[-1][1].append(box)
+            else:
+                rows.append((middle, [box]))
+        texts.append(join_lines(''.join(str(item.name) for item in sorted(row, key=lambda item: item.x))
+                                for _middle, row in rows))
+    return tuple(texts)
 
 
 def find_title(titles, wanted):

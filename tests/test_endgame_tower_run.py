@@ -4,6 +4,7 @@
 
 在 coco-ww 根目录跑:  python\\python.exe -X utf8 -m unittest tests.test_endgame_tower_run
 """
+import datetime
 import json
 import os
 import sys
@@ -21,19 +22,29 @@ import numpy as np  # noqa: E402
 from src.char.BaseChar import Elements  # noqa: E402
 from src.coco.endgame.axis_catalog import KIND_WHEELCHAIR, MODE_MATRIX, MODE_TOWER, SOURCE_WORKSHOP, AxisEntry  # noqa: E402
 from src.coco.endgame.characters import ROVER, char_info  # noqa: E402
-from src.coco.endgame.formation import Recognized, list_scrollbar, scrollbar_page_down  # noqa: E402
+from src.coco.endgame.formation import (  # noqa: E402
+    ELEMENT_HUES, MODE_BUTTON, TOWER_LIST, Recognized, list_scrollbar, mode_icon_point, mode_label_box,
+    scrollbar_page_down,
+)
 from src.coco.endgame.planner import (  # noqa: E402
     COPY_NONE, COPY_TO_2, TOWER_LEFT, TOWER_MIDDLE, TOWER_RIGHT, Candidate, CopiedRow, EmptySlot, ModePlan, TeamPick,
+    TowerFloor, tower_floors,
 )
 from src.coco.endgame.axis_catalog import MODE_WASTES  # noqa: E402
-from src.coco.endgame.settings import OPTIONS_DEFAULT, load_settings, mode_option, plan_options, with_mode_option  # noqa: E402
+from src.coco.endgame.roster import Roster  # noqa: E402
+from src.coco.endgame.settings import (  # noqa: E402
+    OPTIONS_DEFAULT, STYLE_AUTO, STYLE_PLAN, load_settings, mode_option, mode_style, plan_options, with_mode_option,
+    with_mode_style,
+)
 from src.coco.endgame.tower_run import (  # noqa: E402
     PAGE_FLOORS, PAGE_FORMATION, PAGE_OTHER_ZONE, PAGE_PERIODIC, PAGE_SELECT, PAGE_UNKNOWN, PAGE_WORLD, RESULT_FAILED,
-    RESULT_SUCCESS, Page, floor_jobs, parse_title, read_result, towers_in,
+    NEW_RECORD_MARKS, OLD_RECORD_MARKS, RESULT_MARKS, RESULT_SUCCESS, Enemy, FloorEffect, Page, effect_slot,
+    floor_jobs, gold_marks, load_effects, parse_floor_effect, parse_reset, parse_title, read_enemies, read_floor,
+    read_result, save_effects, towers_in,
 )
 from src.coco.endgame.TowerTask import (  # noqa: E402
-    EXIT_TEXT, LIST_SCROLLBAR_SPAN, LIST_SCROLLBAR_THUMB_XS, LIST_SCROLLBAR_TRACK_XS, LIST_SCROLLBAR_X,
-    RESULT_RETURN_POINT, RETRY_TEXT, RETURN_TEXT, TowerTask,
+    EXIT_TEXT, FLOOR_ROW_YS, FULL_MARKS, LIST_SCROLLBAR_SPAN, LIST_SCROLLBAR_THUMB_XS, LIST_SCROLLBAR_TRACK_XS,
+    LIST_SCROLLBAR_X, MARK_XS, RESULT_RETURN_POINT, RETRY_TEXT, RETURN_TEXT, TowerTask,
 )
 
 
@@ -62,6 +73,126 @@ class ParseTitleTest(unittest.TestCase):
         for text, extra, page in cases:
             with self.subTest(text=text):
                 self.assertEqual(parse_title(text, extra), page)
+
+
+class FloorEffectTest(unittest.TestCase):
+    """层列表右边「深境干扰」(12-14 实机 OCR 原文, 带「挑战记录已复写」「推荐属性」和后面的挑战目标)。"""
+
+    def test_parse(self):
+        cases = [
+            ('推荐属性深境干扰敌方导电抗性和湮灭抗性降低10%，冷凝抗性和气动抗性提升10%。暴击伤害提升25%。'
+             '角色响应同奏时，自身造成导电伤害提升30%，持续20秒。挑战目标通关剩余时间90秒',
+             FloorEffect((Elements.ELECTRIC, Elements.HAVOC), (Elements.ICE, Elements.WIND), ('同奏',))),
+            ('深境干扰战斗开始60秒后，角色攻击命中敌人时会使敌人受到伤害最终提升5%，每经过5秒该效果值提升5％，'
+             '最高提升至60％。敌方全属性抗性提升15%。敌方处于异常效应状态或谐度·偏移时移除。敌方受到伤害最终提升20%。'
+             '角色造成震谐伤害最终提升100%。角色施放变奏技能时，普攻最终伤害提升50%，持续20秒。'
+             '角色附加虚湮效应后，自身造成伤害最终提升45%，持续30秒。挑战目标通关剩余时间60秒',
+             FloorEffect(systems=('异常效应', '谐度破坏'))),
+            ('挑战记录已复写深境干扰推荐属性敌方气动抗性降低10％角色造成伤害时，无视目标25%防御。'
+             '敌方拥有異常效应时，受到伤害加深20%。挑战目标通关挑战通关剩余时间90秒姚战对免',
+             FloorEffect((Elements.WIND,), (), ('异常效应',))),
+            ('深境干扰推荐属性敌方冷凝抗性降低10％角色施放变奏技能时，攻击提升20%，持续15秒；角色施放共鸣技能时，'
+             '共鸣解放伤害加成提升30%，持续5秒，重复触发刷新持续时间挑战目标通关挑战',
+             FloorEffect((Elements.ICE,))),
+            ('', FloorEffect()),
+        ]
+        for text, effect in cases:
+            with self.subTest(text=text[:20]):
+                self.assertEqual(parse_floor_effect(text), effect)
+
+    def test_challenge_list_is_not_read(self):
+        # 挑战目标、挑战对象那块的字不算(怪的名字、「气动」图标说明之类)
+        self.assertEqual(parse_floor_effect('深境干扰暴击伤害提升25%。挑战目标通关剩余时间90秒挑战对象同奏导电伤害提升'),
+                         FloorEffect())
+
+    def test_describe(self):
+        effect = FloorEffect((Elements.ELECTRIC, Elements.HAVOC), (Elements.ICE, Elements.WIND), ('同奏',))
+        self.assertEqual(effect.describe(), '利导电、湮灭 抗冷凝、气动 同奏')
+        self.assertEqual(FloorEffect().describe(), '没有属性、体系偏向')
+        ice, plain = Enemy('霜鬃狼', Elements.ICE, 100), Enemy('坚岩斗士', None, 80)
+        full = FloorEffect(effect.favored, enemies=(ice, plain, ice))
+        self.assertEqual(full.describe_enemies(), '冷凝x2、物理')
+        self.assertEqual(full.resisted, (Elements.ICE,))  # 物理怪什么都不抗
+        self.assertEqual(full.summary(), '怪: 冷凝x2、物理; 干扰: 利导电、湮灭')
+        self.assertEqual(FloorEffect().summary(), '怪: 没读到; 干扰: 没有属性、体系偏向')
+
+    def test_reset(self):
+        self.assertEqual(parse_reset('G距周期重置21天0小时'), datetime.timedelta(days=21))
+        self.assertEqual(parse_reset('距周期重置 3 天 12 小时'), datetime.timedelta(days=3, hours=12))
+        self.assertIsNone(parse_reset('逆境深塔'))
+
+    def test_save_and_expire(self):
+        effects = {effect_slot(TOWER_MIDDLE, 1): FloorEffect(
+                       (Elements.ELECTRIC,), (Elements.ICE,), ('同奏',),
+                       (Enemy('芙露德莉斯', Elements.WIND, 100), Enemy('坚岩斗士', None, 75)), '敌方导电抗性降低10%'),
+                   effect_slot(TOWER_LEFT, 4): FloorEffect()}
+        now = datetime.datetime(2026, 12, 14, 4, 30)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'tower_floors.json')
+            self.assertEqual(load_effects(path, now), {})  # 没读过
+            save_effects(effects, datetime.timedelta(days=21), path, now)
+            loaded = load_effects(path, now + datetime.timedelta(days=20))
+            self.assertEqual(loaded, effects)
+            self.assertEqual(loaded[effect_slot(TOWER_MIDDLE, 1)].text, '敌方导电抗性降低10%')
+            self.assertEqual(load_effects(path, now + datetime.timedelta(days=21)), {})  # 换期作废
+            save_effects(effects, None, path, now)
+            self.assertEqual(load_effects(path, now), {})  # 不知道哪天换期的不用
+            with open(path, 'w', encoding='utf-8') as file:
+                file.write('{坏')
+            self.assertEqual(load_effects(path, now), {})
+            old = {'slots': {effect_slot(TOWER_MIDDLE, 1): {'favored': ['ELECTRIC'], 'disfavored': [], 'systems': []}},
+                   'expires': '2027-01-04T04:35'}
+            with open(path, 'w', encoding='utf-8') as file:
+                json.dump(old, file)
+            self.assertEqual(load_effects(path, now), {})  # 12-17 以前存的没读怪: 重读
+
+
+def text_box(name, x, y, width, height):
+    return SimpleNamespace(name=name, x=x, y=y, width=width, height=height)
+
+
+class ReadFloorTest(unittest.TestCase):
+    """层列表右边: 每只怪「等级100」左边的属性图标(按实机的样子画: 50 见方、框线是属性的颜色、底色花)。"""
+    GRAY = (176, 172, 168)
+
+    def frame(self, icons, width):
+        """icons = [(中心 x, 中心 y, 属性), …](2560 下)。"""
+        rng = np.random.default_rng(7)
+        frame = cv2.GaussianBlur(rng.integers(20, 90, (1440, 2560, 3), np.uint8), (31, 31), 0)
+        for x, y, element in icons:
+            color = self.GRAY if element is None else tuple(
+                int(value) for value in cv2.cvtColor(np.uint8([[[ELEMENT_HUES[element], 190, 225]]]),
+                                                     cv2.COLOR_HSV2BGR)[0, 0])
+            cv2.rectangle(frame, (x - 24, y - 24), (x + 24, y + 24), color, 2)
+            cv2.circle(frame, (x, y), 11, color, -1)
+        return cv2.resize(frame, (width, width * 9 // 16), interpolation=cv2.INTER_AREA)
+
+    def test_icons(self):
+        for element in (*ELEMENT_HUES, None):
+            for width in (2560, 1920, 1280):
+                with self.subTest(element=element, width=width):
+                    k = width / 2560
+                    frame = self.frame([(1267, 958, element)], width)
+                    # 「等级100」: 字左边 1301, 宽 131; 720p 时图标常被读进同一块, 只有右沿可靠
+                    texts = [text_box('☆等级100', 1262 * k, 938 * k, 171 * k, 41 * k)]
+                    self.assertEqual(read_enemies(texts, frame), (Enemy('', element, 100),))
+
+    def test_panel(self):
+        frame = self.frame([(1267, 1034, None), (1915, 1034, Elements.ELECTRIC)], 2560)
+        texts = [
+            text_box('深境干扰', 1056, 211, 150, 45), text_box('推荐属性', 1974, 209, 153, 46),
+            text_box('敌方气动抗性降低10%', 1152, 295, 400, 38),
+            text_box('攻击提升20%，持续15', 1153, 358, 400, 39), text_box('秒。', 1148, 401, 63, 46),
+            text_box('挑战目标', 1056, 494, 150, 46), text_box('通关剩余时间90秒', 1154, 564, 279, 40),
+            text_box('挑战对象', 1058, 790, 146, 40), text_box('坚岩斗士', 1243, 945, 150, 46),
+            text_box('琉璃刀伶', 1891, 945, 150, 46), text_box('等级80', 1949, 1014, 115, 41),
+            text_box('等级80', 1301, 1014, 115, 41), text_box('奏谕乐师', 1243, 1122, 150, 46),
+        ]
+        effect = read_floor(texts, frame)
+        self.assertEqual(effect.enemies, (Enemy('坚岩斗士', None, 80), Enemy('琉璃刀伶', Elements.ELECTRIC, 80)))
+        self.assertEqual(effect.favored, (Elements.WIND,))
+        self.assertEqual(effect.text, '敌方气动抗性降低10%。攻击提升20%，持续15秒。')  # 按行拼, 「%」结尾补句号
+        self.assertEqual(read_floor([], frame), FloorEffect())
 
 
 class ReadResultTest(unittest.TestCase):
@@ -98,7 +229,7 @@ class FloorJobsTest(unittest.TestCase):
             pick(TOWER_MIDDLE, 3, ('Douling', 'Hsin', 'Rover'), order=('Hsin', 'Douling', 'Rover'),
                  rover_form=Elements.ELECTRIC)]))
         self.assertEqual(job_list[0].order, ('Hsin', 'Douling', 'Rover'))
-        self.assertEqual(job_list[0].team_label, '心/卜灵/雷主')
+        self.assertEqual(job_list[0].team_label, '心(电磁)/卜灵/雷主')  # 说明没写模态: 按队友定
 
 
 class SettingsTest(unittest.TestCase):
@@ -158,6 +289,39 @@ class SettingsTest(unittest.TestCase):
         self.assertFalse(plan_options(dict(stored, mode_options=changed), MODE_TOWER).allow_advanced)
         self.assertTrue(plan_options(dict(stored, mode_options=changed), MODE_WASTES).allow_advanced)
 
+    def test_style_per_mode(self):
+        """打法每个本各存各的: 全自动分析不看手选(挑的人、轴、矩阵加删的队、海墟的信物), 深塔才按深境干扰排;
+        按配队表照原来的(手选的照用, 深塔不按干扰排)。"""
+        stored = {'manual_picks': {'tower/middle/3': 'axis-1'},
+                  'manual_teams': {'tower|middle|3': 'Hsin+Lily+Suoming'},
+                  'matrix_teams': {'stable': 1}, 'wastes_tokens': {'wastes|9|upper': '黄金信物1'},
+                  'mode_options': {MODE_TOWER: {'style': STYLE_AUTO}, MODE_MATRIX: {'style': 'nonsense'}}}
+        self.assertEqual(mode_style(stored, MODE_TOWER), STYLE_AUTO)
+        self.assertEqual(mode_style(stored, MODE_MATRIX), STYLE_PLAN)  # 存坏了: 按配队表
+        self.assertEqual(mode_style({}, MODE_WASTES), STYLE_PLAN)
+        effect = object()
+        tower = plan_options(stored, MODE_TOWER, tower_effects={'tower/middle/3': effect})
+        self.assertEqual((tower.manual, tower.teams), ({}, {}))
+        self.assertEqual((tower.tower_auto, tower.tower_effects), (True, {'tower/middle/3': effect}))
+        planned = plan_options(dict(stored, mode_options={}), MODE_TOWER, tower_effects={'tower/middle/3': effect})
+        self.assertEqual(planned.manual, {'tower/middle/3': 'axis-1'})
+        self.assertEqual(planned.teams, {'tower|middle|3': 'Hsin+Lily+Suoming'})
+        self.assertEqual((planned.tower_auto, planned.tower_effects), (False, {}))  # 按配队表: 原来的排法, 不看怪和干扰
+        self.assertEqual(plan_options(stored, MODE_MATRIX).matrix_teams, {'stable': 1})
+        auto_matrix = plan_options(dict(stored, mode_options={MODE_MATRIX: {'style': STYLE_AUTO}}), MODE_MATRIX)
+        self.assertEqual((auto_matrix.matrix_teams, auto_matrix.manual, auto_matrix.teams), ({}, {}, {}))
+        wastes = plan_options(stored, MODE_WASTES, wastes_gold=(), wastes_resist={})
+        self.assertEqual(wastes.wastes_tokens, {'wastes|9|upper': '黄金信物1'})
+        wastes = plan_options(dict(stored, mode_options={MODE_WASTES: {'style': STYLE_AUTO}}), MODE_WASTES,
+                              wastes_gold=(), wastes_resist={})
+        self.assertEqual(wastes.wastes_tokens, {})
+        changed = with_mode_style(stored, MODE_MATRIX, STYLE_AUTO)
+        self.assertEqual((changed[MODE_MATRIX], changed[MODE_TOWER]), ({'style': STYLE_AUTO}, {'style': STYLE_AUTO}))
+        self.assertEqual(stored['mode_options'][MODE_MATRIX], {'style': 'nonsense'})  # 给的是新字典
+        self.assertEqual(with_mode_style({}, MODE_WASTES, 'x')[MODE_WASTES], {'style': STYLE_PLAN})
+        both = with_mode_option({'mode_options': changed}, MODE_MATRIX, 'allow_advanced', True)
+        self.assertEqual(both[MODE_MATRIX], {'style': STYLE_AUTO, 'allow_advanced': True})  # 开关和打法互不覆盖
+
 
 class TowerTaskHelpersTest(unittest.TestCase):
     def only(self, text):
@@ -199,11 +363,11 @@ def text(name, x=100, y=100):
 
 class ResultPageTest(unittest.TestCase):
     """12-08 的结算页: 左下「返回深塔」; 右下中间层是「继续挑战」(直接去下一层, 队不对, 不点),
-    最后一层和打输了是「再次挑战」(旁边「调整阵容」开关)。esc 关不掉。"""
+    最后一层和打输了是「再次挑战」(旁边「调整阵容」开关)。esc 关不掉。12-17: 重打有成绩的层打完只有「确认成绩」。"""
 
     def test_button_words(self):
         self.assertTrue(RETURN_TEXT.match('返回深塔'))
-        self.assertTrue(RETURN_TEXT.match('确认成绩'))  # 老版本
+        self.assertTrue(RETURN_TEXT.match('确认成绩'))
         for other in ('继续挑战', '再次挑战', '调整阵容'):
             self.assertIsNone(RETURN_TEXT.match(other))
         self.assertTrue(RETRY_TEXT.search('再次挑战'))
@@ -211,28 +375,57 @@ class ResultPageTest(unittest.TestCase):
         self.assertTrue(EXIT_TEXT.match('返回'))
         self.assertIsNone(EXIT_TEXT.match('重新挑战'))
 
-    def fake(self, buttons, texts):
+    def fake(self, button, texts):
         clicks = []
         task = SimpleNamespace(
-            wait_ocr=lambda *args, **kwargs: buttons,
+            click_result_button=lambda match, time_out: button,
             ocr=lambda *args, **kwargs: texts,
-            click_box=lambda box, after_sleep=0: clicks.append(('box', box.name)),
             click_relative=lambda x, y, after_sleep=0: clicks.append(('relative', x, y)),
         )
         return task, clicks
 
     def test_click_return(self):
-        task, clicks = self.fake([text('返回深塔')], [])
+        task, clicks = self.fake(True, [])
         self.assertTrue(TowerTask.click_result_return(task))
-        self.assertEqual(clicks, [('box', '返回深塔')])
+        self.assertEqual(clicks, [])
         # 字没认到, 但还在结算页: 点它的位置
-        task, clicks = self.fake([], [text('挑战成功')])
+        task, clicks = self.fake(False, [text('挑战成功')])
         self.assertTrue(TowerTask.click_result_return(task))
         self.assertEqual(clicks, [('relative', *RESULT_RETURN_POINT)])
         # 不在结算页(还在场内): 不乱点
-        task, clicks = self.fake([], [text('剩余时间')])
+        task, clicks = self.fake(False, [text('剩余时间')])
         self.assertFalse(TowerTask.click_result_return(task))
         self.assertEqual(clicks, [])
+
+    def test_click_waits_until_the_button_is_still(self):
+        """按钮从 y 1260 滑到 1228 才停; 没停稳时点的不算, 停稳后前 lost 下也没点上。"""
+        def run(ys, lost=0, time_out=5):
+            state = {'frame': -1, 'left': False}
+            clicks, now = [], [0.0]
+
+            def ocr(*_args, **_kwargs):
+                y = ys[min(state['frame'], len(ys) - 1)] if ys else None
+                return [] if state['left'] or y is None else [text('再次挑战', 1500, y)]
+
+            def click_box(box, after_sleep=0):
+                clicks.append(box.y)
+                now[0] += after_sleep
+                state['left'] = box.y == ys[-1] and len(clicks) > lost
+
+            def next_frame():
+                state['frame'] += 1
+
+            def sleep(seconds):
+                now[0] += seconds
+
+            task = SimpleNamespace(height=1440, next_frame=next_frame, ocr=ocr, click_box=click_box, sleep=sleep)
+            with mock.patch('src.coco.endgame.TowerTask.time.time', lambda: now[0]):
+                return TowerTask.click_result_button(task, RETRY_TEXT, time_out), clicks, state['left']
+
+        self.assertEqual(run([None, 1260, 1245, 1233, 1228, 1228]), (True, [1228], True))
+        self.assertEqual(run([1228], lost=2), (True, [1228] * 3, True))  # 没点上: 按钮还在, 再点
+        self.assertEqual(run([1228], lost=9), (True, [1228] * 3, False))  # 怎么点都没用: 不没完没了
+        self.assertEqual(run([]), (False, [], False))
 
     def test_leave_dialog(self):
         def run(texts, overwrite=False):
@@ -248,24 +441,22 @@ class ResultPageTest(unittest.TestCase):
         self.assertEqual(run([], overwrite=True), (True, []))
 
     def test_retry(self):
-        def run(buttons, page_kind, start_ok=True):
+        def run(clicked, page_kind, start_ok=True):
             calls = []
             page = Page(page_kind)
             task = SimpleNamespace(
-                wait_ocr=lambda *args, **kwargs: buttons,
-                click_box=lambda box, after_sleep=0: calls.append(box.name),
+                click_result_button=lambda match, time_out: clicked,
                 handle_result_dialogs=lambda: calls.append('dialog'),
                 wait_page=lambda predicate, time_out=8.0, post_action=None: page if predicate(page) else None,
                 log_info=lambda message: None,
                 click_start=lambda match, fallback, expected: calls.append(('start', expected)) or start_ok)
             return TowerTask.click_retry(task), calls
 
-        self.assertEqual(run([], PAGE_WORLD), (False, []))
-        self.assertEqual(run([text('再次挑战')], PAGE_WORLD), (True, ['再次挑战', 'dialog']))
+        self.assertEqual(run(False, PAGE_WORLD), (False, []))
+        self.assertEqual(run(True, PAGE_WORLD), (True, ['dialog']))
         # 「调整阵容」开着: 先进编队页, 队没变, 直接开打
-        self.assertEqual(run([text('再次挑战')], PAGE_FORMATION),
-                         (True, ['再次挑战', 'dialog', ('start', PAGE_FORMATION)]))
-        self.assertFalse(run([text('再次挑战')], PAGE_FORMATION, start_ok=False)[0])
+        self.assertEqual(run(True, PAGE_FORMATION), (True, ['dialog', ('start', PAGE_FORMATION)]))
+        self.assertFalse(run(True, PAGE_FORMATION, start_ok=False)[0])
 
     def test_leave_after_failure(self):
         def run(returned, page_kind):
@@ -297,17 +488,52 @@ class ResultPageTest(unittest.TestCase):
         self.assertEqual(run([]), (False, ['esc', ('capture', 'unknown_pause_menu'), 'esc']))
 
 
+class StartMarkerTest(unittest.TestCase):
+    def test_box_reaches_a_near_marker(self):
+        """出生点离开战标记近(12-17 残响之塔 4 层, 9 米)图标在画面 12% 上下: 框的上沿要比它高, 又不框进右上角的菜单图标。"""
+        calls = []
+        task = SimpleNamespace(dismiss_arena_details=lambda: calls.append('dismiss'),
+                               box_of_screen=lambda x, y, to_x, to_y: (x, y, to_x, to_y),
+                               find_abyss_start_marker=lambda box=None: calls.append(box) or 'marker')
+        self.assertEqual(TowerTask.find_start_marker(task), 'marker')
+        dismissed, (x, y, to_x, to_y) = calls
+        self.assertEqual(dismissed, 'dismiss')
+        self.assertLessEqual(y, 172 / 1440)  # 实机: 图标上沿 y=172(2560x1440)
+        self.assertGreater(y, 101 / 1440)  # 右上角菜单图标下沿
+        self.assertGreaterEqual(x, 0.15)  # 任务栏那个同样的图标
+
+
+class FightOverTest(unittest.TestCase):
+    def test_macro_asks_for_the_result_page(self):
+        """宏来问打完没有(MacroKit): 看结算页那块字, 一秒最多读一次。"""
+        texts, reads = iter(['挑战失败', '', '挑战成功']), []
+
+        def ocr(*_args, **kwargs):
+            reads.append(kwargs.get('name'))
+            return [SimpleNamespace(name=next(texts), x=0, y=0)]
+
+        task = SimpleNamespace(_over_checked=0.0, ocr=ocr)
+        with mock.patch('src.coco.endgame.TowerTask.time.time', side_effect=[100.0, 100.5, 101.2, 102.3]):
+            self.assertEqual([TowerTask.fight_over(task) for _ in range(4)], [True, False, False, True])
+        self.assertEqual(len(reads), 3)
+
+
 class FightJobTest(unittest.TestCase):
     """只有认出「挑战失败」才按次数再次挑战; 没认出结算(不知道打没打)直接离开这层, 不重打。"""
 
-    def run_job(self, results, retries, retry_ok=True, start_ok=True):
+    def run_job(self, results, retries, retry_ok=True, start_ok=True, marks=3, overwrote=None):
         calls = []
         outcomes = iter(results)
+
+        def finish(_job):
+            calls.append('返回深塔')
+            task.overwrote = overwrote
+
         task = SimpleNamespace(
             info_set=lambda *args: None, log_info=lambda message: None, capture=lambda name: None,
             click_start=lambda *args: start_ok,
             fight_once=lambda job: next(outcomes),
-            finish_success=lambda job: calls.append('返回深塔'),
+            finish_success=finish, result_marks=lambda: marks,
             leave_after_failure=lambda job: calls.append('离开'),
             click_retry=lambda: calls.append('再次挑战') or retry_ok,
             record=lambda job, status, reason='': calls.append((status, reason)))
@@ -315,15 +541,283 @@ class FightJobTest(unittest.TestCase):
         return calls
 
     def test_outcomes(self):
-        self.assertEqual(self.run_job([RESULT_SUCCESS], 0), ['返回深塔', ('成功', '')])
+        self.assertEqual(self.run_job([RESULT_SUCCESS], 0), ['返回深塔', ('成功', '印记 3/3')])
         self.assertEqual(self.run_job([RESULT_FAILED, RESULT_SUCCESS], 1),
-                         ['再次挑战', '返回深塔', ('成功', '第 2 次')])
+                         ['再次挑战', '返回深塔', ('成功', '第 2 次, 印记 3/3')])
+        self.assertEqual(self.run_job([RESULT_SUCCESS], 0, marks=2, overwrote=True), ['返回深塔', ('成功', '印记 2/3')])
+        self.assertEqual(self.run_job([RESULT_SUCCESS], 0, marks=1, overwrote=False),
+                         ['返回深塔', ('成功', '印记 1/3, 没覆盖原纪录')])
         self.assertEqual(self.run_job([RESULT_FAILED, RESULT_FAILED], 1),
                          ['再次挑战', '离开', ('失败', '打了 2 次没过')])
         self.assertEqual(self.run_job([RESULT_FAILED], 2, retry_ok=False),
                          ['再次挑战', '离开', ('失败', '没找到再次挑战')])
         self.assertEqual(self.run_job(['没认出结算'], 3), ['离开', ('失败', '没认出结算')])
         self.assertEqual(self.run_job([], 3, start_ok=False), [('失败', '没点到开启挑战')])
+
+
+class OverwriteDialogTest(unittest.TestCase):
+    """重打有成绩的层, 结算后弹「确认纪录」(12-17 实机): 字上不写好坏, 数两边的印记, 新的不比原来少才覆盖。"""
+    TEXTS = ('是否覆盖 深境区·回音之塔·第4层 的挑战成绩', '原纪录', '新纪录', '取消', '确认')
+
+    @staticmethod
+    def frame(*marks, width=2560):
+        """marks = [(三个点, 几个是金的), …]; 没拿到的画灰的。"""
+        frame = np.full((1440, 2560, 3), 235, np.uint8)
+        for points, count in marks:
+            for index, (x, y) in enumerate(points):
+                triangle = np.array([(x, y - 18), (x - 20, y + 16), (x + 20, y + 16)])
+                cv2.polylines(frame, [triangle], True, (50, 157, 208) if index < count else (150, 150, 150), 7)
+        return cv2.resize(frame, (width, width * 9 // 16), interpolation=cv2.INTER_AREA)
+
+    def test_count(self):
+        for width in (2560, 1920, 1280):
+            for count in range(4):
+                with self.subTest(width=width, count=count):
+                    self.assertEqual(gold_marks(self.frame((RESULT_MARKS, count), width=width), RESULT_MARKS), count)
+
+    def answer(self, old, new, texts=TEXTS):
+        """返回 (弹没弹框, 点了什么, 覆盖没有)。"""
+        clicks = []
+        frame = self.frame((OLD_RECORD_MARKS, old), (NEW_RECORD_MARKS, new))
+        task = SimpleNamespace(
+            ocr=lambda *args, **kwargs: [text_box(text, 100, 100 * index, 100, 40) for index, text in enumerate(texts)],
+            sleep=lambda seconds: None, next_frame=lambda: frame, capture=lambda tag: None, log_info=lambda line: None,
+            click_box=lambda box, after_sleep=0: clicks.append(box.name), overwrote=None,
+            send_key=lambda key, after_sleep=0: clicks.append(key))
+        task.keep_new_record = lambda text: TowerTask.keep_new_record(task, text)
+        return TowerTask.handle_overwrite_dialog(task), clicks, task.overwrote
+
+    def test_only_when_not_worse(self):
+        self.assertEqual(self.answer(3, 3), (True, ['确认'], True))
+        self.assertEqual(self.answer(1, 2), (True, ['确认'], True))
+        self.assertEqual(self.answer(3, 2), (True, ['取消'], False))
+        self.assertEqual(self.answer(0, 1), (True, ['确认'], True))  # 深境之塔过了也可能一个印记都没有
+        self.assertEqual(self.answer(0, 0), (True, ['取消'], False))  # 没数出来: 留原来的
+        self.assertEqual(self.answer(3, 0), (True, ['取消'], False))
+        self.assertEqual(self.answer(2, 3, self.TEXTS[:3]), (True, ['esc'], False))  # 没认到按钮
+        self.assertEqual(self.answer(2, 3, ('挑战成功',)), (False, [], None))
+
+    def test_wastes_goes_by_the_words(self):
+        from src.coco.endgame.WastesTask import WastesTask
+        self.assertTrue(WastesTask.keep_new_record(None, '是否覆盖原来的成绩'))
+        self.assertFalse(WastesTask.keep_new_record(None, '本次积分低于原成绩, 是否覆盖'))
+
+
+class FakeTower:
+    """全自动分析开打前看的东西: 假的三座塔(每层几个印记、什么怪)和角色疲劳, 记下点了什么。"""
+    CONFIG_FULL, CONFIG_ONLY = TowerTask.CONFIG_FULL, TowerTask.CONFIG_ONLY
+    prepare_auto = TowerTask.prepare_auto
+    scan_floors = TowerTask.scan_floors
+    scan_fatigue = TowerTask.scan_fatigue
+    record_teams = TowerTask.record_teams
+    planned_jobs = TowerTask.planned_jobs
+    only_floors = TowerTask.only_floors
+
+    def __init__(self, marks, effects=None, fatigue=None, records=None, no_formation='', **config):
+        self.marks = {tower: dict(enumerate(marks.get(tower, (3, 3, 3, 3)), 1))
+                      for tower in (TOWER_LEFT, TOWER_RIGHT, TOWER_MIDDLE)}
+        self.effects, self.fatigue, self.no_formation = effects or {}, fatigue, no_formation
+        self.records = records or {}  # {(塔, 层): 这层现在的记录是谁打的}
+        self.heads = SimpleNamespace(has=lambda name: True)
+        self.config, self.calls, self.lines, self.at = config, [], [], None
+
+    @property
+    def frame(self):
+        return self.at  # 假的层列表画面: 记着是哪座塔的, read_record 照它给
+
+    def enter_tower(self, tower):
+        self.at = tower
+        self.calls.append(f'进{tower}')
+        return True
+
+    def tower_full(self, tower):
+        return all(value == 3 for value in self.marks[tower].values())
+
+    def floor_marks(self):
+        return self.marks[self.at]
+
+    def read_floor_panel(self, floor):
+        self.calls.append(f'读{self.at}{floor}')
+        return self.effects.get((self.at, floor), FloorEffect())
+
+    def enter_formation(self, tower, floor, skip_full=False):
+        self.calls.append(f'编队页{tower}{floor}')
+        return self.no_formation
+
+    def read_list(self, cost, roster):
+        self.calls.append(f'读疲劳(扣{cost})')
+        return self.fatigue, None
+
+    def back_to_select(self):
+        return True
+
+    def go_to_tower_select(self):
+        pass
+
+    def ocr(self, *args, **kwargs):
+        return []
+
+    def info_set(self, *args):
+        pass
+
+    def log_info(self, line):
+        self.lines.append(line)
+
+
+class AutoPrepareTest(unittest.TestCase):
+    """全自动分析开打前: 只看没满印记的层, 没读过的怪才读, 疲劳在扣得最少的那层编队页读, 读不到也照样排。"""
+    HSIN, HIYUKI = ('Hsin', 'Lily', 'Suoming'), ('Hiyuki', 'Lucilla', 'Suisui')
+    ICE = FloorEffect(enemies=(Enemy('霜鬃狼', Elements.ICE, 100),))
+    THUNDER = FloorEffect(enemies=(Enemy('雷鬃狼', Elements.ELECTRIC, 90),))
+
+    def prepare(self, task, cached=None):
+        roster = Roster()
+        for name in self.HSIN + self.HIYUKI:
+            roster.set_owned(name)
+        entries = [AxisEntry(members=tuple(sorted(team)), source=SOURCE_WORKSHOP, kind=KIND_WHEELCHAIR, name='Pack',
+                             description='一条测试用的轴, 说明写得够长') for team in (self.HSIN, self.HIYUKI)]
+        self.saved = []
+        def read_record(frame, floor, names, _library):
+            return tuple(name for name in task.records.get((frame, floor), ()) if name in names)
+
+        with mock.patch.multiple('src.coco.endgame.TowerTask', load_roster=lambda: roster, build_catalog=lambda: entries,
+                                 load_effects=lambda: dict(cached or {}), read_record_team=read_record,
+                                 save_effects=lambda effects, refresh: self.saved.append((effects, refresh))):
+            jobs = task.prepare_auto(dict(OPTIONS_DEFAULT, allow_generic=False,
+                                          mode_options={MODE_TOWER: {'style': STYLE_AUTO}}))
+        return {(job.tower, job.floor): job.pick.entry.members for job in jobs}
+
+    def test_unfinished_floors(self):
+        effects = {(TOWER_MIDDLE, 3): self.ICE, (TOWER_MIDDLE, 4): self.ICE, (TOWER_LEFT, 4): self.THUNDER}
+        task = FakeTower({TOWER_LEFT: (3, 3, 3, 0), TOWER_MIDDLE: (3, 3, 2, 0)}, effects)
+        self.assertEqual(self.prepare(task), {(TOWER_LEFT, 4): self.HIYUKI, (TOWER_MIDDLE, 3): self.HSIN,
+                                              (TOWER_MIDDLE, 4): self.HSIN})
+        self.assertEqual(task.calls, ['进left', '读left4', '进middle', '读middle3', '读middle4',
+                                      '进left', '编队页left4', '读疲劳(扣4)'])  # 回音之塔 12/12: 不进
+        self.assertEqual(set(self.saved[-1][0]), {effect_slot(*key) for key in effects})
+        self.assertTrue(any('残响之塔 4 层 印记 0/3, 怪: 导电' in line for line in task.lines), task.lines)
+        self.assertTrue(any('不逆抗性' in line for line in task.lines), task.lines)
+
+    def test_read_floors_are_kept(self):
+        cached = {effect_slot(TOWER_MIDDLE, 4): self.ICE}
+        task = FakeTower({TOWER_MIDDLE: (3, 3, 3, 1)})
+        self.assertEqual(self.prepare(task, cached), {(TOWER_MIDDLE, 4): self.HSIN})
+        self.assertEqual(task.calls, ['进middle', '进middle', '编队页middle4', '读疲劳(扣5)'])
+        self.assertEqual(self.saved, [])
+
+    def test_fatigue_decides(self):
+        effects = {effect_slot(TOWER_MIDDLE, 4): FloorEffect(enemies=(Enemy('怪', Elements.WIND, 100),))}
+        task = FakeTower({TOWER_MIDDLE: (3, 3, 3, 0)}, fatigue=dict.fromkeys(self.HSIN, 0))
+        self.assertEqual(self.prepare(task, effects), {(TOWER_MIDDLE, 4): self.HIYUKI})
+        task = FakeTower({TOWER_MIDDLE: (3, 3, 3, 0)}, fatigue=dict.fromkeys(self.HSIN + self.HIYUKI, 4))
+        self.assertEqual(self.prepare(task, effects), {})
+        self.assertTrue(any('没排上队' in line for line in task.lines), task.lines)
+
+    def test_record_team_again(self):
+        """没拿满的层就是心锁莉打的: 他们疲劳用光了也能重打这层(不再扣), 别的层轮不到。"""
+        effects = {effect_slot(TOWER_MIDDLE, floor): self.ICE for floor in (3, 4)}
+        task = FakeTower({TOWER_MIDDLE: (3, 3, 3, 2)}, fatigue=dict.fromkeys(self.HSIN, 0),
+                         records={(TOWER_MIDDLE, 4): self.HSIN})
+        self.assertEqual(self.prepare(task, effects), {(TOWER_MIDDLE, 4): self.HSIN})
+        self.assertTrue(any('深境之塔 4 层 现在的记录是' in line and '重打不再扣疲劳' in line for line in task.lines), task.lines)
+        self.assertEqual(task.list_frames, {})  # 认完就放掉
+        task = FakeTower({TOWER_MIDDLE: (3, 3, 2, 3)}, fatigue=dict.fromkeys(self.HSIN, 0),
+                         records={(TOWER_MIDDLE, 4): self.HSIN})
+        self.assertEqual(self.prepare(task, effects), {(TOWER_MIDDLE, 3): self.HIYUKI})
+
+    def test_full_floors_only_when_asked(self):
+        self.assertEqual(self.prepare(FakeTower({})), {})
+        task = FakeTower({}, **{TowerTask.CONFIG_FULL: True})
+        jobs = self.prepare(task)  # 复写的 1~3 层(默认选项)不重打
+        self.assertEqual(sorted({call for call in task.calls if call.startswith('读') and '疲劳' not in call}),
+                         ['读left4', '读middle1', '读middle2', '读middle3', '读middle4', '读right4'])
+        self.assertLessEqual(set(jobs), {(TOWER_LEFT, 4), (TOWER_RIGHT, 4),
+                                         *((TOWER_MIDDLE, floor) for floor in (1, 2, 3, 4))})
+        task = FakeTower({TOWER_MIDDLE: (0, 0, 0, 0)}, **{TowerTask.CONFIG_ONLY: '深境2'})
+        self.assertEqual(set(self.prepare(task)), {(TOWER_MIDDLE, 2)})
+        self.assertNotIn('读middle1', task.calls)
+
+    def test_goes_on_when_something_cannot_be_read(self):
+        task = FakeTower({TOWER_MIDDLE: (3, 3, 3, 0)}, no_formation='进不了编队页')
+        self.assertEqual(set(self.prepare(task)), {(TOWER_MIDDLE, 4)})  # 没读到疲劳: 当都是满的
+        self.assertTrue(any('当每人都是满的' in line for line in task.lines), task.lines)
+        task = FakeTower({TOWER_MIDDLE: (3, 3, 3, 0)})
+        task.go_to_tower_select = mock.Mock(side_effect=RuntimeError('走不到深境区选塔页'))
+        jobs = self.prepare(task)  # 一样都没读到: 照复写的选项排, 打的时候满印记的会跳过
+        self.assertGreater(len(jobs), 1)
+        self.assertTrue(any('没读全' in line for line in task.lines), task.lines)
+
+
+class ReadListTest(unittest.TestCase):
+    """编队页角色列表从头翻到尾读疲劳、等级、漂泊者的形态。"""
+
+    def read(self, pages, owned, to_end=True, form=Elements.WIND):
+        """pages = [[(类名, 卡上的疲劳 或 '不足' 或 None, 等级), …], …]; 认不出的卡类名写 ''。"""
+        cards = [[SimpleNamespace(name=name, insufficient=value == '不足', selected=False, card_left=142, card_top=index,
+                                  value=value, level=level) for index, (name, value, level) in enumerate(page)]
+                 for page in pages]
+        self.page, self.lines = 0, []
+        current = lambda top: cards[self.page][int(top)]  # noqa: E731
+
+        def page_down(_frame):
+            self.page += 1
+            return self.page < len(cards)
+
+        def bar(_frame):
+            return (272, 1239) if to_end and self.page == len(cards) - 1 else (272, 700)
+
+        task = SimpleNamespace(
+            heads=SimpleNamespace(all_names=lambda: []), width=2560, card_check=None, list_layout=TOWER_LIST,
+            scrollbar_span=LIST_SCROLLBAR_SPAN, scroll_list_to_top=lambda: None, next_frame=lambda: None, list_bar=bar,
+            page_list_down=page_down, read_fatigue=lambda frame, x, top, cost: current(top).value,
+            read_level=lambda frame, x, top: current(top).level, log_info=self.lines.append,
+            target_element=lambda name: Elements.FIRE)
+        with mock.patch.multiple('src.coco.endgame.TowerTask', scan_cards=lambda *args: cards[self.page],
+                                 card_element=lambda frame, card: form if card.name == ROVER else Elements.FIRE):
+            return TowerTask.read_list(task, 4, SimpleNamespace(owned_classes=lambda: set(owned)))
+
+    def test_reads_everyone(self):
+        fatigue, form = self.read([[('Hsin', 10, 90), ('Aemeath', 2, 90), (ROVER, 10, 90)],
+                                   [(ROVER, 10, 90), ('Sanhua', 4, 70), ('Lupa', '不足', 90), ('Yinlin', None, 90)]],
+                                  ['Hsin', 'Aemeath', ROVER, 'Sanhua', 'Lupa', 'Yinlin', 'Changli'])
+        self.assertEqual(fatigue, {'Hsin': 10, 'Aemeath': 2, ROVER: 10, 'Sanhua': 0, 'Lupa': 0, 'Changli': 0})
+        self.assertEqual(form, Elements.WIND)
+        text = '\n'.join(self.lines)
+        self.assertIn('疲劳不满的: 爱弥斯 2, 长离 0, 露帕 0; 满的 2 人', text)  # 没练的单独列
+        self.assertIn('没练的(低于 80 级)不上场: 散华 70', text)
+        self.assertIn('疲劳没读出来, 当是满的: 吟霖', text)
+
+    def test_unknown_skin_is_not_settled(self):
+        # 有张认不出的热熔卡(新皮肤): 没看到的热熔角色不下结论
+        fatigue, _form = self.read([[('Hsin', 10, 90), ('', None, None)]], ['Hsin', 'Changli'])
+        self.assertEqual(fatigue, {'Hsin': 10})
+
+    def test_not_to_the_end(self):
+        fatigue, _form = self.read([[('Hsin', 10, 90)]], ['Hsin', 'Changli'], to_end=False)
+        self.assertEqual(fatigue, {'Hsin': 10})
+        self.assertTrue(any('没翻到底' in line for line in self.lines))
+
+
+class FloorMarksTest(unittest.TestCase):
+    def test_marks_and_skip(self):
+        frame = np.zeros((1440, 2560, 3), np.uint8)
+        want = {1: 3, 2: 2, 3: 0, 4: 3}
+        for floor, count in want.items():
+            for x in MARK_XS[:count]:
+                cv2.circle(frame, (int(x * 2560), int(FLOOR_ROW_YS[floor] * 1440)), 14, (235, 235, 235), -1)
+        task = SimpleNamespace(next_frame=lambda: frame)
+        self.assertEqual(TowerTask.floor_marks(task), want)
+
+        def run(full, reason):
+            calls = []
+            task = SimpleNamespace(config={TowerTask.CONFIG_FULL: full}, CONFIG_FULL=TowerTask.CONFIG_FULL,
+                                   enter_formation=lambda tower, floor, skip_full: calls.append(skip_full) or reason,
+                                   record=lambda job, status, reason='': calls.append((status, reason)))
+            return TowerTask.open_formation(task, SimpleNamespace(tower=TOWER_MIDDLE, floor=1)), calls
+
+        self.assertEqual(run(False, FULL_MARKS), (False, [True, ('跳过', FULL_MARKS)]))
+        self.assertEqual(run(True, '进不了编队页'), (False, [False, ('失败', '进不了编队页')]))
+        self.assertEqual(run(False, ''), (True, [True]))
 
 
 class FakeFormation:
@@ -403,6 +897,118 @@ class FakeFormation:
             'src.coco.endgame.TowerTask', unknown_cards=self.unknown, read_preview=self.preview, is_selected_card=self.selected,
             card_crop=lambda frame, card, layout=None: f'{frame}:{card.card_left:.0f}',
             list_signature=lambda frame, layout=None: frame, same_list=lambda before, after: before == after)
+
+
+class FakeModePanel:
+    """「共鸣模态临时切换」面板(12-16 实机): 卡上写着现在的模态, 点左右哪个图标都是换成另一个。"""
+    ref_box = TowerTask.ref_box
+    set_modes = TowerTask.set_modes
+    switch_modes = TowerTask.switch_modes
+    switch_mode = TowerTask.switch_mode
+    read_mode = TowerTask.read_mode
+    modes_not_set = TowerTask.modes_not_set
+
+    def __init__(self, shown, opens=True, unread=(), stuck=False, pages=()):
+        self.shown = dict(shown)  # 号位 -> [另一个, 现在的]
+        self.opens, self.stuck = opens, stuck
+        self.unread = list(unread)  # 第几次读字读不出来
+        self.pages = list(pages)  # 关面板以后看到的画面(没给的就是编队页)
+        self.reads = 0
+        self.clicks, self.keys, self.logs = [], [], []
+
+    def next_frame(self):
+        return np.zeros((1440, 2560, 3), np.uint8)
+
+    def ocr(self, *box, frame=None, name=None):
+        slot = next(slot for slot in range(3) if box == self.ref_box(mode_label_box(slot)))
+        self.reads += 1
+        if slot not in self.shown or self.reads in self.unread:
+            return []
+        return [SimpleNamespace(name=f'共鸣模态·{self.shown[slot][1]}', x=0, y=0)]
+
+    def wait_ocr(self, *box, **kwargs):
+        return [SimpleNamespace(name='共鸣模态临时切换', x=0, y=0)] if self.opens else []
+
+    def click_ref(self, x, y, after_sleep=0):
+        self.clicks.append((x, y))
+        if not self.stuck:
+            for slot, modes in self.shown.items():
+                if (x, y) in (mode_icon_point(slot, 0), mode_icon_point(slot, 1)):
+                    modes.reverse()
+
+    def send_key(self, key, after_sleep=0):
+        self.keys.append(key)
+
+    def sleep(self, seconds):
+        pass
+
+    def read_page(self):
+        return Page(self.pages.pop(0) if self.pages else PAGE_FORMATION)
+
+    def log_info(self, message):
+        self.logs.append(message)
+
+
+class SwitchModesTest(unittest.TestCase):
+    """切模态: 用哪个照轴写的、没写的按队友定; 已经对了不点(再点会翻过去), 看不出来不乱点。"""
+
+    @staticmethod
+    def job(order, char_modes=None):
+        return SimpleNamespace(order=order, pick=pick(TOWER_MIDDLE, 1, order, char_modes=char_modes))
+
+    def test_already_right_is_not_clicked(self):
+        panel = FakeModePanel({2: ['电磁', '同奏']})
+        self.assertEqual(panel.set_modes(self.job(('Lily', 'Suoming', 'Hsin'))), (True, ''))
+        self.assertEqual((panel.clicks, panel.keys), ([MODE_BUTTON], ['esc']))
+        self.assertEqual(panel.logs, ['心用同奏模态(锁暝能获得同奏, 心才响应得了)'])
+
+    def test_switches_every_dual_member(self):
+        panel = FakeModePanel({1: ['聚爆', '集谐'], 2: ['聚爆', '震谐']})
+        self.assertEqual(panel.set_modes(self.job(('Chisa', 'Denia', 'Aemeath'))), (True, ''))
+        self.assertEqual([modes[1] for modes in panel.shown.values()], ['聚爆', '聚爆'])
+        self.assertEqual(panel.clicks, [MODE_BUTTON, mode_icon_point(1, 0), mode_icon_point(2, 1)])
+        panel = FakeModePanel({2: ['电磁', '同奏']})  # 轴写明的照写的
+        self.assertEqual(panel.set_modes(self.job(('Lily', 'Suoming', 'Hsin'), {'Hsin': '电磁'})), (True, ''))
+        self.assertEqual((panel.shown[2][1], panel.logs), ('电磁', ['心用电磁模态(轴里写的)']))
+
+    def test_unread_label_is_read_again_not_clicked(self):
+        panel = FakeModePanel({2: ['电磁', '同奏']}, unread=(1, 2))
+        self.assertEqual(panel.set_modes(self.job(('Lily', 'Suoming', 'Hsin'))), (True, ''))
+        self.assertEqual((panel.reads, panel.clicks), (3, [MODE_BUTTON]))
+
+    def test_side_tells_when_the_label_does_not(self):
+        panel = FakeModePanel({2: ['电磁', '同奏']}, unread=range(1, 9))
+        for side, mode in ((0, '同奏'), (1, '电磁'), (None, None)):
+            with mock.patch('src.coco.endgame.TowerTask.mode_selected_side', return_value=side):
+                self.assertEqual(panel.read_mode(2, 'Hsin'), mode)
+
+    def test_not_switched(self):
+        """切不到: 轴写明的算没成(手法是照那个模态写的); 按队友定的提一句接着打。"""
+        order = ('Lily', 'Suoming', 'Hsin')
+        for char_modes, ok in (({'Hsin': '电磁'}, False), (None, True)):
+            mode = '电磁' if char_modes else '同奏'
+            panel = FakeModePanel({2: ['电磁', '电磁'] if mode == '同奏' else ['同奏', '同奏']}, stuck=True)
+            self.assertEqual(panel.set_modes(self.job(order, char_modes)), (ok, '' if ok else '心没切到电磁模态'))
+            self.assertEqual((len(panel.clicks), panel.keys), (4, ['esc']))  # ✦ + 点三次
+            panel = FakeModePanel({}, opens=False)
+            self.assertEqual(panel.set_modes(self.job(order, char_modes)),
+                             (ok, '' if ok else '没打开共鸣模态切换面板'))
+            self.assertEqual(panel.logs, ['没打开共鸣模态切换面板, 照游戏里现在的模态打'] if ok else [])
+
+    def test_panel_is_closed(self):
+        job = self.job(('Lily', 'Suoming', 'Hsin'))
+        panel = FakeModePanel({2: ['电磁', '同奏']}, pages=(PAGE_UNKNOWN,))  # 一下 esc 没关掉: 再按一下
+        self.assertEqual((panel.set_modes(job), panel.keys), ((True, ''), ['esc', 'esc']))
+        panel = FakeModePanel({}, opens=False, pages=(PAGE_UNKNOWN,))  # 其实开着, 标题没认出来: 关掉再往下走
+        self.assertEqual((panel.set_modes(job), panel.keys), ((True, ''), ['esc']))
+        panel = FakeModePanel({}, opens=False)  # 真没开: 还在编队页, 不按 esc
+        self.assertEqual((panel.set_modes(job), panel.keys), ((True, ''), []))
+
+    def test_teams_without_dual_members(self):
+        panel = FakeModePanel({})
+        for order in (('Sanhua', 'Suoming', 'Verina'), ('Baizhi', 'Augusta', 'Aemeath')):  # 没有 / 定不下来
+            self.assertEqual(panel.set_modes(self.job(order)), (True, ''))
+        self.assertEqual(panel.clicks, [])
 
 
 class ProbeUnknownCardsTest(unittest.TestCase):

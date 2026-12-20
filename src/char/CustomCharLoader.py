@@ -12,6 +12,8 @@ from pathlib import Path
 from ok import Logger
 from ok.util.config import Config
 from src.coco.macro_export import inline_macrokit
+from src.char.TeamDetails import DETAILS_KEY as TEAM_DETAILS_KEY, clean_details as clean_team_details, \
+    read_details as read_team_details
 
 logger = Logger.get_logger(__name__)
 
@@ -501,7 +503,8 @@ def _load_team_char_class_from_file(char_cls, team, path, from_override=False):
     return custom_cls
 
 
-def export_custom_team(team, destination, name, description, author, version, allow_builtin=False):
+def export_custom_team(team, destination, name, description, author, version, allow_builtin=False, details=None):
+    """details: 导出窗口填的配置(见 TeamDetails), 存进 team.json; description 由调用方按它拼好传进来。"""
     class_names = normalize_team(team)
     values = {"name": name, "description": description, "author": author, "version": version}
     for field, value in values.items():
@@ -517,6 +520,8 @@ def export_custom_team(team, destination, name, description, author, version, al
     manifest["team"] = ", ".join(sorted(
         (get_english_char_name(class_name) for class_name in class_names), key=str.casefold
     ))
+    if details is not None:
+        manifest[TEAM_DETAILS_KEY] = clean_team_details(details, class_names)
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
     safe_name = re.sub(r'[<>:"/\\|?*]+', "_", normalized_name).strip(" .") or "team"
@@ -572,6 +577,14 @@ def inspect_team_archive(archive_path):
         except KeyError as e:
             raise ValueError(f"Unknown character: {e.args[0]}") from e
         class_names = normalize_team(char_classes)
+        if TEAM_DETAILS_KEY in manifest:
+            # 新版导出窗口填的配置; 不对就丢掉(说明里拼的那份文字还在), 不拦导入
+            details = read_team_details(manifest, class_names)
+            if details is None:
+                logger.warning(f"inspect_team_archive drop bad details in {archive_path.name}")
+                manifest.pop(TEAM_DETAILS_KEY, None)
+            else:
+                manifest[TEAM_DETAILS_KEY] = details
         codes = {}
         expected = {TEAM_MANIFEST_FILE, *(f"{name}.py" for name in class_names)}
         if set(names) != expected:

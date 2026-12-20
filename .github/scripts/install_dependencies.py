@@ -23,6 +23,14 @@ def pip_install(arguments, attempts=10, retry_delay=30):
         time.sleep(retry_delay)
 
 
+def legacy_backends():
+    # The old and minimal wheels own the same cv2 and openvino import paths.
+    if Path(sys.prefix).resolve() != (ROOT / '.venv').resolve():
+        return []
+    installed = {dist.name.lower() for dist in metadata.distributions() if dist.name}
+    return sorted(installed.intersection({'opencv-python', 'openvino'}))
+
+
 def main():
     expected_python = (ROOT / '.python-version').read_text(encoding='utf-8').strip()
     if '.'.join(map(str, sys.version_info[:3])) != expected_python:
@@ -38,9 +46,18 @@ def main():
         result = pip_install([uv_requirement])
         if result:
             return result
+    uv = [sys.executable, '-m', 'uv', 'pip']
+    environment = ['--python', sys.executable, '--cache-dir', str(ROOT / 'cache/uv')]
+    legacy = legacy_backends()
+    reinstall = []
+    if legacy:
+        result = subprocess.run([*uv, 'uninstall', *environment, *legacy])
+        if result.returncode:
+            return result.returncode
+        # Repair a partially upgraded environment where both distributions were installed.
+        reinstall = ['--reinstall-package', 'ok-opencv-minimal', '--reinstall-package', 'openvino-minimal']
     result = subprocess.run([
-        sys.executable, '-m', 'uv', 'pip', 'install', '--python', sys.executable,
-        '--cache-dir', str(ROOT / 'cache/uv'),
+        *uv, 'install', *environment, *reinstall,
         '--overrides', str(ROOT / 'dependency-overrides.txt'),
         '-r', str(ROOT / 'requirements-dev.txt'),
     ])
