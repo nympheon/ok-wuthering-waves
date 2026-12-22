@@ -143,10 +143,10 @@ def _observe_combat(task):
 def _combat_end(original):
     @functools.wraps(original)
     def observe(task, *args, **kwargs):
+        recorder, run = _capture(task.executor, task)
         try:
             return original(task, *args, **kwargs)
         finally:
-            recorder, run = _capture(task.executor, task)
             if run is not None and run.mode == 'Automatic':
                 reason = getattr(task, 'out_of_combat_reason', None) or 'Combat ended'
                 _safely(recorder.stop, str(reason), run)
@@ -204,10 +204,10 @@ def _frame(original):
 def _finish_task(original):
     @functools.wraps(original)
     def observe(executor, task, is_trigger_task):
+        recorder, run = _capture(executor)
         try:
             return original(executor, task, is_trigger_task)
         finally:
-            recorder, run = _capture(executor)
             if run is not None and (run.mode == 'Automatic' and run.scheduled_task is task
                                     or run.mode == 'Manual' and not is_trigger_task):
                 _safely(recorder.stop, 'Task ended', run)

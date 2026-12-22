@@ -74,6 +74,7 @@ CHAR_SYSTEMS = {
     'Hsin': (SYS_TUNE,), 'Suoming': (SYS_TUNE,),
     'Galbrena': (SYS_ECHO,), 'Qiuyuan': (SYS_ECHO,),
     'Luhesi': (SYS_BREAK,), 'Qingxiao': (SYS_BREAK,),  # 集谐
+    'Anna': (SYS_BREAK,),  # 恒谐、震谐两种模态都是
 }
 # 双模态角色: 只算这支队用的那个模态的(轴写的, 没写的按队友定, 见 characters.MODE_RULES); 定不下来的用上面那行
 MODE_SYSTEMS = {

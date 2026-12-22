@@ -100,6 +100,11 @@ class FloorEffectTest(unittest.TestCase):
             with self.subTest(text=text[:20]):
                 self.assertEqual(parse_floor_effect(text), effect)
 
+    def test_fusion_burst_is_an_anomaly(self):
+        """热熔的异常效应叫聚爆(以前词表里写成了「焚灼」, 只写聚爆的干扰认不出偏向异常效应)。"""
+        self.assertEqual(parse_floor_effect('深境干扰角色附加聚爆效应后，自身造成伤害最终提升45%，持续30秒。挑战目标').systems,
+                         ('异常效应',))
+
     def test_challenge_list_is_not_read(self):
         # 挑战目标、挑战对象那块的字不算(怪的名字、「气动」图标说明之类)
         self.assertEqual(parse_floor_effect('深境干扰暴击伤害提升25%。挑战目标通关剩余时间90秒挑战对象同奏导电伤害提升'),
@@ -356,6 +361,21 @@ class TowerTaskHelpersTest(unittest.TestCase):
         self.assertTrue(TowerTask.click_start(task, None, (0.832, 0.912), PAGE_FLOORS))
         self.assertEqual(clicks, [('box', '挑战开始')])
 
+    def full(self, counts):
+        """选塔页(2560 宽): 三座塔名中心 594 / 1280 / 1966, 各自的「12/12」在塔名中心往右 0.07 宽。"""
+        labels = [text_box('残响之塔', 494, 150, 200, 40), text_box('深境之塔', 1180, 150, 200, 40),
+                  text_box('回音之塔', 1866, 150, 200, 40)]
+        task = SimpleNamespace(width=2560, read_page=lambda: Page(PAGE_SELECT), log_info=lambda message: None,
+                               ocr=lambda *args, name='', **kwargs: labels if name == 'tower_labels' else counts)
+        return TowerTask.tower_full(task, TOWER_MIDDLE)
+
+    def test_tower_full_reads_its_own_count(self):
+        """印记数归给左边最近的塔名; 这座塔的没读出来, 不拿隔壁塔的(以前隔壁满了就把没打完的这座跳过去)。"""
+        left, right = text('12/12', 773, 820), text('12/12', 2145, 820)
+        self.assertTrue(self.full([left, text('12/12', 1459, 820), right]))
+        self.assertFalse(self.full([left, text('9/12', 1459, 820), right]))
+        self.assertFalse(self.full([left, right]))
+
 
 def text(name, x=100, y=100):
     return SimpleNamespace(name=name, x=x, y=y)
@@ -476,6 +496,7 @@ class ResultPageTest(unittest.TestCase):
         def run(buttons):
             calls = []
             task = SimpleNamespace(
+                reset_to_false=lambda reason='': calls.append('脱战'),
                 send_key=lambda key, after_sleep=0: calls.append(key),
                 wait_ocr=lambda *args, **kwargs: buttons,
                 capture=lambda name: calls.append(('capture', name)),
@@ -484,8 +505,9 @@ class ResultPageTest(unittest.TestCase):
                 handle_result_dialogs=lambda: calls.append('dialog'))
             return TowerTask.leave_arena(task), calls
 
-        self.assertEqual(run([text('返回')]), (True, ['esc', '返回', 'dialog']))
-        self.assertEqual(run([]), (False, ['esc', ('capture', 'unknown_pause_menu'), 'esc']))
+        # 按 esc 前先记成脱战: 菜单挡住 HUD, sleep_check 不再当脱战抛出来
+        self.assertEqual(run([text('返回')]), (True, ['脱战', 'esc', '返回', 'dialog']))
+        self.assertEqual(run([]), (False, ['脱战', 'esc', ('capture', 'unknown_pause_menu'), 'esc']))
 
 
 class StartMarkerTest(unittest.TestCase):

@@ -87,6 +87,8 @@ PROFILES = {
                   (FUSION_BURST, RUPTURE_OFF)),  # 共鸣解放伤害/聚爆/震谐响应(两种模态, 见 MODE_PROFILES)
     'Denia': _d({LIB: .70, BU: .10, BASIC: .05, INTRO: .05, ECHO: .10},
                 (FUSION_BURST, CONVERGE_OFF)),  # 共鸣解放伤害/聚爆/谐度破坏增幅/集谐响应
+    'Anna': _d({BASIC: .52, LIB: .19, SKILL: .08, INTRO: .03, ECHO: .08, STEADY: .10},
+             (STEADY_OFF, RUPTURE_OFF)),  # 普攻伤害(月蚀、永夜都算普攻)/震谐响应/恒谐响应/谐度破坏增幅(两种模态, 见 MODE_PROFILES)
     'JingRan': _d({HEAVY: .76, BASIC: .08, SKILL: .05, INTRO: .03, ECHO: .08}, shield=0.7),  # 重击伤害, 打伤害时自己上盾
     # ---- 导电 ----
     'Calcharo': _d({LIB: .55, HEAVY: .12, SKILL: .10, BASIC: .10, INTRO: .06, ECHO: .07}),  # 共鸣解放伤害
@@ -153,6 +155,8 @@ MODE_PROFILES = {
     ('Denia', '聚爆'): _d({LIB: .70, BU: .10, BASIC: .05, INTRO: .05, ECHO: .10}, (FUSION_BURST,)),
     ('Denia', '集谐'): _d({LIB: .80, BASIC: .05, INTRO: .05, ECHO: .10}, (CONVERGE_OFF,)),
     ('Linnai', '震谐'): _d({BASIC: .60, RUPTURE: .25, SKILL: .05, INTRO: .02, LIB: .02, ECHO: .06}, (RUPTURE_OFF,)),
+    ('Anna', '恒谐'): _d({BASIC: .55, LIB: .20, SKILL: .08, INTRO: .03, ECHO: .08, STEADY: .06}, (STEADY_OFF,)),
+    ('Anna', '震谐'): _d({BASIC: .48, LIB: .17, SKILL: .07, INTRO: .02, ECHO: .08, RUPTURE: .18}, (RUPTURE_OFF,)),
     ('Linnai', '集谐'): _d({BASIC: .85, SKILL: .05, INTRO: .02, LIB: .02, ECHO: .06}, (CONVERGE_OFF,)),
 }
 
@@ -177,6 +181,7 @@ GENERIC = {
 #    攻击 40% ≈ 17%, 暴伤 50% ≈ 15%; 只加一类伤害、只给下一个登场的人的再打折。{} = 只加自己的
 TEAM_CHAINS = {
     'Zhezhi': {4: .08}, 'Lucilla': {2: .10}, 'Suisui': {2: .15},
+    'Anna': {2: .12, 6: .13}, ('Anna', '恒谐'): {2: .06, 6: .13},
     'Brant': {}, 'Lupa': {2: .18, 3: .10}, 'Mornye': {2: .11}, 'Denia': {2: .20}, ('Denia', '集谐'): {2: .12},
     'Yinlin': {4: .07}, 'Rebecca': {2: .15}, 'Suoming': {2: .09, 6: .06},
     'Ciaccona': {2: .17}, 'Iuno': {2: .25}, 'Qiuyuan': {2: .12},

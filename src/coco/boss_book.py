@@ -4,6 +4,9 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
+
+import numpy as np
 
 from ok import Box, Logger
 
@@ -12,7 +15,7 @@ logger = Logger.get_logger(__name__)
 LIST_POSITION = 'Select by List Position'
 LEARNED_FILE = Path('configs/boss_book_names.json')
 # The original list order is also the migration table for saved numeric settings.
-SEED_NAMES = {
+LEGACY_NAMES = {
     'zhange': ('定序诸理之律', '失坠困咎之庭', '虚妄诞生之种', '星海迷途之扉', '烬夜天启之章',
                '命途断章之轮', '彼世猩红之幕', '时序命定之争', '无冠巨像之心', '无序边境之火', '昔日咏叹之钟'),
     'qiangdi': ('天傀劫煞', '万囮牢·朽躯', '梦魇亚当·重锤', '无铭探索者', '海维夏', '炉芯机骸', '海之女',
@@ -22,8 +25,13 @@ SEED_NAMES = {
     'mengyan': ('梦魇·赫卡忒', '梦魇·凯尔匹', '梦魇·辉萤军势', '梦魇·哀声鸷', '梦魇·燎照之骑',
                 '梦魇·无冠者', '梦魇·朔雷之鳞', '梦魇·云闪之鳞', '梦魇·无常凶鹭', '梦魇·飞廉之猩'),
 }
+SEED_NAMES = {
+    **LEGACY_NAMES,
+    'zhange': ('划定时代之锚', *LEGACY_NAMES['zhange']),
+    'qiangdi': ('刻托', '波莱莫斯', *LEGACY_NAMES['qiangdi']),
+}
 WEEKLY_BOSSES = dict(zip(SEED_NAMES['zhange'], (
-    '天演溯心', '千傀重楼', '达妮娅', '辛吉勒姆', '利维亚坦', '芙露德莉斯',
+    '沙多里斯', '天演溯心', '千傀重楼', '达妮娅', '辛吉勒姆', '利维亚坦', '芙露德莉斯',
     '赫卡忒', '角', '无妄者', '伤痕', '鸣钟之龟',
 )))
 CATEGORY_TITLES = {
@@ -84,7 +92,7 @@ def boss_option(category, name):
 
 
 def migrated_option(category, position):
-    names = SEED_NAMES[category]
+    names = LEGACY_NAMES[category]
     if 1 <= position <= len(names):
         return boss_option(category, names[position - 1])
     return LIST_POSITION
@@ -211,7 +219,70 @@ def _read_page(task, scan):
     return BossPage(rows, signature, max((box.y / height for box in texts), default=0.0))
 
 
+BAR_X = 2491.5 / 2560
+BAR_END = 1277 / 1440
+BAR_LAST = 1268 / 1440
+BAR_SLACK = 8 / 1440
+
+
+class BookBar(NamedTuple):
+    top: float
+    bottom: float
+    track_top: float
+
+
+def _book_bar(frame):
+    """列表滚动条 BookBar(滑块上沿, 下沿, 轨道顶)（屏高占比），认不出（一屏放得下、不在这一页）返回 None。"""
+    if frame is None:
+        return None
+    h, w = frame.shape[:2]
+
+    def strip(x1, x2):
+        part = frame[:int(BAR_END * h), round(x1 * w / 2560):round(x2 * w / 2560), :3]
+        return part.astype(np.float32).mean(axis=(1, 2))
+
+    middle, side = strip(2490, 2494), np.minimum(strip(2480, 2485), strip(2499, 2504))
+    thumb = (middle > 200) & (middle < 232) & (middle - side > 25)
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], thumb.astype(np.int8), [0]))))
+    if not len(edges):
+        return None
+    top, bottom = max(zip(edges[::2], edges[1::2]), key=lambda r: r[1] - r[0])
+    if bottom - top < 0.015 * h:
+        return None
+    # 轨道顶：上面提示条多少不一样，各分类不在同一高度；从滑块往上走到细线没了为止（隔两行还暗就接着走）
+    track, y = top, top
+    while y > 0 and track - y < 3:
+        y -= 1
+        if side[y] - middle[y] > 8:
+            track = y
+    return BookBar(float(top / h), float(bottom / h), float(track / h))
+
+
+def _book_bar_target(bar, up):
+    """翻一页该点滚动条的哪儿（屏高占比）；往上直接回顶。认不出滚动条、已经到头返回 None。"""
+    if bar is None:
+        return None
+    if up:
+        return bar.track_top + 5 / 1440 if bar.top - bar.track_top > BAR_SLACK else None
+    if bar.bottom > BAR_LAST - BAR_SLACK:
+        return None
+    # 一次翻不到半个「列表高 - 一行」：每一行至少在两屏里整行露出来（学新名字要读到 2 次）
+    view = BAR_END - bar.track_top
+    step = max(0.1, (view - ROW_HEIGHT) / 2.2 / view) * (bar.bottom - bar.top)
+    return min(BAR_LAST, bar.bottom + step)
+
+
 def _scroll(task, scan, page, ticks):
+    bar = _book_bar(getattr(task, 'frame', None))
+    if ticks > 0 and bar and bar.top - bar.track_top <= BAR_SLACK:
+        return page
+    bar_y = _book_bar_target(bar, ticks > 0)
+    if bar_y is not None:
+        task.click_relative(BAR_X, bar_y)
+        task.sleep(0.6)
+        moved = _read_page(task, scan)
+        if moved.signature != page.signature:
+            return moved
     # The rewards strip can swallow the wheel; try the portrait column too.
     alternate = 0.42 if scan.scroll_x == 0.56 else 0.56
     for x in (scan.scroll_x, alternate):

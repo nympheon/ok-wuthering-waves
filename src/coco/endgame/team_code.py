@@ -81,19 +81,19 @@ def ensure_local_copy(entry):
 def code_tag(entry):
     """这份轴打的时候实际跑的代码的指纹(10 位摘要), 出分模型拿它分「换没换过代码」(matrix_model.code_weight):
     几个人各自加载的角色代码(队伍目录或存档里的 <类名>.py, 没有就是内置的)连起来取摘要, 内置标准队就是几个人的内置代码。
+    内置模式的目录里放的内置代码副本跑的是现在的内置代码(见 CustomCharLoader.read_folder_char_code), 按现在的算。
     共用的模块(MacroKit 之类)不算。还没下到本地的、找不到的、读不了的: ''(不知道, 不分)。"""
     status = code_status(entry)
     if status in (CODE_DOWNLOAD, CODE_MISSING):
         return ''
     try:
         from src.char.CharFactory import char_dict
-        from src.char.CustomCharLoader import read_builtin_char_code
+        from src.char.CustomCharLoader import read_builtin_char_code, read_folder_char_code
         classes = {info['cls'].__name__: info['cls'] for info in char_dict.values()}
         digest = hashlib.md5()
         for name in sorted(entry.members):
-            path = Path(entry.local_folder) / f'{name}.py' if status != CODE_BUILTIN else None
-            text = path.read_text(encoding='utf-8') if path is not None and path.is_file() \
-                else read_builtin_char_code(classes[name])
+            text = read_builtin_char_code(classes[name]) if status == CODE_BUILTIN \
+                else read_folder_char_code(entry.local_folder, entry.members, classes[name])
             digest.update(f'{name}\n{text.replace(chr(13) + chr(10), chr(10))}\n'.encode('utf-8'))
     except Exception as e:  # noqa: BLE001 算不出来就当不知道
         logger.warning(f'endgame: code tag of {entry.team_key} failed: {e}')

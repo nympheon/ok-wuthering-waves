@@ -20,20 +20,16 @@ class Suisui(CocoCharacter, NativeSuisui):
             self.click_resonance(time_out=1)
             self.should_heavy = False
         while self.time_elapsed_accounting_for_freeze(start) < self.FORTE_TIMEOUT:
+            # 第三段满了才放大招: 大招放完人在天上, 没满的话要先落地再补普攻, 多拖 2 秒
+            # (原来第二段亮后只再点 7 下就放, 12-22 海墟 4 次有 2 次第三段没满)
             if self.forte3_available():
                 self.logger.debug('forte3 available')
                 break
-            elif self.forte2_available() or self.forte3_available():
-                self.logger.debug('forte2 available')
-                for i in range(7):
-                    if self.forte3_available():
-                        break
-                    self.click(after_sleep=0.1)
-                break
             self.cycle_start()
-            if not self.has_intro:
+            if not self.has_intro and not self.forte2_available():
                 if self.try_e():
-                    return  # do_perform switches after the rotation returns.
+                    # do_perform 等这里返回后会切一次人; 这里再切, 就是从已经不在场的角色又切一次 (搬自 ok-ww 52c2807)
+                    return
             self.click()
             self.cycle_sleep(self.ATTACK_INTERVAL)
         else:

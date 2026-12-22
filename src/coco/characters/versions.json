@@ -231,6 +231,10 @@
     "Zhezhi": {
       "date": "2026-11-18",
       "commit": "673a5fa50e3074048e3fab1bc6cd1a0ab8a5798e"
+    },
+    "Anna": {
+      "date": "2026-12-22",
+      "commit": "934f26ef09a1e79e7909a6135a86e21ec3799a16"
     }
   },
   "coco": {
@@ -306,8 +310,8 @@
     },
     "Hiyuki": {
       "module": "hiyuki",
-      "date": "2026-11-18",
-      "commit": "efa83501ba96440ff12f65838f8072334a8886d0"
+      "date": "2026-12-22",
+      "commit": "2ac19ea670672b40226320b8c50558cecf17258c"
     },
     "Iuno": {
       "module": "iuno",
@@ -331,8 +335,8 @@
     },
     "Lucilla": {
       "module": "lucilla",
-      "date": "2026-11-18",
-      "commit": "a6d54845d6176fe977cdf39d8a7b247a870265fd"
+      "date": "2026-12-22",
+      "commit": "9fb1c8557ff420fc661ca698ac5d8e7f67fc7daf"
     },
     "Lucy": {
       "module": "lucy",
@@ -386,8 +390,8 @@
     },
     "Suisui": {
       "module": "suisui",
-      "date": "2026-11-27",
-      "commit": "7c4b632a78df2d12d6af68ff9eca56df39ceb7f1"
+      "date": "2026-12-22",
+      "commit": "422b689e72e7c9b2602184a11a748b913838981c"
     },
     "Taoqi": {
       "module": "taoqi",

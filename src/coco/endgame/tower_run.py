@@ -24,6 +24,7 @@ from ok import Logger
 from src.char.BaseChar import Elements
 from src.coco.endgame.axis_catalog import MODE_TOWER
 from src.coco.endgame.characters import ELEMENT_ZH, team_zh
+from src.coco.endgame.damage_profile import ANOMALIES
 from src.coco.endgame.formation import ELEMENT_HUE_TOLERANCE, ELEMENT_HUES, REF_WIDTH
 from src.coco.endgame.matrix_cards import join_lines
 from src.coco.endgame.planner import (
@@ -169,7 +170,7 @@ DAMAGE_UP_RE = re.compile(rf'({_ELEMENTS})伤害(?:加成)?(?:最终)?(?:提升|
 ELEMENT_WORD_RE = re.compile(_ELEMENTS)
 # 说明里提到这些字就算偏向这个体系(体系名和自动矩阵一样, 见 matrix_model)
 EFFECT_SYSTEMS = (
-    ('异常效应', ('异常', '霜渐', '风蚀', '光噪', '虚湮', '焚灼', '电磁')),
+    ('异常效应', ('异常',) + ANOMALIES),  # 霜渐 聚爆 电磁 风蚀 光噪 虚湮(以前把聚爆写成了焚灼)
     ('谐度破坏', ('谐度', '偏移', '震谐')),
     ('同奏', ('同奏',)),
     ('声骸技能', ('声骸',)),

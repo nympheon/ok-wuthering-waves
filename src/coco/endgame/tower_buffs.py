@@ -34,7 +34,8 @@ _TOWER_CONDITIONS = _CONDITIONS + (
     *((when, re.compile(rf'(?:施放|释放){when[2:]}技?(?:时|后)')) for when in CAST_UPTIME),
 )
 
-RES_RE = re.compile(rf'((?:(?:{ELEMENTS})抗性[和与及、，]?)+)(降低|提升)(\d{{1,2}})%')
+RES_RE = re.compile(rf'((?:(?:{ELEMENTS})抗性[和与及、，]?)+)(降低|提升|减少|增加)(\d{{1,2}})%')
+RES_DOWN = ('降低', '减少')
 WARD_RE = re.compile(r'全属性抗性提升(\d{1,2})%')
 # 谁上都一样的: 不拆(不然「战斗开始60秒后」会当成没认出的条件)
 SAME_FOR_ALL_RE = re.compile(r'战斗开始|无视目标|无视敌人|受到治疗|共鸣效率|额外施放范围攻击|角色处于后台')
@@ -90,21 +91,24 @@ def parse_buffs(text):
     text = normalize(text)
     for pattern, word in _DIALECT:
         text = pattern.sub(word, text)
-    res = {ELEMENT_WORDS[word]: int(amount) / 100 * (-1 if change == '降低' else 1)
+    res = {ELEMENT_WORDS[word]: int(amount) / 100 * (-1 if change in RES_DOWN else 1)
            for words, change, amount in RES_RE.findall(text) for word in re.findall(ELEMENTS, words)}
     effects, ward, ward_off, ward_free = [], 0.0, (), ()
+    # 「移除」「不受该效果影响」只认全抗提升那句和紧跟着它的几句; 隔了别的加成以后再出现的说的是别的(以前整段后面都当它的)
+    about_ward = False
     for sentence in RES_RE.sub('。', text).split('。'):  # 抗性那条后面常没有句号
         if not sentence or SAME_FOR_ALL_RE.search(sentence):
             continue
         match = WARD_RE.search(sentence)
         if match:
-            ward = int(match[1]) / 100
-        if ward and '不受' in sentence:
+            ward, about_ward = int(match[1]) / 100, True
+        if about_ward and '不受' in sentence:
             ward_free += _targets(sentence)
             ward_off += (SHIELD,) if '护盾' in sentence else ()
-        elif ward and '移除' in sentence:
+        elif about_ward and '移除' in sentence:
             ward_off += _ward_words(sentence)
         elif not match:
+            about_ward = False
             effects += parse_sentence(sentence, _TOWER_CONDITIONS, bonus_worth)[0]
     return FloorBuffs(tuple(res.items()), ward, ward_off, ward_free, tuple(
         replace(effect, who=SELF) if effect.when in HIT_TYPES and not re.search('全队|队伍中', effect.text) else effect

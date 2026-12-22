@@ -160,7 +160,8 @@ def parse_current_score(text):
 
 # ---------------- 覆盖框 ----------------
 SCORE_LABEL_RE = re.compile(r'队伍积分|隊伍積分')
-SCORE_VALUE_RE = re.compile(r'^\s*(\d{1,7})\s*(?:[(（]\s*([+\-－−])\s*(\d{1,7})\s*[)）]?)?\s*$')
+SCORE_VALUE_RE = re.compile(r'^\s*(\d{1,7})\s*(?:[(（]\s*([+＋\-－−])\s*(\d{1,7})\s*[)）]?)?\s*$')
+SCORE_PLUS = '+＋'  # OCR 有时读成全角加号
 
 
 OVERWRITE_TEAM_RE = re.compile(r'[队隊]伍\s*(\d{1,2})\s*的?\s*[记記]')  # 「是否覆盖奇点扩张队伍1的记录?」
@@ -207,7 +208,7 @@ def parse_overwrite(texts):
     new = int(new_match[1]) if new_match else None
     delta = None
     if new_match and new_match[3]:
-        delta = int(new_match[3]) * (1 if new_match[2] == '+' else -1)
+        delta = int(new_match[3]) * (1 if new_match[2] in SCORE_PLUS else -1)
     team = next((int(found[1]) for found in (OVERWRITE_TEAM_RE.search(_clean(box.name)) for box in texts) if found),
                 None)
     return Overwrite(old, new, delta, team)

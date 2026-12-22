@@ -3154,3 +3154,18 @@ msgstr "Registrar eventos del juego desde Client.log en texto plano"
 
 msgid "Game events"
 msgstr "Eventos del juego"
+
+msgid "Hide System Cursor"
+msgstr "Ocultar el cursor del sistema"
+
+msgid "Middle Click Without Moving"
+msgstr "Clic central sin mover el cursor"
+
+msgid "Hide the pointer over the cloud game until you switch devices or disable this option."
+msgstr "Oculta el cursor en el juego en la nube hasta que cambies de dispositivo o desactives esta opción."
+
+msgid "Keep the pointer in place when centering the camera in cloud games."
+msgstr "Mantiene el cursor en su sitio al centrar la cámara en el juego en la nube."
+
+msgid "Anna"
+msgstr "Anna"

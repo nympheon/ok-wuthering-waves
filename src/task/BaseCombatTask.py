@@ -10,7 +10,7 @@ from ok import safe_get
 from src import text_white_color
 from src.char import BaseChar
 from src.char.BaseChar import SwitchPriority, dot_color  # noqa
-from src.char.CharFactory import apply_team_char_classes, get_char_by_pos
+from src.char.CharFactory import DOUBT_SCORE, apply_team_char_classes, char_names, get_char_by_pos
 from src.coco.characters.base import switch_priority as coco_switch_priority
 from src.coco.combat_timing import (check_rotation, forget_held_input, release_paused_input,
                                     remember_held_input, set_direct_mouse_release)
@@ -1277,6 +1277,7 @@ class BaseCombatTask(CombatCheck):
         in_team, current_index, count = self.in_team()
         if not in_team:
             return
+        old_chars = list(self.chars)
         previous_char_identity = self._char_identity(self.chars)
         # self.log_info('load chars')
         self.chars[0] = get_char_by_pos(self, self.get_box_by_name('box_char_1'), 0, safe_get(self.chars, 0))
@@ -1293,6 +1294,7 @@ class BaseCombatTask(CombatCheck):
                 self.chars = self.chars[:2]
                 logger.info('队伍人数变为 2')
 
+        self._drop_doubted_chars(old_chars)
         apply_team_char_classes(self, self.chars)
 
         for char in self.chars:
@@ -1324,6 +1326,16 @@ class BaseCombatTask(CombatCheck):
                     if c is not None:
                         self.log_info(message.format(c=c, confidence=c.confidence))
             return True
+
+    def _drop_doubted_chars(self, old_chars):
+        """别的位置明显换了人(分够高)就是换了队: 拿不准、先留着原来的人的那几格, 按这一帧最像的认。"""
+        pairs = [(old, new) for old, new in zip(old_chars, self.chars) if old is not None and new is not None]
+        if not any(new.char_name in char_names and new.char_name != old.char_name and new.confidence >= DOUBT_SCORE
+                   for old, new in pairs):
+            return
+        for index, char in enumerate(self.chars):
+            if getattr(char, 'slot_doubt', None):
+                self.chars[index] = get_char_by_pos(self, self.get_box_by_name(f'box_char_{index + 1}'), index, None)
 
     @staticmethod
     def _char_identity(chars):

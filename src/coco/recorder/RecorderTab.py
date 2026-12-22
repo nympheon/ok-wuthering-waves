@@ -192,6 +192,7 @@ class FrameView(QWidget):
 
     def set_zoom(self, zoom):
         self.zoom = zoom
+        self.drag = None
         self.offset = QPointF()
         cursor = Qt.CursorShape.OpenHandCursor if zoom > 1 else Qt.CursorShape.ArrowCursor
         self.setCursor(cursor)

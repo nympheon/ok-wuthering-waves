@@ -1105,7 +1105,8 @@ class ArenaTest(unittest.TestCase):
             read_page=lambda: Page(PAGE_RESULT if over else PAGE_WORLD), in_team=lambda: (in_arena, field[0], 3),
             ocr=lambda *args, **kwargs: list(self.RESULT_TEXTS), total_before=total_before, slot_record=0,
             retrying=False, died=None, restarts=0, restart_off=False, lock_first_target=lambda: calls.append('锁怪'),
-            press_start=lambda: calls.append('f') or (1000.0 if started else None))
+            press_start=lambda: calls.append('f') or (1000.0 if started else None),
+            pause_combat_checks=lambda reason: calls.append('脱战'))
 
         def combat_loop():
             calls.append('打')
@@ -1157,7 +1158,7 @@ class ArenaTest(unittest.TestCase):
         round_ = ['走过去', ('等', PRE_FIGHT_WAIT), 'f', '记成 1000 按了 F', '开战', '锁怪', '打']
         result, calls = self.fight(ARENA_MARKER, deaths=('丹瑾',))
         self.assertEqual(result.team_score, 6264)
-        self.assertEqual(calls, round_ + ['重开'] + round_ + [('等', RESULT_READ_INTERVAL)])
+        self.assertEqual(calls, round_ + ['脱战', '重开'] + round_ + [('等', RESULT_READ_INTERVAL)])
         self.assertEqual(self.task.restarts, 1)
         # 最多重开 3 次: 第 4 局再倒人就打完这一局
         result, calls = self.fight(ARENA_MARKER, deaths=('a', 'b', 'c', 'd'))
@@ -1166,11 +1167,11 @@ class ArenaTest(unittest.TestCase):
         self.assertEqual(result.team_score, 6264)
         # 菜单里没有「重新挑战」: 不重开了(不算重开过), 接着打完这一局
         result, calls = self.fight(ARENA_MARKER, deaths=('丹瑾', '秧秧'), menu=False)
-        self.assertEqual(calls, round_ + ['重开', '开战', '打', ('等', RESULT_READ_INTERVAL)])
+        self.assertEqual(calls, round_ + ['脱战', '重开', '开战', '打', ('等', RESULT_READ_INTERVAL)])
         self.assertEqual((result.team_score, self.task.restart_off, self.task.restarts), (6264, True, 0))
         # 没重开成、已经不在场内(出结算了): 不再打, 直接等结算页
         result, calls = self.fight(ARENA_MARKER, deaths=('丹瑾',), menu=False, in_arena=False)
-        self.assertEqual(calls, round_ + ['重开', ('等', RESULT_READ_INTERVAL)])
+        self.assertEqual(calls, round_ + ['脱战', '重开', ('等', RESULT_READ_INTERVAL)])
         self.assertEqual(result.team_score, 6264)
 
     def test_opener_back_on_field(self):
@@ -1178,15 +1179,16 @@ class ArenaTest(unittest.TestCase):
         first = ['走过去', ('等', PRE_FIGHT_WAIT), 'f', '记成 1000 按了 F', '开战', '锁怪', '打']
         again = ['走过去', '1', ('等', OPENER_POLL), ('等', PRE_FIGHT_WAIT), 'f', '记成 1000 按了 F', '开战', '锁怪', '打']
         result, calls = self.fight(ARENA_MARKER, deaths=('丹瑾',), last_on_field=2)
-        self.assertEqual(calls, first + ['重开'] + again + [('等', RESULT_READ_INTERVAL)])
+        self.assertEqual(calls, first + ['脱战', '重开'] + again + [('等', RESULT_READ_INTERVAL)])
         self.assertEqual(result.team_score, 6264)
         result, calls = self.fight(ARENA_RUNNING, on_field=1)  # 计时已经在走: 不切(开打以后队伍代码自己切)
         self.assertNotIn('1', calls)
 
     def test_no_restart_once_the_fight_is_over(self):
-        """倒人的时候已经出结算页了: 不按 esc、不重开, 照常读分。"""
+        """倒人的时候已经出结算页了: 不按 esc、不重开, 照常读分。宏是倒人被叫停的、还记着在打: 读分(要等)之前先记成脱战,
+        不然 sleep_check 看不到队伍 HUD 会当脱战抛出来。"""
         result, calls = self.fight(ARENA_RUNNING, deaths=('丹瑾',), over=True)
-        self.assertEqual(calls, ['记成开打(没按 F)', '开战', '锁怪', '打', ('等', RESULT_READ_INTERVAL)])
+        self.assertEqual(calls, ['记成开打(没按 F)', '开战', '锁怪', '打', '脱战', ('等', RESULT_READ_INTERVAL)])
         self.assertEqual((result.team_score, self.task.restarts, self.task.restart_off), (6264, 0, True))
 
     def wait_result(self, timers, fighting, died=None):
@@ -1231,7 +1233,7 @@ class StartPressTest(unittest.TestCase):
             get_abyss_remaining_time=lambda force=False: timer(clock[0]), find_start_marker=None,
             walk_to_box=lambda *args, **kwargs: calls.append('走过去') or walk)
         bind(task, 'press_start', 'start_confirmed')
-        with mock.patch('src.coco.endgame.MatrixTask.time', SimpleNamespace(time=lambda: clock[0])):
+        with mock.patch('src.coco.endgame.arena_common.time', SimpleNamespace(time=lambda: clock[0])):  # 深塔、海墟共用这份
             pressed = task.press_start()
         return pressed, calls, presses[0]
 
@@ -1620,6 +1622,7 @@ class OverwriteTest(unittest.TestCase):
         worse = parse_overwrite(overwrite_texts('5964', '4100(-1864)'))
         self.assertEqual((worse.old, worse.new, worse.delta, worse.better()), (5964, 4100, -1864, False))
         self.assertEqual(parse_overwrite(overwrite_texts('673', '768（+95）')).delta, 95)  # 全角括号
+        self.assertEqual(parse_overwrite(overwrite_texts('673', '768（＋95）')), Overwrite(673, 768, 95, 1))  # 全角加号
         self.assertTrue(parse_overwrite(overwrite_texts('673', '768')).better())  # 没读到差: 比两个数
         self.assertFalse(parse_overwrite(overwrite_texts('673', '673')).better())  # 一样高不换
         self.assertIsNone(parse_overwrite(OVERWRITE_TEXTS[:12]).better())  # 新记录没读到

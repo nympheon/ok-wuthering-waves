@@ -33,9 +33,10 @@ from src.gui.team_details_i18n import TEAM_DETAILS_TRANSLATIONS
 from src.char.CharFactory import apply_team_char_classes, char_dict
 from src.char.CustomCharLoader import (
     TEAM_CODE_MODE_BUILTIN, TEAM_CODE_MODE_IMPORT, TEAM_CODE_STATE_NONE,
-    changed_import_members, create_custom_team, delete_custom_team, drifted_team_members,
+    changed_import_members, create_custom_team, team_runs_custom_code, delete_custom_team, drifted_team_members,
     export_custom_team, get_english_char_name, get_team_key,
-    inspect_team_archive, list_custom_teams, normalize_custom_teams,
+    inspect_team_archive, keep_drifted_code_as_import, list_custom_teams,
+    normalize_custom_teams,
     normalize_team, read_builtin_char_code, read_team_char_code, read_team_manifest,
     save_team_code_as_import, switch_all_teams_code_mode, switch_team_code_mode, team_code_state,
 )
@@ -77,7 +78,8 @@ TEAM_PORTRAIT_GAP = 3
 
 
 def _state_colors(state):
-    return TEAM_CODE_STATE_COLORS[TEAM_CODE_MODE_IMPORT if state == TEAM_CODE_MODE_IMPORT else TEAM_CODE_MODE_BUILTIN]
+    custom = state in (TEAM_CODE_MODE_IMPORT, "custom", "edited")
+    return TEAM_CODE_STATE_COLORS[TEAM_CODE_MODE_IMPORT if custom else TEAM_CODE_MODE_BUILTIN]
 
 
 def team_state_color(state):
@@ -153,7 +155,27 @@ class TeamListDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+TEAM_DOT_CUSTOM = "custom"
+TEAM_DOT_EDITED = "edited"
+
+
+def team_dot_state(team, state):
+    """圆点按实际在跑的代码画: 导入的、或者直接写在队伍目录里和内置不一样的, 都算自定义(蓝);
+    只有真在跑内置代码才红。state 仍是 team_code_state 的结果, 切换按钮照旧只认它。
+
+    内置模式下的内置代码副本比现在的内置代码旧了也跑现在的内置代码, 照样红; 副本被手改过、跑的是改过的代码才蓝。"""
+    if state == TEAM_CODE_MODE_IMPORT:
+        return state
+    if state == TEAM_CODE_MODE_BUILTIN:
+        return TEAM_DOT_EDITED if team_runs_custom_code(team) else state
+    return TEAM_DOT_CUSTOM if team_runs_custom_code(team) else state
+
+
 def team_state_tooltip(state):
+    if state == TEAM_DOT_CUSTOM:
+        return translate_ui("Custom code is in effect without an imported copy")
+    if state == TEAM_DOT_EDITED:
+        return translate_ui("Edited code is in effect in built-in mode")
     if state == TEAM_CODE_MODE_IMPORT:
         return translate_ui("Imported code is in effect")
     if state == TEAM_CODE_MODE_BUILTIN:
@@ -219,6 +241,8 @@ def translate_ui(message):
             "Failed {count} teams.": "{count} 个队伍切换失败。",
             "Switch every team between imported and built in code": "在所有队伍的导入代码与内置代码之间一键切换",
             "Imported code is in effect": "生效代码：导入代码",
+            "Custom code is in effect without an imported copy": "正在使用自定义代码，尚无导入副本",
+            "Edited code is in effect in built-in mode": "正在使用内置模式下手动修改的代码",
             "Built in code is in effect": "生效代码：内置代码",
             "Never imported code, skipped by Switch All": "未导入过代码，切换全部时会跳过",
             "Reset this character to built in code for this team?": "将此角色在此队伍中重置为内置代码？",
@@ -288,6 +312,8 @@ def translate_ui(message):
             "Failed {count} teams.": "{count} 個隊伍切換失敗。",
             "Switch every team between imported and built in code": "在所有隊伍的匯入程式碼與內建程式碼之間一鍵切換",
             "Imported code is in effect": "生效程式碼：匯入程式碼",
+            "Custom code is in effect without an imported copy": "正在使用自訂程式碼，尚無匯入副本",
+            "Edited code is in effect in built-in mode": "正在使用內建模式下手動修改的程式碼",
             "Built in code is in effect": "生效程式碼：內建程式碼",
             "Never imported code, skipped by Switch All": "未匯入過程式碼，切換全部時會跳過",
             "Reset this character to built in code for this team?": "將此角色在此隊伍中重設為內建程式碼？",
@@ -357,6 +383,8 @@ def translate_ui(message):
             "Failed {count} teams.": "{count} 個のチームの切り替えに失敗しました。",
             "Switch every team between imported and built in code": "すべてのチームのインポートコードと組み込みコードを一括で切り替えます",
             "Imported code is in effect": "有効なコード：インポートしたコード",
+            "Custom code is in effect without an imported copy": "カスタムコードが有効です（インポート済みのコピーなし）",
+            "Edited code is in effect in built-in mode": "組み込みモードで編集したコードが有効です",
             "Built in code is in effect": "有効なコード：組み込みコード",
             "Never imported code, skipped by Switch All": "コードをインポートしていないため、一括切り替えではスキップされます",
             "Reset this character to built in code for this team?": "このキャラクターをこのチームの内蔵コードにリセットしますか？",
@@ -409,6 +437,8 @@ def translate_ui(message):
             "Failed {count} teams.": "{count}개 팀 전환에 실패했습니다.",
             "Switch every team between imported and built in code": "모든 팀의 가져온 코드와 내장 코드를 한 번에 전환합니다",
             "Imported code is in effect": "적용 중인 코드: 가져온 코드",
+            "Custom code is in effect without an imported copy": "가져온 사본 없이 사용자 지정 코드가 적용 중입니다",
+            "Edited code is in effect in built-in mode": "내장 모드에서 수정한 코드가 적용 중입니다",
             "Built in code is in effect": "적용 중인 코드: 내장 코드",
             "Never imported code, skipped by Switch All": "코드를 가져온 적이 없어 전체 전환에서 건너뜁니다",
             "Reset this character to built in code for this team?": "이 캐릭터를 이 파티의 내장 코드로 초기화할까요?",
@@ -461,6 +491,8 @@ def translate_ui(message):
             "Failed {count} teams.": "{count} equipos no se pudieron cambiar.",
             "Switch every team between imported and built in code": "Cambia todos los equipos entre código importado y código integrado",
             "Imported code is in effect": "Código en vigor: importado",
+            "Custom code is in effect without an imported copy": "Código personalizado activo sin copia importada",
+            "Edited code is in effect in built-in mode": "Código editado activo en modo integrado",
             "Built in code is in effect": "Código en vigor: integrado",
             "Never imported code, skipped by Switch All": "Nunca importó código; el cambio global lo omitirá",
             "Reset this character to built in code for this team?": "¿Restablecer este personaje al código integrado en este equipo?",
@@ -492,6 +524,15 @@ def translate_ui(message):
 
 def confirmation_dialog(title, content, parent):
     return Dialog(parent, title, content)
+
+
+def run_dialog(dialog):
+    """开着弹窗等它关, 返回点没点确定, 关了就销毁: kit 的 Dialog 关掉只是藏起来, 还挂在主窗口上、主窗口的事件过滤器
+    也一直装着, 不销毁的话每开一次就多留一整套控件。关了还要读里面填的, 自己 try/finally 读完再 deleteLater。"""
+    try:
+        return dialog.exec()
+    finally:
+        dialog.deleteLater()
 
 
 def show_info_bar(parent, message, title=None, error=False):
@@ -1014,7 +1055,7 @@ class ExportTeamDialog(TranslatedDialog):
         dialog.body.addWidget(details_card_label(details, dialog.panel))
         dialog.ok_button.setText(self.tr("Close"))
         dialog.set_cancel_visible(False)
-        dialog.exec()
+        run_dialog(dialog)
 
     def values(self):
         details = self._details or clean_details(self._collect(), self.team)
@@ -1373,7 +1414,7 @@ class WorkshopDialog(TranslatedDialog):
 
             dialog.ok_button.setText(self.tr("Import"))
             dialog.cancel_button.setText(self.tr("Close"))
-            if dialog.exec():
+            if run_dialog(dialog):
                 self.import_requested.emit(code)
 
 
@@ -1607,6 +1648,7 @@ class CharacterCodeTab(CustomTab):
 
     @staticmethod
     def _mark_team_state(item, state):
+        state = team_dot_state(item.data(Qt.UserRole), state)
         item.setData(TEAM_CODE_STATE_ROLE, state)
         item.setToolTip(f"{item.text()}\n{team_state_tooltip(state)}")
 
@@ -1739,7 +1781,7 @@ class CharacterCodeTab(CustomTab):
         except Exception as e:  # noqa: BLE001 找不到就显示原说明
             logger.warning(f"team info details lookup failed: {e}")
             details = None
-        TeamInfoDialog(manifest, item.text(), self.window(), details=details).exec()
+        run_dialog(TeamInfoDialog(manifest, item.text(), self.window(), details=details))
 
     def _member_selected(self, index):
         if index < 0 or self.current_team is None or self.suppress_selection_guard:
@@ -1791,7 +1833,7 @@ class CharacterCodeTab(CustomTab):
 
     def _confirm_discard_changes(self):
         box = confirmation_dialog(self.tr("Unsaved Changes"), self.tr("Discard unsaved character code changes?"), self.window())
-        return bool(box.exec())
+        return bool(run_dialog(box))
 
     def _guard_unsaved_changes(self):
         """Ask before unsaved code gets dropped and return whether to go on.
@@ -1810,9 +1852,12 @@ class CharacterCodeTab(CustomTab):
         if len(defaults) != 3:
             defaults = self.characters[:3]
         dialog = TeamSelectionDialog(self.characters, defaults, self.window())
-        if not dialog.exec():
-            return
-        team = normalize_team(dialog.selected_names())
+        try:
+            if not dialog.exec():
+                return
+            team = normalize_team(dialog.selected_names())
+        finally:
+            dialog.deleteLater()
         try:
             create_custom_team(team)
             self._refresh_team_list(team)
@@ -1830,7 +1875,7 @@ class CharacterCodeTab(CustomTab):
         if self.variant_combo.count() > 1:
             message += "\n\n" + translate_ui("Saved versions will be available when you add this team again.")
         box = confirmation_dialog(self.tr("Delete Team"), message, self.window())
-        if not box.exec():
+        if not run_dialog(box):
             return
         try:
             delete_custom_team(team)
@@ -1907,7 +1952,7 @@ class CharacterCodeTab(CustomTab):
         )
         box.ok_button.setText(self.tr("Save"))
         box.cancel_button.setText(translate_ui("Cancel"))
-        return bool(box.exec())
+        return bool(run_dialog(box))
 
     @staticmethod
     def _switch_all_target(states):
@@ -1991,7 +2036,7 @@ class CharacterCodeTab(CustomTab):
         box = confirmation_dialog(translate_ui("Switch All Team Code"), content, self.window())
         box.ok_button.setText(translate_ui("Switch"))
         box.cancel_button.setText(translate_ui("Cancel"))
-        if not box.exec():
+        if not run_dialog(box):
             return
         try:
             summary = switch_all_teams_code_mode(target)
@@ -2058,11 +2103,12 @@ class CharacterCodeTab(CustomTab):
             box = confirmation_dialog(translate_ui("Switch Character Code"), content, self.window())
             box.ok_button.setText(translate_ui("Switch"))
             box.cancel_button.setText(translate_ui("Cancel"))
-            if not box.exec():
+            if not run_dialog(box):
                 return
         try:
             if keep_drifted:
-                save_team_code_as_import(team, {})
+                # 只把对不上的存成导入代码; 内置模式下别人现在跑的是内置代码, 不能拿它顶掉导入的轴
+                keep_drifted_code_as_import(team)
             if team_code_state(team) != target:
                 switch_team_code_mode(team, target)
             reloaded = self._reload_live_team_code(team)
@@ -2108,7 +2154,7 @@ class CharacterCodeTab(CustomTab):
             translate_ui("Reset Character Code"),
             translate_ui("Reset this character to built in code for this team?"),
             self.window())
-        if not box.exec():
+        if not run_dialog(box):
             return
         self.editor.setPlainText(read_builtin_char_code(self.current_char_cls))
 
@@ -2165,12 +2211,15 @@ class CharacterCodeTab(CustomTab):
             return
         default_name = "_".join(get_english_char_name(name).replace(" ", "_") for name in team)
         dialog = ExportTeamDialog(team, self._export_prefill(team, default_name), self.window())
-        if not dialog.exec():
-            return
+        try:
+            if not dialog.exec():
+                return
+            values = dialog.values()
+        finally:
+            dialog.deleteLater()
         destination = QFileDialog.getExistingDirectory(self.window(), self.tr("Choose Export Folder"))
         if not destination:
             return
-        values = dialog.values()
         try:
             path = export_custom_team(team, destination, **values, allow_builtin=allow_builtin)
             show_info_bar(self.window(), self.tr("Team exported to {path}").format(path=path), title=self.tr("Success"))
@@ -2397,7 +2446,7 @@ class CharacterCodeTab(CustomTab):
             box = confirmation_dialog(translate_ui("Invalid Team Archive"), str(e), self.window())
             box.ok_button.setText(translate_ui("Close"))
             box.cancel_button.hide()
-            box.exec()
+            run_dialog(box)
             return False
         return self._confirm_and_import(info)
 
@@ -2501,8 +2550,3 @@ class CharacterCodeTab(CustomTab):
                 members = team_display_order(item.data(Qt.UserRole))
                 item.setData(TEAM_PORTRAITS_ROLE, [character_portrait(name) for name in members])
         self._update_char_image()
-
-    def hideEvent(self, event):
-        if self._has_unsaved_changes():
-            self._confirm_discard_changes()
-        super().hideEvent(event)

@@ -10,8 +10,8 @@ from uuid import uuid4
 
 from ok.util.config import Config
 from src.char.CustomCharLoader import (
-    TEAM_CODE_MODE_IMPORT, TEAM_IMPORT_SUFFIX, TEAM_MANIFEST_FILE, clear_team_char_cache,
-    get_custom_team_folder, get_team_key, import_custom_team, normalize_team,
+    TEAM_BUILTIN_COPIES_KEY, TEAM_CODE_MODE_IMPORT, TEAM_IMPORT_SUFFIX, TEAM_MANIFEST_FILE, clear_team_char_cache,
+    get_custom_team_folder, get_team_key, import_custom_team, normalize_team, read_folder_char_code,
 )
 
 
@@ -60,7 +60,9 @@ def list_team_variants(team):
 def _matches_archive(folder, info, require_import_mode=False, match_effective_code=False):
     manifest = _read_manifest(folder)
     code_mode = manifest.pop("code_mode", None)
-    archive_manifest = {key: value for key, value in info["manifest"].items() if key != "code_mode"}
+    manifest.pop(TEAM_BUILTIN_COPIES_KEY, None)
+    archive_manifest = {key: value for key, value in info["manifest"].items()
+                        if key not in ("code_mode", TEAM_BUILTIN_COPIES_KEY)}
     if not match_effective_code and manifest != archive_manifest:
         return False
     if require_import_mode and code_mode != TEAM_CODE_MODE_IMPORT:
@@ -70,7 +72,10 @@ def _matches_archive(folder, info, require_import_mode=False, match_effective_co
         imported = folder / f"{name}{TEAM_IMPORT_SUFFIX}"
         original = imported if not match_effective_code and imported.is_file() else current
         try:
-            if original.read_text(encoding="utf-8") != code:
+            if match_effective_code:
+                if not current.is_file() or read_folder_char_code(folder, info["team"], name) != code:
+                    return False
+            elif original.read_text(encoding="utf-8") != code:
                 return False
             if require_import_mode and (original == current or current.read_text(encoding="utf-8") != code):
                 return False

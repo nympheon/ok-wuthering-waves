@@ -460,13 +460,15 @@ class EndgameTabTest(unittest.TestCase):
         self.assertEqual(tab.options['manual_picks'], {'tower|left|4': 'x'})
 
     def test_wastes_tokens_and_halves(self):
-        """海墟: 上半自动排内置代码、下半用轴; 两半「用哪份轴」都列「原代码」; 「信物」那格「自动 · X」是配队挑的,
-        名字照游戏里的全名, 金色按位置叫「黄金信物1~3」(悬停写这期的名字); 选了存名字、次数先留给它, 别的层跟着换;
-        存的这期没有了标出来, 读到的新一期金色照着排; 「全部改回自动」连信物一起清; 打哪几层勾选, 前 8 层勾了才排。"""
+        """海墟: 上半自动排内置代码、下半用轴; 两半「用哪份轴」都列「原代码」; 「信物」那格「自动 · X」是配队按这队的
+        伤害构成挑的, 名字照游戏里的全名(金色是这期的名字); 选了存名字、次数先留给它, 别的层跟着换; 以前按位置存的
+        「黄金信物N」按名字对上; 存的这期没有了标出来, 读到的新一期金色照着排; 「全部改回自动」连信物一起清;
+        打哪几层勾选, 前 8 层勾了才排。"""
         from PySide6.QtCore import Qt
         from src.coco.endgame.wastes_tokens import GOLD_DEFAULT, save_gold
         from src.coco.gui.EndgameTab import AXIS_COLUMN, BUFF_COLUMN, HINT_COLUMN
-        save_gold(list(GOLD_DEFAULT))  # 这期的金色: 1 明镜(湮灭) 2 巧技(导电) 3 炬火(气动)
+        save_gold(list(GOLD_DEFAULT))  # 这期的金色: 明镜(虚湮) 巧技(电磁/导电) 炬火(气动)
+        skill = '那灵感涌现的巧技'
         hsin = workshop(('Hsin', 'Lily', 'Suoming'), '心锁莉轮椅轴')
         aemeath_team, hsin_team = ('Aemeath', 'Linnai', 'Mornye'), ('Hsin', 'Lily', 'Suoming')
         tab = self.make_tab()
@@ -493,30 +495,38 @@ class EndgameTabTest(unittest.TestCase):
         cell(11, 'lower', AXIS_COLUMN).showPopup()
         self.assertEqual(picker.visible_values(), ['', NATIVE_PICK, axis_id(hsin)])
         picker.close_popover()
-        # 黄金信物2(这期导电)只有 2 次: 给 11、10 层的心队; 爱弥斯队(热熔)没有对得上的金色, 先带船长印章
-        self.assertEqual([cell(level, 'lower').currentText() for level in (11, 10, 9)],
-                         ['自动 · 黄金信物2', '自动 · 黄金信物2', '自动 · 编造者—长夜孤灯'])
-        self.assertEqual(cell(11, 'upper').currentText(), '自动 · 狂欢者—船长印章')
-        # 9 层选黄金信物2: 存名字, 次数先留给它, 10 层换别的
+        # 巧技(心队上电磁、打导电)只有 2 次: 给 11、10 层的心队, 9 层换别的; 爱弥斯队(上偏移)这期的金色用不上
+        self.assertEqual([cell(level, 'lower').currentText() for level in (11, 10)], [f'自动 · {skill}'] * 2)
+        self.assertNotEqual(cell(9, 'lower').currentText(), f'自动 · {skill}')
+        self.assertEqual(cell(11, 'upper').currentText(), '自动 · 希冀者—长夜孤灯')
+        # 9 层选巧技: 存名字, 次数先留给它, 10 层换别的
         nine = cell(9, 'lower')
-        index = nine.findData('黄金信物2')
-        self.assertIn('那灵感涌现的巧技', nine.itemData(index, Qt.ItemDataRole.ToolTipRole))
+        index = nine.findData(skill)
+        self.assertIn('电磁效应', nine.itemData(index, Qt.ItemDataRole.ToolTipRole))
+        self.assertEqual(nine.findData('黄金信物1'), -1)  # 金色按名字列
         nine.setCurrentIndex(index)
         self.app.processEvents()
-        self.assertEqual(tab.options['wastes_tokens'], {'wastes|9|lower': '黄金信物2'})
-        self.assertEqual([cell(level, 'lower').currentText() for level in (11, 9)], ['自动 · 黄金信物2', '黄金信物2'])
-        self.assertNotEqual(cell(10, 'lower').currentText(), '自动 · 黄金信物2')
+        self.assertEqual(tab.options['wastes_tokens'], {'wastes|9|lower': skill})
+        self.assertEqual([cell(level, 'lower').currentText() for level in (11, 9)], [f'自动 · {skill}', skill])
+        self.assertNotEqual(cell(10, 'lower').currentText(), f'自动 · {skill}')
         self.assertEqual(tab.auto_button.text(), '全部改回自动(1)')
+        # 12-20 以前按位置存的「黄金信物2」: 是 12-09 那期第二个(巧技), 这期还有就照样选上
+        tab.options['wastes_tokens'] = {'wastes|9|lower': '黄金信物2'}
+        tab._replan()
+        self.assertEqual(cell(9, 'lower').currentText(), skill)
         # 存的这期没有了: 标出来, 按自动挑
         tab.options['wastes_tokens'] = {'wastes|9|lower': '那旧的金色信物'}
         tab._replan()
         self.assertEqual(cell(9, 'lower').currentText(), '那旧的金色信物(这期没有)')
         self.assertIn('那旧的金色信物这期没有了, 改带', tab.plan_table.item(row_of(9, 'lower'), HINT_COLUMN).text())
-        # 打本时读到这期的金色(第一个是热熔的): 打完重读缓存, 爱弥斯队带上它
-        save_gold([('那熔铸万象的熔炉', Elements.FIRE), ('那灵感涌现的巧技', Elements.ELECTRIC)])
+        # 打本时读到新一期的金色(第一个对热熔): 打完重读缓存, 照着排; 以前存的「黄金信物2」这期没有了
+        save_gold([('那熔铸万象的熔炉', '热熔伤害最终提升60%。'), ('那逐浪浮沉的幽寂', '')])
         tab.wastes_cache = None
+        tab.options['wastes_tokens'] = {'wastes|9|lower': '黄金信物2'}
         tab._replan()
-        self.assertEqual(cell(11, 'upper').currentText(), '自动 · 黄金信物1')
+        self.assertEqual(cell(11, 'upper').currentText(), '自动 · 那熔铸万象的熔炉')
+        self.assertEqual(cell(9, 'lower').currentText(), f'{skill}(这期没有)')
+        self.assertNotEqual(cell(11, 'upper').findData('那逐浪浮沉的幽寂'), -1)  # 只读到名字的: 说明照内置的补
         tab.auto_button.click()
         self.assertEqual(tab.options['wastes_tokens'], {})
         # 打哪几层: 默认 9、10、11 层和无尽湍渊; 去掉无尽湍渊少两行, 勾上 1 层多两行(排最前)

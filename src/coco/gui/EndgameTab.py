@@ -79,8 +79,10 @@ from src.coco.endgame.team_code import (
 from src.coco.endgame.matrix_buffs import BUFF_COUNT, load_titles, stored_choices, team_key, with_choice
 from src.coco.endgame.matrix_run import FULL_LEVEL, LOW_CHOICES, LOW_TEMPLATE
 from src.coco.endgame.tower_run import load_effects
-from src.coco.endgame.wastes_run import load_resist
-from src.coco.endgame.wastes_tokens import AUTO as TOKEN_AUTO, catalog as token_catalog, load_gold, token_tip
+from src.coco.endgame.wastes_run import load_features, load_monsters, load_resist
+from src.coco.endgame.wastes_tokens import (
+    AUTO as TOKEN_AUTO, GOLD as TOKEN_GOLD, catalog as token_catalog, find_token, load_gold, pick_label, token_tip,
+)
 from src.coco.endgame.MatrixTask import SUB_CHOICES as MATRIX_SUB_CHOICES, MatrixTask
 from src.coco.endgame.TowerTask import TowerTask
 from src.coco.endgame.WastesTask import WastesTask
@@ -1138,7 +1140,7 @@ class EndgameTab(CustomTab):
         self.tower_timer.timeout.connect(self._refresh_tower_state)
         self.tower_timer.timeout.connect(self._refresh_matrix_state)
         self.tower_timer.timeout.connect(self._refresh_wastes_state)
-        self.wastes_cache = None  # (本期金色信物, 每格怪的抗性): 自动海墟打本时存的, 用到时读, 打完/再打开这页重读
+        self.wastes_cache = None  # (本期金色信物, 每格怪的抗性, 海域特性, 放大镜里的怪): 自动海墟打本时存的, 用到时读, 打完/再打开这页重读
         self.tower_cache = None  # 深塔每层的怪和深境干扰: 自动深塔开打前读到存的, 同上
         self._tower_active = False
         self._wastes_active = False
@@ -1508,7 +1510,7 @@ class EndgameTab(CustomTab):
     def _plan_options(self):
         """排配队用的选项(和打本任务用的 settings.plan_options 一样, 按这个本的打法改过, 见 settings.for_style)。"""
         mode = self._current_mode()
-        gold, resist = self._wastes_cache() if mode == MODE_WASTES else ((), {})
+        gold, resist, features, monsters = self._wastes_cache() if mode == MODE_WASTES else ((), {}, {}, {})
         effects = self._tower_effects() if mode == MODE_TOWER else {}
         plan = PlanOptions(allow_advanced=self.advanced_check.isChecked(),
                            allow_generic=self.generic_check.isChecked(),
@@ -1522,6 +1524,8 @@ class EndgameTab(CustomTab):
                            wastes_tokens=wastes_token_picks(self.options),
                            wastes_gold=tuple(gold),
                            wastes_resist=resist,
+                           wastes_features=features,
+                           wastes_monsters=monsters,
                            tower_effects=effects)
         return for_style(plan, is_auto(self.options, mode))
 
@@ -1532,9 +1536,10 @@ class EndgameTab(CustomTab):
         return self.tower_cache
 
     def _wastes_cache(self):
-        """(本期金色信物, 每格怪的抗性): 自动海墟打本时读到存下的, 第一次用时读(打完、再打开这页清掉重读)。"""
+        """(本期金色信物, 每格怪的抗性, 海域特性, 放大镜里的怪): 自动海墟打本时读到存下的, 第一次用时读(打完、再打开这页
+        清掉重读)。"""
         if self.wastes_cache is None:
-            self.wastes_cache = (load_gold(), load_resist())
+            self.wastes_cache = (load_gold(), load_resist(), load_features(), load_monsters())
         return self.wastes_cache
 
     def _manual_picks(self):
@@ -2110,15 +2115,18 @@ class EndgameTab(CustomTab):
         self.options['matrix_buffs'] = with_choice(self.options, key, value)
 
     def _token_combo(self, item):
-        """海墟「信物」那格: 这队带哪个。「自动 · X」= 配队时挑的(难的层先挑, 金色、紫色每个 2 次);
-        名字照游戏里的全名, 金色每期不一样, 按信物一览里从左到右叫「黄金信物1~3」; 一种颜色一组, 中间隔开。
+        """海墟「信物」那格: 这队带哪个。「自动 · X」= 配队时挑的(按这队的伤害构成, 难的层先挑, 金色、紫色每个 2 次);
+        名字照游戏里的全名, 金色是这期的名字(还不知道这期是哪三个就不列); 一种颜色一组, 中间隔开。
         选了的存名字, 次数先留给它; 存的这期没有了: 照样列出来, 打的时候按自动挑。"""
         slot = slot_id(item.key)
         combo = ComboBox()
         auto = item.token.name if item.token is not None else '不换'
         combo.addItem(f'自动 · {auto}', TOKEN_AUTO)
         tier = None
-        for token in token_catalog(self._wastes_cache()[0]):
+        tokens = token_catalog(self._wastes_cache()[0])
+        for token in tokens:
+            if token.tier == TOKEN_GOLD and not token.title:
+                continue
             if token.tier != tier:
                 combo.insertSeparator(combo.count())
                 tier = token.tier
@@ -2126,8 +2134,11 @@ class EndgameTab(CustomTab):
             combo.setItemData(combo.count() - 1, token_tip(token), Qt.ItemDataRole.ToolTipRole)
         stored = wastes_token_picks(self.options).get(slot, TOKEN_AUTO)
         index = combo.findData(stored) if stored else 0
+        if index < 0:  # 以前按位置存的金色(「黄金信物2」)、OCR 那样的半截名字: 按名字对
+            found = find_token(stored, tokens)
+            index = combo.findData(found.name) if found is not None else -1  # 这期还不知道名字的金色没列, 找不到
         if index < 0:
-            combo.addItem(f'{stored}(这期没有)', stored)
+            combo.addItem(f'{pick_label(stored)}(这期没有)', stored)
             index = combo.count() - 1
         combo.setCurrentIndex(index)
         tip = [token_tip(item.token)] if item.token is not None else []

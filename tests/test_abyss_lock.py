@@ -263,15 +263,17 @@ class AbyssLockTest(unittest.TestCase):
                 self.assertEqual([call for call in task.calls if call != '截图'], ['e', '左键'])
 
     def test_tower_locks_before_fighting(self):
-        """深塔开打的顺序: 按 F、等够「F 之后等待」、锁怪、出招。"""
+        """深塔开打的顺序: 按 F(看开起来了)、等够「F 之后等待」(从开起来的那一下 F 算)、锁怪、出招。"""
         calls = []
         task = SimpleNamespace(
             reset_combat_state=lambda reason: None, wait_until=lambda *args, **kwargs: True, find_start_marker=None,
             walk_to_box=lambda *args, **kwargs: True, find_f_with_text=None, load_chars=lambda: True, chars=[],
             log_info=lambda message: None, send_key=calls.append, force_abyss_combat=lambda: calls.append('开战'),
             lock_first_target=lambda: calls.append('锁怪'), combat_loop=lambda: calls.append('打'),
-            wait_result=lambda: '成功', in_team=lambda: (True, 0, 3))
-        with mock.patch('src.coco.endgame.TowerTask.note_program_f_press', side_effect=lambda task: calls.append('等怪')):
+            wait_result=lambda: '成功', in_team=lambda: (True, 0, 3), reset_fallen=lambda: None,
+            press_start=lambda: calls.append('f') or 100.0)
+        with mock.patch('src.coco.endgame.TowerTask.note_program_f_press',
+                        side_effect=lambda task, now=None: calls.append('等怪' if now == 100.0 else now)):
             self.assertEqual(TowerTask.fight_once(task, SimpleNamespace(label='深境之塔 1 层')), '成功')
         self.assertEqual(calls, ['f', '等怪', '开战', '锁怪', '打'])
 
@@ -289,8 +291,9 @@ class AbyssLockTest(unittest.TestCase):
             walk_to_box=lambda *args, **kwargs: True, find_f_with_text=None, load_chars=lambda: True, chars=[],
             log_info=lambda message: None, send_key=send_key, force_abyss_combat=lambda: calls.append('开战'),
             lock_first_target=lambda: calls.append('锁怪'), combat_loop=lambda: calls.append('打'),
-            wait_result=lambda: '成功', in_team=lambda: (True, field[0], 3), sleep=lambda seconds: None)
-        with mock.patch('src.coco.endgame.TowerTask.note_program_f_press', side_effect=lambda task: calls.append('等怪')):
+            wait_result=lambda: '成功', in_team=lambda: (True, field[0], 3), sleep=lambda seconds: None,
+            reset_fallen=lambda: None, press_start=lambda: send_key('f') or 100.0)
+        with mock.patch('src.coco.endgame.TowerTask.note_program_f_press', side_effect=lambda task, now=None: calls.append('等怪')):
             self.assertEqual(TowerTask.fight_once(task, SimpleNamespace(label='深境之塔 1 层')), '成功')
         self.assertEqual(calls, ['1', 'f', '等怪', '开战', '锁怪', '打'])
 
@@ -310,11 +313,11 @@ class AbyssLockTest(unittest.TestCase):
             in_combat=lambda: next(checks, False), get_current_char=lambda: SimpleNamespace(perform=perform),
             log_info=lambda message: None, lock_first_target=lambda: calls.append('锁怪'), in_team=lambda: (False, 0, 3),
             reset_combat_state=lambda reason: None, load_chars=lambda: True, force_abyss_combat=lambda: None,
-            combat_end=lambda: calls.append('完'))
+            combat_end=lambda: calls.append('完'), reset_fallen=lambda: calls.append('重置倒地'))
         with mock.patch('src.coco.endgame.WastesTask.note_program_f_press',
                         side_effect=lambda task, pressed: calls.append('等怪' if pressed else '记成开打')):
             WastesTask.combat_loop(task)
-        self.assertEqual(calls, ['打', '记成开打', '锁怪', '打', '完'])
+        self.assertEqual(calls, ['打', '重置倒地', '记成开打', '锁怪', '打', '完'])
 
 
 if __name__ == '__main__':

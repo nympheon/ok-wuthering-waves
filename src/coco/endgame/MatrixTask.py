@@ -97,7 +97,10 @@ from src.task.BaseCombatTask import BaseCombatTask, CharDeadException, NotInComb
 from src.coco.team_refresh import TeamChangedException
 from src.coco.endgame.TowerTask import (
     BOOK_LIST_BOX, BOOK_PANEL_BOX, CONFIRM_TEXT, EXIT_TEXT, GO_TEXT, LIST_MAX_PAGES, MODE_TITLE_TEXT, PAUSE_MENU_BOX,
-    PROBE_MAX, START_MARKER_BOX, TowerTask, _join,
+    PROBE_MAX, TowerTask, _join,
+)
+from src.coco.endgame.arena_common import (  # noqa: F401 START_* 单测从这里引
+    FAILED_SWITCH, FAILED_SWITCH_WINDOW, START_CHECK_TIME, START_PRESSES, FallenWatch, StartCheck,
 )
 from src.task.WWOneTimeTask import WWOneTimeTask
 from src.task.task_icons import task_icon
@@ -191,13 +194,7 @@ REARM_GRACE = 3  # 计时读不到、脱战时等下一只怪的次数
 SUB_CHOICES = {'奇点扩张': MATRIX_SINGULARITY, '稳态协议': MATRIX_STABLE}
 CAPTURE_FOLDER = os.path.join('screenshots', 'matrix')
 TAB_LABELS = {TAB_OWN: '角色选择', TAB_TEMPLATE: '模板角色'}
-FAILED_SWITCH = '切换角色失败'
-FAILED_SWITCH_WINDOW = 15  # 挑完切谁以后这么多秒内报的才算这个人切不上
-# 按了 F 看挑战开没开起来(12-18 实机: 按了 F 没开起来, 对着空气打了一分钟, 认不出结算页停了)
-START_CHECK_TIME = 3.0  # 按了 F 等这么多秒
-START_GONE_TIME = 0.4  # 开战提示(F「与回音之钥交互开启挑战」)连着没了这么久才算(一帧没认出不算); 跟「F 之后等待」
-# 一起等(从按 F 那一下算), 那个设 0.3 秒的话开打只晚零点一两秒
-START_PRESSES = 3  # 挑战没开始再按, 一共按几次 F
+# 按了 F 看挑战开没开起来、切不上的人当他倒了: 和深塔、海墟共用(arena_common)
 # 持宏队伍(和自己带切人的轴)切人不走框架, 切不上人只打一句警告接着按(12-18 卡夏风第 3 次倒到只剩一个才出结算):
 # 任务看号码键和队伍 HUD(谁按的、谁读的都算), 一个人一直切不过去当他倒了, 跟框架切人 10 秒没切上一样
 SWITCH_KEYS = {'1': 0, '2': 1, '3': 2}
@@ -253,7 +250,7 @@ class SlotRun:
         self.attempts.append(attempt)
 
 
-class MatrixTask(WWOneTimeTask, BaseCombatTask):
+class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
     CONFIG_SUB = '打哪个'
     CONFIG_BUFF = '增幅回路选第几个'
     CONFIG_MAX = '最多打几队'
@@ -1621,6 +1618,9 @@ class MatrixTask(WWOneTimeTask, BaseCombatTask):
             if not self.restart_due():
                 break
             self.restart_off = True  # 下面不管重开成没成, 这一局不再停下来重开
+            # 宏是有人倒了被叫停的(check_switches 抛的脱战), 还记着在打: 先记成脱战, 不然下面等结算页、读分时
+            # 按键后的等待(sleep_check)看不到队伍 HUD 会当脱战抛出来; 没重开成接着打的那条路会重新开战(force_abyss_combat)
+            self.pause_combat_checks(f'matrix {job.label}: {self.died} fell')
             if self.read_page().kind in OVER_PAGES:  # 正好打完了: 不重开(结算页左下的「重新挑战」是重打这一队)
                 self.log_info(f'{job.label}: {self.died}倒了, 不过已经打完了, 不重开')
                 page = self.wait_result()
@@ -1687,44 +1687,6 @@ class MatrixTask(WWOneTimeTask, BaseCombatTask):
         self.force_abyss_combat()
         self.lock_first_target()
         return None
-
-    def press_start(self):
-        """站在开战标记上按 F, 看挑战开起来了(start_confirmed); 没开起来再按, 一共按 START_PRESSES 次
-        (开战提示没了、标记还在: 走开了, 先走回去)。返回开起来那一下 F 是什么时候按的; 开不起来 None。"""
-        for press in range(START_PRESSES):
-            if press:
-                if not self.find_f_with_text() and not self.walk_to_box(
-                        self.find_start_marker, end_condition=self.find_f_with_text, time_out=10):
-                    self.log_info('按了 F 挑战没开始, 也走不回开战标记')
-                    return None
-                self.log_info(f'按了 F 挑战没开始(开战提示还在), 再按一次 F(第 {press + 1} 次)')
-            self.send_key('f')
-            pressed_at = time.time()
-            if self.start_confirmed():
-                return pressed_at
-        return None
-
-    def start_confirmed(self):
-        """按了 F 以后 START_CHECK_TIME 秒内: 开战提示(F)连着 START_GONE_TIME 秒没了, 开战标记也没了(开打时跟着淡掉,
-        框架认手动开打也是这么认的: check_abyss_start)算开起来了; 标记一直在的, 看计时往下走了也算。"""
-        deadline, gone_at, timer = time.time() + START_CHECK_TIME, None, None
-        while time.time() < deadline:
-            self.next_frame()
-            now = time.time()
-            if self.find_f_with_text():
-                gone_at = None
-            elif gone_at is None:
-                gone_at = now
-            elif now - gone_at >= START_GONE_TIME:
-                if not self.find_abyss_start_marker(box=self.box_of_screen(*START_MARKER_BOX)):
-                    return True
-                remaining = self.get_abyss_remaining_time()
-                if remaining is not None:
-                    if timer is not None and timer - remaining >= 1:
-                        return True
-                    timer = timer if timer is not None else remaining
-            self.sleep(0.1)
-        return False
 
     def wait_before_start(self):
         """站在开战标记上先等几秒再按 F: 有的角色进战斗前要等几秒才有 BUFF(12-15 用户要的)。计时还没走, 不亏时间。"""
@@ -1868,9 +1830,6 @@ class MatrixTask(WWOneTimeTask, BaseCombatTask):
             break
         self.combat_end()
 
-    def switchable(self, char):
-        return char.index not in self.fallen
-
     def send_key(self, key, *args, **kwargs):
         if getattr(self, 'switch_watch', False):
             index = SWITCH_KEYS.get(str(key))
@@ -1916,11 +1875,6 @@ class MatrixTask(WWOneTimeTask, BaseCombatTask):
             self.note_death(name)
         if self.restart_due() and threading.current_thread() is self.switch_thread:
             raise NotInCombatException(f'{self.died}倒了, 停下重开')
-
-    def _choose_switch_target(self, current_char, has_intro, target_low_con=False):
-        target = super()._choose_switch_target(current_char, has_intro, target_low_con=target_low_con)
-        self.switch_target = (target, time.time())
-        return target
 
     def note_failed_switch(self, error, dead=False):
         """框架切人 10 秒没切上(按了号码键队伍 HUD 一直没换到他): 那个人多半倒了(矩阵里不会复活),

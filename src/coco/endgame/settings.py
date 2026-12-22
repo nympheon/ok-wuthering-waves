@@ -18,7 +18,7 @@ from src.coco.endgame.planner import (
     matrix_team_counts, parse_team_value,
 )
 from src.coco.endgame.tower_run import load_effects
-from src.coco.endgame.wastes_run import load_resist
+from src.coco.endgame.wastes_run import load_features, load_monsters, load_resist
 from src.coco.endgame.wastes_tokens import load_gold
 
 logger = Logger.get_logger(__name__)
@@ -192,8 +192,8 @@ def with_mode_style(options, mode, style):
 
 def for_style(plan_options, auto):
     """按打法改排配队的选项(PlanOptions): 全自动分析不看配队表上手改的(挑的人、指定的轴、矩阵加删的队、
-    海墟挑的信物), 都交给程序挑, 深塔按怪的抗性、主C命座、疲劳排(tower_auto); 按配队表不看深塔的怪和干扰
-    (原来的排法, 悬停照样能看)。"""
+    海墟挑的信物), 都交给程序挑, 深塔按怪的抗性、主C命座、疲劳排, 海墟照同样的规矩挑(tower_auto); 按配队表不看深塔的
+    怪和干扰(原来的排法, 悬停照样能看)。"""
     if auto:
         return replace(plan_options, manual={}, teams={}, matrix_teams={}, wastes_tokens={}, tower_auto=True)
     return replace(plan_options, tower_auto=False, tower_effects={})
@@ -216,13 +216,17 @@ def wastes_level_picks(options):
     return tuple(level for level in WASTES_ALL_LEVELS if level in chosen)
 
 
-def plan_options(options, mode, wastes_gold=None, wastes_resist=None, tower_effects=None):
+def plan_options(options, mode, wastes_gold=None, wastes_resist=None, tower_effects=None, wastes_features=None,
+                 wastes_monsters=None):
     """存的选项 -> 这个玩法的 PlanOptions(和页面上排配队用的一样, 按这个本的打法改过, 见 for_style)。
-    wastes_gold / wastes_resist: 打本时读到的本期金色信物、每格的怪物抗性; tower_effects: 深塔每层的怪和深境干扰
-    (没给就读缓存)。"""
+    wastes_gold / wastes_resist / wastes_features / wastes_monsters: 打本时读到的本期金色信物、每格的怪物抗性、海域特性、
+    放大镜里每只怪的属性;
+    tower_effects: 深塔每层的怪和深境干扰(没给就读缓存)。"""
     if mode == MODE_WASTES:
         wastes_gold = load_gold() if wastes_gold is None else wastes_gold
         wastes_resist = load_resist() if wastes_resist is None else wastes_resist
+        wastes_features = load_features() if wastes_features is None else wastes_features
+        wastes_monsters = load_monsters() if wastes_monsters is None else wastes_monsters
     auto = is_auto(options, mode)
     if mode == MODE_TOWER and auto:
         tower_effects = load_effects() if tower_effects is None else tower_effects
@@ -238,5 +242,7 @@ def plan_options(options, mode, wastes_gold=None, wastes_resist=None, tower_effe
                        wastes_tokens=wastes_token_picks(options),
                        wastes_gold=tuple(wastes_gold or ()),
                        wastes_resist=wastes_resist or {},
+                       wastes_features=wastes_features or {},
+                       wastes_monsters=wastes_monsters or {},
                        tower_effects=tower_effects or {})
     return for_style(plan, auto)

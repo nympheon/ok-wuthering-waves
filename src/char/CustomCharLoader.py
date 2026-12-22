@@ -26,6 +26,13 @@ TEAM_CODE_MODE_BUILTIN = "builtin"
 TEAM_CODE_STATE_NONE = "none"
 TEAM_IMPORT_SUFFIX = ".import.py"
 TEAM_CODE_OVERRIDE_BUILTIN = "builtin"
+# 切到内置代码、新建队伍时往队伍目录写的是那一刻内置源码的副本, team.json 里按 {类名: 摘要} 记下写的是哪份。
+# 内置代码之后更新了(改了 src/char 或者发版), 副本还是旧的; 对得上摘要就是没人动过, 照样跑现在的内置代码,
+# 对不上才是手改过的(见 _is_builtin_copy)。
+TEAM_BUILTIN_COPIES_KEY = "builtin_copies"
+# 记摘要以前就切到内置的队伍没有摘要, 按内置角色代码以前出过的每一版认。发出去的程序没有 git,
+# 所以从 EchoDesk 的 Git 历史生成清单，跟随源码发布。
+BUILTIN_CODE_HISTORY_FILE = Path(__file__).resolve().parent / "builtin_code_history.json"
 
 CHARACTER_DISPLAY_NAMES = {
     "Douling": "Buling",
@@ -44,6 +51,8 @@ _team_class_cache = {}
 # them once per member per team, which turns a scan over every team into a hundred
 # file reads. Cache the result and keep the existing clear hooks pointed at it.
 _builtin_code_cache = {}
+# BUILTIN_CODE_HISTORY_FILE 读一次就够: 只跟着更新变
+_builtin_code_history = None
 
 
 def get_english_char_name(char_cls_or_name):
@@ -110,12 +119,14 @@ def create_custom_team(team):
         raise ValueError(f"Unknown character: {missing[0]}")
     folder.mkdir(parents=True)
     try:
-        for class_name in class_names:
-            (folder / f"{class_name}.py").write_text(
-                read_builtin_char_code(classes[class_name]), encoding="utf-8"
-            )
+        codes = {class_name: read_builtin_char_code(classes[class_name]) for class_name in class_names}
+        for class_name, code in codes.items():
+            (folder / f"{class_name}.py").write_text(code, encoding="utf-8")
+        # 写进去的是内置代码副本: 记下摘要, 没人改过就一直跟着现在的内置代码走
+        manifest = _default_team_manifest(class_names)
+        manifest[TEAM_BUILTIN_COPIES_KEY] = {name: code_digest(code) for name, code in codes.items()}
         (folder / TEAM_MANIFEST_FILE).write_text(
-            json.dumps(_default_team_manifest(class_names), ensure_ascii=False, indent=2), encoding="utf-8"
+            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
         )
     except Exception:
         shutil.rmtree(folder, ignore_errors=True)
@@ -160,10 +171,139 @@ def list_custom_teams():
 
 
 def read_team_char_code(team, char_cls):
+    """这队里 char_cls 现在跑的代码, 和 load_team_char_class 加载的是同一份。
+
+    内置模式下队伍目录里放的是切过去那一刻的内置代码副本, 内置代码后来更新了副本就旧了,
+    跑的却是现在的内置代码, 所以这时给现在的内置代码; 手改过的照原样给。"""
     path = get_team_char_file(team, char_cls)
-    if path.exists():
-        return path.read_text(encoding="utf-8")
+    return read_folder_char_code(path.parent, team, char_cls)
+
+
+def read_folder_char_code(folder, team, char_cls):
+    """目录(队伍目录, 或者打本覆盖用的存档目录)里 char_cls 跑起来是哪份代码: 没有文件,
+    或者是内置模式下的内置代码副本, 就是现在的内置代码; 否则是文件里写的。"""
+    class_names = normalize_team(team)
+    if isinstance(char_cls, str):
+        char_cls = _registered_char_classes()[char_cls]
+    path = Path(folder) / f"{char_cls.__name__}.py"
+    if path.is_file():
+        code = path.read_text(encoding="utf-8")
+        if not _runs_builtin_code(path.parent, class_names, char_cls, code):
+            return code
     return read_builtin_char_code(char_cls)
+
+
+def _normalize_code(code):
+    """换行符统一成 \\n, 和 read_text 读出来的一样。"""
+    return code.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def code_digest(code):
+    """一份代码的摘要(换行符不算): 内置代码副本记的、builtin_code_history.json 里存的都是它。"""
+    return hashlib.sha256(_normalize_code(code).encode("utf-8")).hexdigest()
+
+
+def builtin_code_history():
+    """内置角色代码以前出过的每一版的摘要(BUILTIN_CODE_HISTORY_FILE), 读不了当没有。"""
+    global _builtin_code_history
+    if _builtin_code_history is None:
+        digests = ()
+        try:
+            data = json.loads(BUILTIN_CODE_HISTORY_FILE.read_text(encoding="utf-8"))
+            digests = data.get("sha256", ()) if isinstance(data, dict) else ()
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+            logger.warning(f"read builtin code history failed: {e!r}")
+        _builtin_code_history = frozenset(digest for digest in digests if isinstance(digest, str))
+    return _builtin_code_history
+
+
+def _read_manifest_in(folder):
+    """目录里的 team.json, 没有或读不了返回 None。"""
+    try:
+        manifest = json.loads((Path(folder) / TEAM_MANIFEST_FILE).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return manifest if isinstance(manifest, dict) else None
+
+
+def _builtin_mode_manifest(folder, class_names):
+    """目录里放的是内置代码副本时返回它的 team.json(没有或读不了是 {}), 否则 None。两种:
+
+    - 内置模式(和 team_code_state 一个判法: 三个人都有导入副本、team.json 没写导入模式);
+    - 新建的队伍(create_custom_team): 一份导入副本都没有, 写进去的副本记了摘要。以前新建的没记,
+      三个人的代码都是内置代码出过的版本, 就是没人动过的。代码直接写进队伍目录的不算。"""
+    folder = Path(folder)
+    manifest = _read_manifest_in(folder) or {}
+    if manifest.get("code_mode") == TEAM_CODE_MODE_IMPORT:
+        return None
+    imported = [name for name in class_names if (folder / f"{name}{TEAM_IMPORT_SUFFIX}").is_file()]
+    if len(imported) == len(class_names):
+        return manifest
+    if not imported and (_recorded_builtin_copies(manifest) or _all_known_builtin_code(folder, class_names)):
+        return manifest
+    return None
+
+
+def _all_known_builtin_code(folder, class_names):
+    """目录里每个人的代码都是内置代码出过的版本(现在的, 或者 builtin_code_history 里有的)。"""
+    for class_name, char_cls in _team_char_classes(class_names).items():
+        path = Path(folder) / f"{class_name}.py"
+        if path.is_file() and not _is_builtin_copy(path.read_text(encoding="utf-8"), char_cls, {}):
+            return False
+    return True
+
+
+def _recorded_builtin_copies(manifest):
+    copies = manifest.get(TEAM_BUILTIN_COPIES_KEY)
+    if not isinstance(copies, dict):
+        return {}
+    return {name: digest for name, digest in copies.items() if isinstance(name, str) and isinstance(digest, str)}
+
+
+def _is_builtin_copy(code, char_cls, manifest):
+    """内置模式(或者新建的队伍)的目录里, code 是不是当时写进来、之后没人动过的内置代码副本(可能比现在的内置代码旧)。
+
+    和现在的内置代码一样的当然是; 记了摘要的按摘要认; 没记的(记摘要以前切的)按内置代码出过的版本认,
+    认不出来的不敢当副本, 算手改过的(对不上), 照旧从文件加载、切换前提示。"""
+    if _normalize_code(code) == _normalize_code(read_builtin_char_code(char_cls)):
+        return True
+    digest = code_digest(code)
+    recorded = _recorded_builtin_copies(manifest).get(char_cls.__name__)
+    if recorded is not None:
+        return digest == recorded
+    return digest in builtin_code_history()
+
+
+def _runs_builtin_code(folder, class_names, char_cls, code):
+    """目录里 char_cls 的这份代码跑起来就是现在的内置代码: 和它一样, 或者目录在内置模式、这份是内置代码副本。"""
+    if _normalize_code(code) == _normalize_code(read_builtin_char_code(char_cls)):
+        return True
+    manifest = _builtin_mode_manifest(folder, class_names)
+    return manifest is not None and _is_builtin_copy(code, char_cls, manifest)
+
+
+def _record_legacy_builtin_copies(class_names):
+    """记摘要以前切到内置的队伍: 认得出是内置代码副本的成员把摘要补进 team.json(返回补了的成员)。
+
+    现在认得出, 是因为副本还和现在的内置代码一样, 或者是内置代码出过的版本; 补上摘要以后内置代码再改,
+    照样认得出。认不出来的(可能手改过)不补, 照旧算对不上。team.json 读不了的不动, 免得把它盖掉。"""
+    folder = get_custom_team_folder(class_names)
+    manifest = _builtin_mode_manifest(folder, class_names)
+    if not manifest:  # None 不在内置模式; {} team.json 没有或读不了
+        return []
+    recorded = _recorded_builtin_copies(manifest)
+    added = {}
+    for class_name, char_cls in _team_char_classes(class_names).items():
+        path = folder / f"{class_name}.py"
+        if class_name in recorded or not path.is_file():
+            continue
+        code = path.read_text(encoding="utf-8")
+        if _is_builtin_copy(code, char_cls, manifest):
+            added[class_name] = code_digest(code)
+    if added:
+        manifest[TEAM_BUILTIN_COPIES_KEY] = {**recorded, **added}
+        write_team_manifest(class_names, manifest)
+    return sorted(added, key=class_names.index)
 
 
 def save_team_char_code(team, char_cls, code):
@@ -220,10 +360,15 @@ def get_team_code_mode(team):
     return TEAM_CODE_MODE_IMPORT if mode == TEAM_CODE_MODE_IMPORT else TEAM_CODE_MODE_BUILTIN
 
 
-def set_team_code_mode(team, mode):
+def set_team_code_mode(team, mode, builtin_copies=None):
+    """builtin_copies: 切到内置时写进队伍目录的内置代码副本的摘要 {类名: 摘要}; 别的模式不记。"""
     class_names = normalize_team(team)
     manifest = read_team_manifest(class_names)
     manifest["code_mode"] = TEAM_CODE_MODE_IMPORT if mode == TEAM_CODE_MODE_IMPORT else TEAM_CODE_MODE_BUILTIN
+    if manifest["code_mode"] == TEAM_CODE_MODE_BUILTIN and builtin_copies:
+        manifest[TEAM_BUILTIN_COPIES_KEY] = dict(builtin_copies)
+    else:
+        manifest.pop(TEAM_BUILTIN_COPIES_KEY, None)
     return write_team_manifest(class_names, manifest)
 
 
@@ -265,6 +410,11 @@ def team_code_state(team):
 
 
 def team_runs_custom_code(team):
+    """队伍现在跑的代码是不是自定义的: 任何一个成员的代码和内置的不一样就算。
+
+    直接写进队伍目录、没走过导入的队伍没有导入副本, team_code_state 是 none,
+    但跑的照样是自定义代码; 列表前面的圆点按这个画。内置模式下的内置代码副本旧了也跑现在的内置代码,
+    不算; 内置模式下手改过的算(见 read_team_char_code)。"""
     class_names = normalize_team(team)
     return any(read_team_char_code(class_names, cls) != read_builtin_char_code(cls)
                for cls in _team_char_classes(class_names).values())
@@ -278,11 +428,21 @@ def normalize_team_code(team):
     Returns the member names that got a copy.
     """
     class_names = normalize_team(team)
+    try:
+        recorded = _record_legacy_builtin_copies(class_names)
+        if recorded:
+            logger.info(f"recorded builtin code copies of {class_names}: {recorded}")
+    except Exception as e:
+        logger.warning(f"record builtin code copies failed for {class_names}: {e!r}")
     present = [name for name in class_names if get_team_import_file(class_names, name).is_file()]
     if len(present) == len(class_names):
         return []
     if not present and get_team_code_mode(class_names) != TEAM_CODE_MODE_IMPORT:
-        return []
+        # Keep newly created teams without imports separate from directly installed rotations.
+        if _recorded_builtin_copies(read_team_manifest(class_names)) or not team_runs_custom_code(class_names):
+            return []
+        save_team_code_as_import(class_names, {})
+        return list(class_names)
     filled = []
     for class_name in class_names:
         if class_name in present:
@@ -312,6 +472,9 @@ def drifted_team_members(team):
 
     Only data written by older versions gets here, and switching would silently
     drop that code, so callers ask first.
+
+    内置模式下比较的是现在跑的代码(read_team_char_code): 切过去时写的内置代码副本旧了也照样跑现在的内置代码,
+    不算对不上; 只有手改过(对不上记下的摘要)的才算。
     """
     class_names = normalize_team(team)
     state = team_code_state(class_names)
@@ -360,6 +523,24 @@ def save_team_code_as_import(team, codes):
     _write_team_code(class_names, {name: snapshot[name] for name in codes}, snapshot, TEAM_CODE_MODE_IMPORT)
 
 
+def keep_drifted_code_as_import(team):
+    """对不上的成员把队伍目录里现在的代码存成导入代码, 别的成员照旧用自己的导入副本, 整队落到导入模式。
+    返回对不上的成员。
+
+    不能用 save_team_code_as_import(team, {}): 它把整队现在的代码都存成导入代码, 内置模式下别的成员
+    现在的代码是内置代码, 导入的轴就被内置代码顶掉了。导入模式下别的成员 .py 本来就和导入副本一样, 两种写法没差别。
+    """
+    class_names = normalize_team(team)
+    drifted = drifted_team_members(class_names)
+    codes = {
+        class_name: get_team_char_file(class_names, class_name).read_text(encoding="utf-8")
+        if class_name in drifted else read_team_import_code(class_names, class_name)
+        for class_name in class_names
+    }
+    _write_team_code(class_names, codes, codes, TEAM_CODE_MODE_IMPORT)
+    return drifted
+
+
 def switch_team_code_mode(team, target):
     """Switch a team that owns imported code to `target` as one unit."""
     if target not in (TEAM_CODE_MODE_IMPORT, TEAM_CODE_MODE_BUILTIN):
@@ -380,14 +561,19 @@ def switch_all_teams_code_mode(target):
 
     Teams whose current code neither side keeps are skipped as well, switching
     them would drop that code; they are reported to be switched one by one.
-    Returns {"target", "switched", "already", "drifted", "failed"} for the caller to summarise.
+    Returns {"target", "switched", "already", "drifted", "kept", "failed"} for the caller to summarise.
+
+    导入模式下 .py 被直接改过(和导入副本对不上)的队伍, 跑着的就是改过的代码:
+    切内置之前先把改过的存成导入代码(kept), 切回来还是它。内置模式下手改过的照旧跳过;
+    内置代码副本只是比现在的内置代码旧的不算对不上, 照常切。
     """
     if target not in (TEAM_CODE_MODE_IMPORT, TEAM_CODE_MODE_BUILTIN):
         raise ValueError(f"Unsupported code mode: {target}")
-    switched, already, drifted, failed = [], [], [], []
+    switched, already, drifted, kept, failed = [], [], [], [], []
     for team in list_custom_teams():
         class_names = normalize_team(team)
         try:
+            normalize_team_code(class_names)
             state = team_code_state(class_names)
             if state == TEAM_CODE_STATE_NONE:
                 continue
@@ -395,14 +581,17 @@ def switch_all_teams_code_mode(target):
                 already.append(class_names)
                 continue
             if drifted_team_members(class_names):
-                drifted.append(class_names)
-                continue
+                if state != TEAM_CODE_MODE_IMPORT:
+                    drifted.append(class_names)
+                    continue
+                keep_drifted_code_as_import(class_names)
+                kept.append(class_names)
             switch_team_code_mode(class_names, target)
             switched.append(class_names)
         except Exception as e:
             logger.error(f"批量切换队伍 {class_names} 的代码模式失败：{e}")
             failed.append((class_names, e))
-    return {"target": target, "switched": switched, "already": already, "drifted": drifted, "failed": failed}
+    return {"target": target, "switched": switched, "already": already, "drifted": drifted, "kept": kept, "failed": failed}
 
 
 def _team_char_classes(class_names):
@@ -419,6 +608,8 @@ def _write_team_code(team, codes, import_codes=None, mode=None):
     Every code is validated and loaded before the team counts as written, and the
     code mode goes last. Any failure restores every touched file, so a team never
     ends up half switched.
+
+    切到内置模式时, 写进去的内置代码副本的摘要和模式一起记进 team.json(见 TEAM_BUILTIN_COPIES_KEY)。
     """
     class_names = normalize_team(team)
     char_classes = _team_char_classes(class_names)
@@ -443,7 +634,9 @@ def _write_team_code(team, codes, import_codes=None, mode=None):
             _load_team_char_class_from_file(
                 char_classes[class_name], class_names, get_team_char_file(class_names, class_name))
         if mode is not None:
-            set_team_code_mode(class_names, mode)
+            copies = {name: code_digest(code) for name, code in codes.items()} \
+                if mode == TEAM_CODE_MODE_BUILTIN else None
+            set_team_code_mode(class_names, mode, copies)
     except Exception:
         for path, old in backups.items():
             if old is None:
@@ -477,7 +670,7 @@ def load_team_char_class(char_cls, team, folder=None):
     if not path.exists():
         return char_cls
     try:
-        if path.read_text(encoding="utf-8") == read_builtin_char_code(char_cls):
+        if _runs_builtin_code(base, class_names, char_cls, path.read_text(encoding="utf-8")):
             return char_cls
         return _load_team_char_class_from_file(char_cls, class_names, path, from_override=folder is not None)
     except Exception as e:
@@ -539,7 +732,9 @@ def export_custom_team(team, destination, name, description, author, version, al
         code_path = get_team_import_file(class_names, class_name) if imported else folder / f"{class_name}.py"
         if not code_path.is_file():
             raise ValueError(f"Missing code for {get_english_char_name(class_name)}")
-        codes[class_name] = inline_macrokit(code_path.read_text(encoding="utf-8"))
+        code = code_path.read_text(encoding="utf-8") if imported else read_team_char_code(
+            class_names, _registered_char_classes()[class_name])
+        codes[class_name] = inline_macrokit(code)
     with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(TEAM_MANIFEST_FILE, json.dumps(manifest, ensure_ascii=False, indent=2))
         for class_name, source in codes.items():

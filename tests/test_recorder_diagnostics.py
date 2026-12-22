@@ -11,8 +11,8 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtWidgets import QApplication
 
 from src.coco.recorder import hooks
-from src.coco.recorder.diagnostics import analyze_run, comparison_rows
-from src.coco.recorder.RecorderTab import AxisRecorderTab
+from src.coco.recorder.diagnostics import analyze_run, comparison_rows, diagnostic_text
+from src.coco.recorder.RecorderTab import AxisRecorderTab, FrameView
 from src.coco.recorder.recording import Recording
 from src.coco.recorder.replay import read_recording
 
@@ -33,6 +33,27 @@ def key(t, key, source='', action='key'):
 
 
 class TestRecorderDiagnostics(unittest.TestCase):
+    def test_manual_switch_before_first_portrait(self):
+        report = analyze_run(header(), dict(t=2), [key(0.1, '2'), field(0.3, 1)])
+        self.assertIn('Unknown → Iuno', diagnostic_text(report, str))
+
+    def test_late_combat_end_cannot_stop_next_run(self):
+        from src.coco.recorder.recording import Recorder
+        owner = SimpleNamespace(enabled=True, executor=SimpleNamespace())
+        recorder = Recorder(owner)
+        owner.executor._axis_recording = recorder
+        task = SimpleNamespace(executor=owner.executor)
+        recorder.run = SimpleNamespace(task=task, mode='Automatic')
+        next_run = SimpleNamespace(task=task, mode='Automatic', close=Mock())
+
+        @hooks._combat_end
+        def end(_task):
+            recorder.run = next_run
+
+        end(task)
+        next_run.close.assert_not_called()
+        self.assertIs(recorder.run, next_run)
+
     def test_switch_latency_counts_visible_retries_and_excludes_hidden_intervals(self):
         events = [
             field(0, 2), key(0.5, '3'), key(1, '1'), key(1.1, '1', action='key down'),
@@ -120,6 +141,14 @@ class TestRecorderComparisonPage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_zoom_reset_ends_drag(self):
+        view = FrameView()
+        view.set_zoom(2)
+        view.drag = Mock()
+        view.set_zoom(1)
+        self.assertIsNone(view.drag)
+        view.deleteLater()
 
     def write_run(self, root, minute, names=NAMES, duration=10, **meta):
         folder = root / f'20261129_10{minute:02}00_000000'

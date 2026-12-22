@@ -14,16 +14,21 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
+import cv2
+import numpy as np
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.char.BaseChar import Elements  # noqa: E402
 from src.coco.endgame import wastes_run as run  # noqa: E402
 from src.coco.endgame import wastes_tokens as tokens  # noqa: E402
 from src.coco.endgame.axis_catalog import KIND_NATIVE, MODE_LABELS, MODE_WASTES, SOURCE_NATIVE, AxisEntry  # noqa: E402
-from src.coco.endgame.planner import WASTES_ENDLESS, PlanOptions, plan_wastes  # noqa: E402
+from src.coco.endgame.formation import ELEMENT_HUES  # noqa: E402
+from src.coco.endgame.planner import WASTES_ENDLESS, WASTES_LOWER, WASTES_UPPER, PlanOptions, plan_wastes  # noqa: E402
 from src.coco.endgame.roster import Roster  # noqa: E402
 from src.coco.endgame.WastesTask import WastesTask  # noqa: E402
 from src.coco.team_refresh import TeamChangedException  # noqa: E402
+from src.coco.endgame.wastes_model import NEUTRAL  # noqa: E402
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'wastes_pages_2560x1440.json')
 with open(DATA, encoding='utf-8') as f:
@@ -265,7 +270,90 @@ class DetailTest(unittest.TestCase):
             self.assertEqual(run.load_resist(Path(folder) / 'none.json'), {})
 
 
+def monster_frame(elements, tab=WASTES_UPPER):
+    """怪物详情的假画面(2560x1440, 照 12-21 实机量的位置): 选中的页签土黄底; 每只怪「Lv.100」左边 50 见方的属性图标,
+    框线是属性色(None: 灰框 = 物理), 里面深色底。"""
+    frame = np.zeros((1440, 2560, 3), np.uint8)
+    x, y = run.MONSTER_TAB_PROBE[tab]
+    frame[y - 12:y + 12, x - 40:x + 40] = (91, 131, 163)
+    for (level_x, level_y), element in zip(((625, 848), (1273, 848), (1920, 848), (625, 1022)), elements):
+        left, top = level_x - 120, level_y - 23
+        frame[top:top + 49, left:left + 50] = (40, 40, 46)
+        if element is None:
+            color = (150, 150, 150)
+        else:
+            color = cv2.cvtColor(np.uint8([[[ELEMENT_HUES[element], 150, 220]]]), cv2.COLOR_HSV2BGR)[0, 0].tolist()
+        cv2.rectangle(frame, (left, top), (left + 49, top + 48), color, 3)
+    return frame
+
+
+class MonsterDetailTest(unittest.TestCase):
+    """无尽湍渊「怪物特性」写「无」, 放大镜里每只怪有属性(12-21 实机: 上下半各 3 只冷凝、1 只湮灭; 怪抗自己的属性)。
+    字是实机截图的 OCR(monsters_upper / monsters_lower), 画面是照实机位置画的假图标。"""
+    UPPER = (Elements.ICE, Elements.HAVOC, Elements.ICE, Elements.ICE)
+
+    def test_page_and_magnifier(self):
+        panel = run.join(run.texts_in(rows('monsters_upper'), 140, 130, 700, 200))  # 标题在共鸣模态面板标题那块
+        self.assertEqual(run.parse_page(panel), run.PAGE_MONSTERS)
+        detail = run.parse_detail(rows('detail_endless'))
+        self.assertEqual(run.monster_halves(detail), [WASTES_UPPER, WASTES_LOWER])
+        # 放大镜在「怪物特性」那行右头(实机 上半 336、下半 788; 这份 OCR 里「怪物特性无」在 796)
+        self.assertEqual([run.magnifier_point(detail.halves[half]) for half in run.monster_halves(detail)],
+                         [(2366, 336), (2366, 796)])
+        self.assertEqual(run.magnifier_point(run.Half(name='无尽湍渊', score=None, y=271)), (2366, 333))  # 没读到那行字
+        self.assertEqual(run.monster_halves(run.parse_detail(rows('detail_level9'))), [])  # 写了导电抗性: 不用看
+
+    def test_read_monsters(self):
+        frame = monster_frame(self.UPPER)
+        self.assertEqual(run.monster_tab(frame), WASTES_UPPER)
+        monsters = run.read_monsters(rows('monsters_upper'), frame)
+        self.assertEqual([monster.name for monster in monsters], ['破霜猎手', '刺玫菇', '釉变幼岩', '持刃贵族'])
+        self.assertEqual(tuple(monster.element for monster in monsters), self.UPPER)
+        self.assertEqual(run.monsters_text(monsters), '冷凝 3/4、湮灭 1/4')
+        small = cv2.resize(frame, (1920, 1080), interpolation=cv2.INTER_AREA)  # 1080p 一样认
+        self.assertEqual((run.monster_tab(small), run.read_monsters(rows('monsters_upper'), small)),
+                         (WASTES_UPPER, monsters))
+        # 下半(「LV.100」也认); 灰框(物理)不算抗什么, 但算在总数里
+        lower = monster_frame((Elements.HAVOC, None, Elements.ICE, Elements.ICE), tab=WASTES_LOWER)
+        self.assertEqual(run.monster_tab(lower), WASTES_LOWER)
+        found = run.read_monsters(rows('monsters_lower'), lower)
+        self.assertEqual([(monster.name, monster.element) for monster in found],
+                         [('矿岩熊蜂', Elements.HAVOC), ('雪鬃狼', None), ('釉变幼岩', Elements.ICE),
+                          ('持刃贵族', Elements.ICE)])
+        self.assertEqual(run.monsters_text(found), '冷凝 2/4、湮灭 1/4')
+        self.assertEqual((run.monsters_text(()), run.monsters_text(found[1:2])), ('没读到', '1 只都不抗'))
+        self.assertIsNone(run.monster_tab(np.zeros((1440, 2560, 3), np.uint8)))  # 两个页签都没亮: 还没开好
+
+    def test_monster_cache(self):
+        monsters = run.monster_slots(WASTES_ENDLESS, {WASTES_UPPER: (run.Monster('破霜猎手', Elements.ICE),
+                                                                     run.Monster('某怪', None)), WASTES_LOWER: ()})
+        self.assertEqual(list(monsters), [f'wastes|{WASTES_ENDLESS}|upper'])  # 没读到的半场不放
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'wastes_levels.json'
+            now = datetime.datetime(2026, 12, 21, 6, 0)
+            run.save_resist({}, datetime.timedelta(days=13), path, now, monsters=monsters)
+            run.save_resist({'wastes|9|upper': (Elements.WIND,)}, path=path, now=now)  # 合并, 读到的怪留着
+            self.assertEqual(run.load_monsters(path, now), monsters)
+            self.assertEqual(run.load_resist(path, now), {'wastes|9|upper': (Elements.WIND,)})
+            self.assertEqual(run.load_monsters(path, now + datetime.timedelta(days=14)), {})  # 换期了
+            self.assertEqual(run.load_monsters(Path(folder) / 'none.json'), {})
+
+
 PURPLE_NAMES = ['眷属-珍奇契约', '狂欢者—船长印章', '镌刻者—长夜孤灯', '希冀者—长夜孤灯', '编造者—长夜孤灯', '慰藉者—长夜孤灯']
+GOLD_12_09 = tokens.GOLD_DEFAULT  # 12-09 实机读的那期: 明镜(虚湮)、巧技(电磁/导电)、炬火(气动)
+GOLD_12_21 = tokens.GOLD_PERIODS[1][2]  # 下一期: 幽寂(偏移)、回声(热熔/普攻)、咏赞(声骸)
+CAPTAIN = '狂欢者—船长印章'
+
+
+def damage_of(*members, form=None):
+    """一支队的伤害构成(挑信物按这个算)。"""
+    from src.coco.endgame.characters import team_modes
+    from src.coco.endgame.damage_profile import team_damage
+    return team_damage(members, form, team_modes(members, None, form))
+
+
+def gains(team, catalog):
+    return {token.name: round(tokens.token_gain(token, team), 3) for token in catalog}
 
 
 class PickerTest(unittest.TestCase):
@@ -277,7 +365,7 @@ class PickerTest(unittest.TestCase):
         self.assertEqual(tokens.find_token(picker.title, catalog).name, '狂欢者—船长印章')
         self.assertEqual((picker.unlimited, picker.button, picker.usable), (False, '携带', True))
         names = {(cell.tier, cell.column): run.cell_token(cell, catalog).name for cell in picker.cells}
-        self.assertEqual([names[(tokens.GOLD, column)] for column in range(3)], ['黄金信物1', '黄金信物2', '黄金信物3'])
+        self.assertEqual([names[(tokens.GOLD, column)] for column in range(3)], [title for title, _desc in GOLD_12_09])
         self.assertEqual([names[(tokens.PURPLE, column)] for column in range(6)], PURPLE_NAMES)
         self.assertEqual([names[(tokens.BLUE, column)] for column in range(3)],
                          ['审判-遗落令旗', '布道-遗落令旗', '游猎-遗落令旗'])
@@ -289,12 +377,23 @@ class PickerTest(unittest.TestCase):
     def test_gold_by_position(self):
         # 金色按位置认; 格子下面的名字和记着的这期名字对不上(换期了 / 没读过)就得挨个点开重读
         picker = run.parse_picker(rows('picker_top'))
-        self.assertFalse(run.gold_stale(picker, tokens.catalog(tokens.GOLD_DEFAULT)))
+        self.assertFalse(run.gold_stale(picker, tokens.catalog(GOLD_12_09)))
         self.assertTrue(run.gold_stale(picker, tokens.catalog()))
-        new_period = [('那熔铸万象的熔炉', Elements.FIRE)] + list(tokens.GOLD_DEFAULT[1:])
+        self.assertTrue(run.gold_stale(picker, tokens.catalog(GOLD_12_21)))  # 换期了
+        new_period = [('那熔铸万象的熔炉', Elements.FIRE)] + list(GOLD_12_09[1:])
         self.assertTrue(run.gold_stale(picker, tokens.catalog(new_period)))
+        # 名字对得上、说明看不出属性: 不用重读(以前看属性认不出就每次都重读)
+        unread = [(title, '看不懂的说明') for title, _desc in GOLD_12_09]
+        self.assertFalse(run.gold_stale(picker, tokens.catalog(unread)))
         unknown = tokens.catalog()
         self.assertEqual(run.cell_token(picker.cell(tokens.GOLD, 2), unknown).name, '黄金信物3')
+
+    def test_selected_description(self):
+        # 右边说明栏: 标题、「信物」下面到「该信物在冥歌海墟中…」上面(再往下是故事); 两行的接起来
+        self.assertEqual(run.picker_desc(rows('picker_top')), '所有属性伤害加深25%')
+        self.assertEqual(run.picker_desc(rows('picker_scrolled')), '角色每次造成伤害时，使下一次重击伤害加深4%，最多叠加5层，持续15秒')
+        self.assertEqual(run.picker_desc(rows('picker_cut_gold')), '衍射伤害提升20％')
+        self.assertEqual(run.picker_desc([]), '')
 
     def test_green_row_by_column(self):
         catalog = tokens.catalog()
@@ -326,54 +425,152 @@ class PickerTest(unittest.TestCase):
 
 class TokenTest(unittest.TestCase):
     def test_names(self):
-        catalog = tokens.catalog(tokens.GOLD_DEFAULT)
-        self.assertEqual([token.name for token in catalog[:4]], ['黄金信物1', '黄金信物2', '黄金信物3', '眷属-珍奇契约'])
+        catalog = tokens.catalog(GOLD_12_09)
+        self.assertEqual([token.name for token in catalog[:4]],
+                         ['那倒映彼方的明镜', '那灵感涌现的巧技', '那点燃永夜的炬火', '眷属-珍奇契约'])
         self.assertEqual(tokens.find_token('慰藉者一', catalog).name, '慰藉者—长夜孤灯')
-        self.assertEqual(tokens.find_token('那灵感涌...', catalog).name, '黄金信物2')  # 这期的名字也认
-        self.assertEqual(tokens.find_token('黄金信物3', catalog).title, '那点燃永夜的炬火')
+        self.assertEqual(tokens.find_token('那灵感涌...', catalog).name, '那灵感涌现的巧技')
         self.assertEqual(tokens.find_token('冷凝-锈蚀...', catalog).element, Elements.ICE)
         self.assertIsNone(tokens.find_token('那', catalog))  # 太短: 三个金色都对得上
         self.assertIsNone(tokens.find_token('', catalog))
         self.assertEqual([token.limited for token in catalog[:5]], [True, True, True, False, True])  # 眷属不限次数
         self.assertFalse(tokens.find_token('审判', catalog).limited)
-        self.assertIn('黄金信物1(这期: 那倒映彼方的明镜)', tokens.token_tip(catalog[0]))
+        tip = tokens.token_tip(catalog[0])
+        self.assertTrue(tip.startswith('金色 · 那倒映彼方的明镜') and '虚湮效应' in tip, tip)
+        # 还不知道这期是哪三个: 按位置叫「黄金信物1~3」
+        self.assertEqual([token.name for token in tokens.catalog()[:3]], ['黄金信物1', '黄金信物2', '黄金信物3'])
+
+    def test_legacy_gold_picks(self):
+        # 12-20 以前配队表按位置存「黄金信物N」: 指 12-09 那期第 N 个, 换期了就对不上(按自动挑)
+        self.assertEqual(tokens.pick_label('黄金信物2'), '那灵感涌现的巧技')
+        self.assertEqual(tokens.pick_label(CAPTAIN), CAPTAIN)
+        self.assertEqual(tokens.find_token('黄金信物3', tokens.catalog(GOLD_12_09)).name, '那点燃永夜的炬火')
+        self.assertIsNone(tokens.find_token('黄金信物3', tokens.catalog(GOLD_12_21)))
+
+    def test_gold_periods(self):
+        self.assertEqual(tokens.gold_period(datetime.datetime(2026, 12, 20, 23)), GOLD_12_09)
+        self.assertEqual(tokens.gold_period(datetime.datetime(2026, 12, 21, 4)), GOLD_12_21)  # 早上 4 点换
+        self.assertEqual(tokens.gold_period(datetime.datetime(2027, 3, 1)), ())  # 内置里没有
+        self.assertEqual(tokens.period_end(datetime.datetime(2026, 12, 20)), datetime.datetime(2026, 12, 21, 4))
+        self.assertEqual(tokens.period_end(datetime.datetime(2026, 12, 21, 4)), datetime.datetime(2027, 1, 18, 4))
 
     def test_gold_from_description(self):
         self.assertEqual(tokens.gold_element('角色造成虚湮效应伤害时……'), Elements.HAVOC)
         self.assertEqual(tokens.gold_element('聚爆效应的伤害提升'), Elements.FIRE)
         self.assertIsNone(tokens.gold_element('所有属性伤害加深25%'))
-        gold = [('那熔铸万象的熔炉', Elements.FIRE)]
-        self.assertEqual([(token.name, token.title, token.element) for token in tokens.gold_tokens(gold)],
-                         [('黄金信物1', '那熔铸万象的熔炉', Elements.FIRE), ('黄金信物2', '', None), ('黄金信物3', '', None)])
+        gold = [('那熔铸万象的熔炉', '热熔伤害最终提升40%。')]  # 内置里没有的一期: 用读到的说明
+        self.assertEqual([(token.name, token.title, token.element, token.desc) for token in tokens.gold_tokens(gold)],
+                         [('那熔铸万象的熔炉', '那熔铸万象的熔炉', Elements.FIRE, '热熔伤害最终提升40%。'),
+                          ('黄金信物2', '', None, ''), ('黄金信物3', '', None, '')])
+        # 只有名字: 内置里有的补上说明; 12-20 以前存的 (名字, 属性) 也认
+        known = tokens.gold_tokens([('那灵感涌现的巧技', ''), ('那熔铸万象的熔炉', Elements.FIRE)])
+        self.assertEqual((known[0].desc, known[0].element), (GOLD_12_09[1][1], Elements.ELECTRIC))
+        self.assertEqual((known[1].desc, known[1].element), ('', Elements.FIRE))
+
+    def test_gold_cache(self):
+        gold = [('那熔铸万象的熔炉', '热熔伤害最终提升40%。'), ('那灵感涌现的巧技', '')]
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'wastes_tokens.json'
-            now = datetime.datetime(2026, 12, 22)
-            self.assertEqual(tokens.load_gold(path, datetime.datetime(2026, 12, 9)), list(tokens.GOLD_DEFAULT))
-            self.assertEqual(tokens.load_gold(path, now), [])  # 内置的那期过了, 还没读过
+            self.assertEqual(tokens.load_gold(path, datetime.datetime(2026, 12, 9)), list(GOLD_12_09))  # 没读过: 内置的
+            self.assertEqual(tokens.load_gold(path, datetime.datetime(2026, 12, 22)), list(GOLD_12_21))
+            now = datetime.datetime(2027, 3, 1)
+            self.assertEqual(tokens.load_gold(path, now), [])  # 内置的都过了, 还没读过
             tokens.save_gold(gold, datetime.timedelta(days=11), path, now)
-            self.assertEqual(tokens.load_gold(path, now), gold)
-            self.assertEqual(tokens.load_gold(path, now + datetime.timedelta(days=12)), [])  # 换期了
+            self.assertEqual(tokens.load_gold(path, now), [gold[0], ('那灵感涌现的巧技', GOLD_12_09[1][1])])
+            self.assertEqual(tokens.load_gold(path, now + datetime.timedelta(days=12)), [])  # 过了刷新时间
+            tokens.save_gold(gold, path=path, now=now)  # 没读到刷新时间: 按存的那天算那期哪天结束
+            self.assertEqual(len(tokens.load_gold(path, tokens.period_end(now) - datetime.timedelta(hours=1))), 2)
+            self.assertEqual(tokens.load_gold(path, tokens.period_end(now)), [])
+            # 12-20 以前存的: [名字, 属性名], 没记存的时间, 看名字是内置哪期的
+            legacy = {'gold': [[title, element] for (title, _desc), element in
+                               zip(GOLD_12_09, ('HAVOC', 'ELECTRIC', 'WIND'))]}
+            path.write_text(json.dumps(legacy, ensure_ascii=False), encoding='utf-8')
+            self.assertEqual(tokens.load_gold(path, datetime.datetime(2026, 12, 20)), list(GOLD_12_09))
+            self.assertEqual(tokens.load_gold(path, datetime.datetime(2026, 12, 21, 5)), list(GOLD_12_21))
+
+    def test_token_gains(self):
+        # 按这队的伤害构成算每个信物让伤害乘多少: 说明原文借深塔干扰、矩阵增幅卡的拆法
+        hsin = gains(damage_of('Hsin', 'Lily', 'Suoming'), tokens.catalog(GOLD_12_09))
+        self.assertGreater(hsin['那灵感涌现的巧技'], 1.35)  # 心: 附加电磁效应、响应同奏打导电
+        self.assertEqual(hsin['那倒映彼方的明镜'], 1.0)  # 不上虚湮
+        self.assertLess(hsin['那点燃永夜的炬火'], 1.05)  # 没有气动, 声骸技能只占一点
+        neutral = gains(NEUTRAL, tokens.catalog(GOLD_12_09))
+        self.assertEqual(max(neutral, key=neutral.get), CAPTAIN)  # 谁带都一样的里面船长印章最多
+        self.assertAlmostEqual(hsin[CAPTAIN], neutral[CAPTAIN], places=3)
+        rover = gains(damage_of('Sanhua', 'Verina', 'Rover', form=Elements.WIND), tokens.catalog(GOLD_12_09))
+        self.assertGreater(rover['那点燃永夜的炬火'], rover[CAPTAIN])  # 气动漂泊者: 炬火
+        aemeath = gains(damage_of('Aemeath', 'Linnai', 'Mornye'), tokens.catalog(GOLD_12_21))
+        self.assertGreater(aemeath['那逐浪浮沉的幽寂'], aemeath[CAPTAIN])  # 上谐度偏移: 幽寂(全队攻击、暴伤)
+        self.assertGreater(aemeath['希冀者—长夜孤灯'], aemeath['镌刻者—长夜孤灯'] - 0.1)
+        self.assertEqual(gains(NEUTRAL, tokens.catalog(GOLD_12_21))['那逐浪浮沉的幽寂'], 1.0)
+        unknown = tokens.catalog([('那熔铸万象的熔炉', Elements.FIRE)])[0]  # 只知道对哪个属性: 当那个属性伤害提升 30%
+        self.assertGreater(tokens.token_gain(unknown, damage_of('Changli', 'Hiyuki', 'Jinhsi')), 1.0)
 
     def test_choose_counts_uses(self):
-        catalog = tokens.catalog(tokens.GOLD_DEFAULT)
-        captain = '狂欢者—船长印章'
+        catalog = tokens.catalog(GOLD_12_09)
+        skill = '那灵感涌现的巧技'
+        electric = damage_of('Hsin', 'Lily', 'Suoming')
         supply = {}
         picked = []
         for _ in range(3):
-            token, note = tokens.choose(Elements.ELECTRIC, supply, catalog)
+            token, note = tokens.choose(electric, supply, catalog)
             tokens.spend(token, supply)
             picked.append((token.name, note))
-        self.assertEqual(picked, [('黄金信物2', ''), ('黄金信物2', ''), (captain, '')])
-        token, note = tokens.choose(Elements.ELECTRIC, supply, catalog, wanted='黄金信物2')
-        self.assertEqual((token.name, note), (captain, f'黄金信物2两次用完了, 改带{captain}'))
-        token, note = tokens.choose(Elements.ELECTRIC, supply, catalog, wanted='黄金信物2', endless=True)
-        self.assertEqual((token.name, note), ('黄金信物2', ''))  # 无尽湍渊不限次数
-        token, _note = tokens.choose(Elements.FIRE, {}, catalog)
-        self.assertEqual(token.name, captain)  # 没有对得上热熔的金色
-        token, _note = tokens.choose(None, {}, catalog)
-        self.assertEqual(token.name, captain)  # 认不出主C 属性: 只挑不看属性的
-        token, _note = tokens.choose(Elements.ELECTRIC, {}, tokens.catalog())
-        self.assertEqual(token.name, captain)  # 这期金色还没读过: 不挑金色
+        self.assertEqual(picked, [(skill, ''), (skill, ''), (CAPTAIN, '')])
+        token, note = tokens.choose(electric, supply, catalog, wanted=skill)
+        self.assertEqual((token.name, note), (CAPTAIN, f'{skill}两次用完了, 改带{CAPTAIN}'))
+        token, note = tokens.choose(electric, supply, catalog, wanted='黄金信物2', endless=True)
+        self.assertEqual((token.name, note), (skill, ''))  # 无尽湍渊不限次数; 以前存的「黄金信物2」就是它
+        token, note = tokens.choose(electric, {}, tokens.catalog(GOLD_12_21), wanted='黄金信物2')
+        self.assertEqual(note, f'{skill}这期没有了, 改带{token.name}')  # 换期了: 按自动挑
+        token, _note = tokens.choose(NEUTRAL, {}, catalog)
+        self.assertEqual(token.name, CAPTAIN)  # 看不出伤害构成: 只挑谁带都一样的
+        token, _note = tokens.choose(electric, {}, tokens.catalog())
+        self.assertEqual(token.name, CAPTAIN)  # 这期金色还没读过: 不挑金色
+        self.assertEqual(tokens.preference(electric, catalog)[0].name, skill)
+        self.assertNotIn('眷属-珍奇契约', [token.name for token in tokens.preference(electric, catalog)])  # 不自动挑
+
+
+class LevelCacheTest(unittest.TestCase):
+    def test_feature_text(self):
+        # 左边「海域特性」到「通关目标」/「挑战目标」那段, 一行行接起来(同一行左右两块按 x 排)
+        level1 = run.parse_detail(rows('detail_level1')).feature
+        self.assertTrue(level1.startswith('冷凝伤害提升10%，衍射伤害提升10%。处于失谐状态'), level1)
+        self.assertTrue(run.parse_detail(rows('detail_level9')).feature.startswith('造成伤害或击杀目标后回复焚烬值。'))
+        endless = run.parse_detail(rows('detail_endless')).feature
+        self.assertTrue(endless.startswith('敌人受到伤害最终提升30%。') and '挑战目标' not in endless, endless)
+        self.assertEqual(run.parse_detail([]).feature, '')
+        detail = run.parse_detail(rows('detail_level9'))
+        self.assertEqual(set(run.feature_slots(9, detail)), {'wastes|9|upper', 'wastes|9|lower'})
+        self.assertEqual(run.feature_slots(9, run.Detail()), {})
+
+    def test_features_cached_with_resist(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'wastes_levels.json'
+            now = datetime.datetime(2026, 12, 9, 15, 0)
+            run.save_resist({'wastes|1|upper': ()}, datetime.timedelta(days=11), path, now,
+                            features={'wastes|1|upper': '冷凝伤害提升10%。'})
+            run.save_resist({'wastes|9|upper': (Elements.WIND,)}, path=path, now=now, features={'wastes|9|upper': ''})
+            self.assertEqual(run.load_features(path, now), {'wastes|1|upper': '冷凝伤害提升10%。'})
+            self.assertEqual(run.load_resist(path, now)['wastes|9|upper'], (Elements.WIND,))
+            self.assertEqual(run.load_features(path, now + datetime.timedelta(days=12)), {})  # 换期了
+            # 换期以后再存: 上一期的不合并进来
+            later = now + datetime.timedelta(days=12)
+            run.save_resist({'wastes|10|upper': ()}, datetime.timedelta(days=20), path, later)
+            self.assertEqual((run.load_resist(path, later), run.load_features(path, later)), ({'wastes|10|upper': ()}, {}))
+
+    def test_result_settles(self):
+        # 结算页的分有往上滚的动画: 两次读到的一样才算; 这次没读到的项用上次的补
+        rolling = run.Result(total=1800, halves={'upper': 1410}, record=False, back=run.RESULT_BACK)
+        final = run.Result(total=2900, halves={'upper': 1410, 'lower': 1490}, record=True, back=run.RESULT_BACK)
+        self.assertFalse(run.result_settled(rolling, final))
+        self.assertTrue(run.result_settled(final, run.merge_result(
+            run.Result(total=2900, halves={'upper': None, 'lower': 1490}, record=False, back=run.RESULT_BACK), final)))
+        merged = run.merge_result(run.Result(total=None, halves={}, record=False, back=(1, 2)), final)
+        self.assertEqual((merged.total, merged.halves, merged.record, merged.back), (2900, final.halves, True, (1, 2)))
+        self.assertFalse(run.result_settled(None, final))
+        self.assertFalse(run.result_settled(run.Result(total=None), run.Result(total=None)))
+        self.assertIs(run.merge_result(final, None), final)
 
 
 class LevelJobTest(unittest.TestCase):

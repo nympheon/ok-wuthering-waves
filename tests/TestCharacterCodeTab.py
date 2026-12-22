@@ -858,12 +858,14 @@ class TestCharacterCodeTab(unittest.TestCase):
 
     def test_switch_asks_before_dropping_code_neither_side_keeps(self):
         _team_a, team_b, _team_c = self._make_teams()
+        original_import = read_team_import_code(team_b, Chisa)
         local_code = read_builtin_char_code(Baizhi) + "\n# local only\n"
         save_team_char_code(team_b, Baizhi, local_code)
 
         tab = CharacterCodeTab()
         try:
             row, _item = self._row(tab, team_b)
+            self.assertIn("Edited code", _item.toolTip())
             tab.team_list.setCurrentRow(row)
             self.assertEqual(tab.reset_button.text(), "Switch to Imported Code")
             with (
@@ -885,7 +887,7 @@ class TestCharacterCodeTab(unittest.TestCase):
             self.assertEqual(team_code_state(team_b), TEAM_CODE_MODE_IMPORT)
             self.assertEqual(read_team_char_code(team_b, Baizhi), local_code)
             self.assertEqual(read_team_import_code(team_b, Baizhi), local_code)
-            self.assertEqual(read_team_import_code(team_b, Chisa), read_builtin_char_code(Chisa))
+            self.assertEqual(read_team_import_code(team_b, Chisa), original_import)
         finally:
             tab.deleteLater()
 

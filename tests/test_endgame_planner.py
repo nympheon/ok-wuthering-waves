@@ -25,12 +25,14 @@ from src.coco.endgame.planner import (  # noqa: E402
     tower_floors,
 )
 from src.coco.endgame import wastes_tokens  # noqa: E402
+from src.coco.endgame.wastes_run import Monster  # noqa: E402
 from src.coco.endgame.characters import ROVER, ROVER_FORMS, all_characters  # noqa: E402
 from src.coco.endgame.tower_run import Enemy, FloorEffect  # noqa: E402
 from src.coco.endgame.roster import Roster  # noqa: E402
 
 NO_GENERIC = PlanOptions(allow_generic=False)
-GOLD = replace(NO_GENERIC, wastes_gold=wastes_tokens.GOLD_DEFAULT)  # 12-09 这期的金色: 1 明镜(湮灭) 2 巧技(导电) 3 炬火(气动)
+GOLD = replace(NO_GENERIC, wastes_gold=wastes_tokens.GOLD_DEFAULT)  # 12-09 这期的金色: 明镜(虚湮) 巧技(电磁/导电) 炬火(气动)
+SKILL = '那灵感涌现的巧技'
 
 
 def axis(members, kind=KIND_WHEELCHAIR, source=SOURCE_WORKSHOP, **extra):
@@ -137,6 +139,20 @@ class BestPerTeamTest(unittest.TestCase):
         [best] = best_per_team(candidates)
         self.assertEqual(best.entry.kind, KIND_WHEELCHAIR)
         self.assertEqual(best.entry.version, '1.0.3')
+
+    def test_rover_forms_are_different_teams(self):
+        """同样三个人、漂泊者形态不一样的轴各留一份(同一作者同一个包名也是): 以前只看三个人, 只剩分高的那个形态,
+        打本时漂泊者是另一个形态这队就没了。没有漂泊者的照旧一队一份。"""
+        team = ('Hsin', 'Rover', 'Suisui')
+        roster = roster_of('Hsin', 'Suisui')
+        entries = [axis(team, rover_form=Elements.ELECTRIC, version='1.0.3'),
+                   axis(team, rover_form=Elements.SPECTRO, version='1.0.0'),
+                   axis(team, rover_form=Elements.ELECTRIC, version='1.0.1')]
+        best = best_per_team([evaluate(entry, roster, MODE_TOWER) for entry in entries])
+        self.assertEqual(sorted((candidate.entry.rover_form.name, candidate.entry.version) for candidate in best),
+                         [('ELECTRIC', '1.0.3'), ('SPECTRO', '1.0.0')])
+        self.assertEqual(planner.team_form_key(axis(HSIN, rover_form=Elements.ELECTRIC)),
+                         planner.team_form_key(axis(HSIN)))
 
     def test_local_copy_breaks_ties_between_authors(self):
         roster = roster_of(*HSIN)
@@ -437,10 +453,16 @@ class RoverFormTest(unittest.TestCase):
     def test_team_element_follows_form(self):
         team = ('Sanhua', 'Verina', 'Rover')  # 漂泊者当主C: 队伍属性跟着形态走
         self.assertEqual(team_element(team, Elements.HAVOC), Elements.HAVOC)
-        tokens = wastes_tokens.catalog(wastes_tokens.GOLD_DEFAULT)
-        self.assertEqual(wastes_tokens.preference(team_element(team, Elements.HAVOC), tokens)[0].name, '黄金信物1')
-        self.assertEqual(wastes_tokens.preference(team_element(team, Elements.WIND), tokens)[0].name, '黄金信物3')
         self.assertNotEqual(team_element(team), Elements.HAVOC)  # 不知道形态就不算它
+        # 信物按伤害构成挑, 也跟着形态走: 气动漂泊者带炬火(气动最终伤害), 湮灭的不带(不上虚湮效应, 明镜也用不上)
+        from src.coco.endgame.characters import team_modes
+        from src.coco.endgame.damage_profile import team_damage
+        tokens = wastes_tokens.catalog(wastes_tokens.GOLD_DEFAULT)
+
+        def best(form):
+            return wastes_tokens.preference(team_damage(team, form, team_modes(team, None, form)), tokens)[0].name
+        self.assertEqual(best(Elements.WIND), '那点燃永夜的炬火')
+        self.assertNotIn(best(Elements.HAVOC), ('那点燃永夜的炬火', '那倒映彼方的明镜'))
 
 
 class DisjointTest(unittest.TestCase):
@@ -584,21 +606,21 @@ class WastesTest(unittest.TestCase):
                        and row.token is not None and row.token.limited)
         self.assertTrue(used and all(count <= 2 for count in used.values()), used)
         lower = {row.key[1]: row.token.name for row in plan.picks if row.key[2] == planner.WASTES_LOWER}
-        self.assertEqual((lower[11], lower[10]), ('黄金信物2', '黄金信物2'))
-        self.assertNotEqual(lower[1], '黄金信物2')
+        self.assertEqual((lower[11], lower[10]), (SKILL, SKILL))
+        self.assertNotEqual(lower[1], SKILL)
 
     def test_limited_tokens_go_to_hard_levels_first(self):
         entries = [axis(HSIN), native(AEMEATH)]
         plan = plan_wastes(entries, roster_of(*HSIN, *AEMEATH), GOLD)
         lower = {row.key[1]: row.token.name for row in plan.picks if row.key[2] == planner.WASTES_LOWER}
         upper = {row.key[1]: row.token.name for row in plan.picks if row.key[2] == planner.WASTES_UPPER}
-        # 心队导电: 黄金信物2(这期是导电的)只有 2 次, 给 11、10 层; 9 层换紫色; 无尽湍渊不限次数照带它
-        self.assertEqual((lower[11], lower[10], lower[planner.WASTES_ENDLESS]), ('黄金信物2',) * 3)
-        self.assertNotIn(lower[9], ('黄金信物1', '黄金信物2', '黄金信物3'))
+        # 心队上电磁、打导电: 巧技只有 2 次, 给 11、10 层; 9 层换紫色; 无尽湍渊不限次数照带它
+        self.assertEqual((lower[11], lower[10], lower[planner.WASTES_ENDLESS]), (SKILL,) * 3)
+        self.assertNotIn(lower[9], [title for title, _desc in wastes_tokens.GOLD_DEFAULT])
         used = Counter(row.token.name for row in plan.picks if row.key[1] != planner.WASTES_ENDLESS
                        and row.token is not None and row.token.limited)
         self.assertTrue(all(count <= 2 for count in used.values()), used)
-        self.assertEqual(upper[11], '狂欢者—船长印章')  # 爱弥斯队没有对得上的金色: 先带船长印章
+        self.assertEqual(upper[11], '希冀者—长夜孤灯')  # 爱弥斯队上偏移: 这期的金色都用不上, 带对集谐的那个
         # 这期的金色还没读过(不知道对哪个属性): 自动不挑金色
         unknown = plan_wastes(entries, roster_of(*HSIN, *AEMEATH), NO_GENERIC)
         self.assertFalse(any(row.token is not None and row.token.tier == wastes_tokens.GOLD for row in unknown.picks))
@@ -669,6 +691,120 @@ class WastesTest(unittest.TestCase):
         stay = wastes_level(plan, 11)[1]
         self.assertEqual(stay.entry.members, HSIN)
         self.assertIn('这半场的怪抗导电', stay.all_hints)
+
+
+class WastesAutoTest(unittest.TestCase):
+    """全自动分析的海墟(wastes_model, 照深塔 12-17 的规矩): 主C不逆这半场怪的抗性 > 主C命座高 > 新角色;
+    信物、海域特性按伤害构成算, 跟「什么都不沾」的队比, 链越高越不要紧。"""
+    ENTRIES = [native(HSIN), native(AEMEATH), native(HIYUKI), native(LUCY)]
+    RESIST = {f'wastes|11|{half}': (Elements.ELECTRIC,) for half in ('upper', 'lower')}
+
+    def level(self, roster, auto=True, **extra):
+        options = replace(GOLD, tower_auto=auto, wastes_levels=(11,), **extra)
+        return {row.key[2]: row for row in plan_wastes(self.ENTRIES, roster, options).picks}
+
+    def test_resisted_lead_goes_first(self):
+        roster = roster_of(*ALL_OWNED, chains={'Hsin': 6})
+
+        def used(rows):
+            return {row.entry.members for row in rows.values()}
+        self.assertIn(HSIN, used(self.level(roster)))  # 6 链的心先上
+        self.assertNotIn(HSIN, used(self.level(roster, wastes_resist=self.RESIST)))  # 怪抗导电: 满链也换下
+        self.assertIn(HSIN, used(self.level(roster, auto=False, wastes_resist=self.RESIST)))  # 按配队表照旧(扣一点分)
+
+    @staticmethod
+    def endless(*monsters):
+        """无尽湍渊上下半放大镜里读到的怪。"""
+        return {slot_id((MODE_WASTES, planner.WASTES_ENDLESS, half)): monsters for half in planner.WASTES_HALVES}
+
+    def test_monsters_by_majority(self):
+        """无尽湍渊「怪物特性」写「无」, 怪各是各的属性(12-21 用户): 抗冰的怪多就别上冰队, 抗暗的只有一只上暗队问题不大。"""
+        ice, havoc = Monster('冰怪', Elements.ICE), Monster('暗怪', Elements.HAVOC)
+        roster = roster_of(*ALL_OWNED, chains={'Hiyuki': 6})
+
+        def used(*monsters):
+            options = replace(GOLD, tower_auto=True, wastes_levels=(planner.WASTES_ENDLESS,),
+                              wastes_monsters=self.endless(*monsters))
+            return {row.entry.members for row in plan_wastes(self.ENTRIES, roster, options).picks}
+        self.assertIn(HIYUKI, used())  # 6 链的绯雪先上
+        self.assertNotIn(HIYUKI, used(ice, ice, ice, havoc))  # 3/4 抗冷凝: 满链也换下
+        self.assertIn(HIYUKI, used(ice, havoc, havoc, havoc))  # 只有 1 只抗冷凝: 照上
+
+    def test_monster_share_values(self):
+        from src.coco.endgame.wastes_model import WastesModel
+        ice, havoc = Monster('冰怪', Elements.ICE), Monster('暗怪', Elements.HAVOC)
+        options = replace(GOLD, tower_auto=True, wastes_resist={'featured': (Elements.ICE,)},
+                          wastes_monsters={'majority': (ice, ice, ice, havoc), 'minority': (ice, havoc, havoc, havoc)})
+        share = planner.wastes_resist_share
+        self.assertEqual([share(options, slot, Elements.ICE) for slot in ('featured', 'majority', 'minority', 'none')],
+                         [1.0, 0.75, 0.25, 0.0])
+        self.assertEqual(share(options, 'majority', None), 0.0)
+        roster = roster_of(*ALL_OWNED)
+        candidates = plan_wastes(self.ENTRIES, roster, options).candidates
+        hiyuki = next(candidate for candidate in candidates if candidate.entry.members == HIYUKI)
+        slots = ('none', 'minority', 'majority', 'featured')
+        model = WastesModel(candidates, roster, options, wastes_tokens.catalog(options.wastes_gold))
+        clean, minority, majority, featured = (model.value(hiyuki, slot) for slot in slots)
+        self.assertLess(minority, clean)
+        self.assertLess(clean - minority, planner.CORE_CHAIN_WEIGHT)  # 少数几只抗: 只算少打的那点伤害, 不到一链
+        self.assertLess(majority, minority - 7 * planner.CORE_CHAIN_WEIGHT)  # 过半: 照逆抗性扣
+        self.assertLess(featured, minority - 7 * planner.CORE_CHAIN_WEIGHT)
+        # 按配队表: 过半的扣 WASTES_RESIST_PENALTY, 少数的不扣
+        table = WastesModel(candidates, roster, replace(options, tower_auto=False), model.tokens)
+        penalty = planner.WASTES_RESIST_PENALTY
+        self.assertEqual([table.value(hiyuki, slot) for slot in slots],
+                         [hiyuki.score, hiyuki.score, hiyuki.score - penalty, hiyuki.score - penalty])
+
+    def test_majority_hint(self):
+        ice, havoc = Monster('冰怪', Elements.ICE), Monster('暗怪', Elements.HAVOC)
+        options = replace(GOLD, wastes_levels=(planner.WASTES_ENDLESS,),
+                          wastes_monsters=self.endless(ice, ice, ice, havoc))
+        plan = plan_wastes([native(HIYUKI)], roster_of(*HIYUKI), options)
+        self.assertIn('这半场多数怪抗冷凝', [hint for row in plan.picks for hint in row.all_hints])
+
+    def test_tokens_follow_damage(self):
+        tokens = {row.entry.members: row.token.name for row in self.level(roster_of(*ALL_OWNED)).values()}
+        self.assertEqual((tokens.get(HSIN), tokens.get(HIYUKI)), (SKILL, '慰藉者—长夜孤灯'))
+
+    def test_tokens_left_this_period(self):
+        """打本时读到的这期还剩几次(wastes_uses): 用完的不排, 只剩 1 次的只给难的那层; 没读到的按 2 次。"""
+        def tokens(**uses):
+            options = replace(GOLD, tower_auto=True, wastes_levels=(10, 11), wastes_uses=uses)
+            return {row.key[1:]: row.token.name for row in plan_wastes(self.ENTRIES, roster_of(*ALL_OWNED), options).picks
+                    if row.entry.members == HSIN}
+        full = tokens()
+        self.assertEqual(set(full.values()), {SKILL})  # 两层的心都带巧技
+        one = tokens(**{SKILL: 1})
+        self.assertEqual([name for name in one.values()].count(SKILL), 1)
+        self.assertEqual(one[next(key for key in one if key[0] == 11)], SKILL)  # 难的层先
+        self.assertNotIn(SKILL, tokens(**{SKILL: 0}).values())
+
+    def test_model_values(self):
+        from src.coco.endgame.wastes_model import WastesModel
+        options = replace(GOLD, tower_auto=True, wastes_features={'wastes|11|lower': '冷凝伤害提升30%。'})
+
+        def model_of(roster):
+            candidates = plan_wastes(self.ENTRIES, roster, options).candidates
+            model = WastesModel(candidates, roster, options, wastes_tokens.catalog(options.wastes_gold))
+            return model, {candidate.entry.members: candidate for candidate in candidates}
+        model, teams = model_of(roster_of(*ALL_OWNED))
+        hiyuki, hsin = teams[HIYUKI], teams[HSIN]
+        # 海域特性: 冷凝队多打, 别的队不变
+        self.assertGreater(model.value(hiyuki, 'wastes|11|lower'), model.value(hiyuki, 'wastes|11|upper'))
+        self.assertAlmostEqual(model.value(hsin, 'wastes|11|lower'), model.value(hsin, 'wastes|11|upper'))
+        # 信物: 谁带都一样的(船长印章)不加分, 对得上的加
+        captain, skill = (wastes_tokens.find_token(name, model.tokens) for name in ('狂欢者', SKILL))
+        self.assertAlmostEqual(model.token_bonus(hsin, captain), 0.0)
+        self.assertGreater(model.token_bonus(hsin, skill), 0.0)
+        self.assertLess(model.token_bonus(hsin, None), 0.0)  # 一个都不带: 比带船长印章差
+        self.assertGreaterEqual(model.ceiling(hsin), model.token_bonus(hsin, skill))
+        rich, rich_teams = model_of(roster_of(*ALL_OWNED, chains={'Hsin': 6}))
+        self.assertLess(rich.token_bonus(rich_teams[HSIN], skill), model.token_bonus(hsin, skill) / 5)  # 满链: 不要紧
+        # 按配队表: 队的分照旧, 带上金色加 WASTES_GOLD_BONUS
+        table = WastesModel(list(teams.values()), roster_of(*ALL_OWNED), replace(options, tower_auto=False), model.tokens)
+        self.assertEqual(table.value(hsin, 'wastes|11|lower'), hsin.score)
+        self.assertEqual((table.token_bonus(hsin, skill), table.token_bonus(hsin, captain)),
+                         (planner.WASTES_GOLD_BONUS, 0))
 
 
 class ChainPriorityTest(unittest.TestCase):
@@ -1183,6 +1319,15 @@ class FillTest(unittest.TestCase):
         team, = planner.fill_teams({'Zhezhi': 1, 'Phoebe': 1, ROVER: 1}, roster, MODE_MATRIX,
                                    rover_form=Elements.ELECTRIC)
         self.assertEqual(team.entry.rover_form, Elements.ELECTRIC)
+
+    def test_fill_uses_the_form_read_in_game(self):
+        """打本时读到了漂泊者现在的形态(options.rover_form), 凑数没另给形态也按它凑: 以前四个形态里挑分高的凑,
+        凑出别的形态又被 evaluate 按现在的形态剔掉, 这一队就凑不出来。"""
+        roster = roster_of('Zhezhi', 'Phoebe', 'Rover')
+        for form in ROVER_FORMS:
+            team, = planner.fill_teams({'Zhezhi': 1, 'Phoebe': 1, ROVER: 1}, roster, MODE_TOWER,
+                                       PlanOptions(rover_form=form))
+            self.assertEqual(team.entry.rover_form, form)
 
     def test_tower_fills_floors(self):
         roster = self.no_rover('Jinhsi', 'Zhezhi', 'Changli')  # 没有辅助, 凑不出主C+副C+辅助

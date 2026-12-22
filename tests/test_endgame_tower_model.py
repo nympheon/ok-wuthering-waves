@@ -93,6 +93,23 @@ class ParseBuffsTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(parse_buffs(text), FloorBuffs())
 
+    def test_resistance_other_words(self):
+        """抗性变化也有写「减少」「增加」的(深塔这块以前只认降低/提升; 怪和干扰那块 tower_run 早就认)。"""
+        buffs = parse_buffs('敌方导电抗性减少10%，冷凝抗性增加10%。')
+        self.assertEqual(dict(buffs.res), {Elements.ELECTRIC: -0.1, Elements.ICE: 0.1})
+        self.assertEqual(buffs.effects, ())
+
+    def test_later_sentences_are_not_the_ward(self):
+        """全抗提升后面隔了别的加成再出现「移除」「不受」, 说的是那句自己的事, 不当全抗的(以前一律吞掉, 那条加成就丢了)。"""
+        text = ('敌方全属性抗性提升15%。敌方处于异常效应状态或谐度·偏移时移除。敌方受到伤害最终提升20%。'
+                '角色施放变奏技能时，普攻最终伤害提升50%，持续20秒，受到伤害时移除。'
+                '敌方受到的导电伤害不受控制效果影响。')
+        buffs = parse_buffs(text)
+        self.assertEqual(buffs.ward, 0.15)
+        self.assertLessEqual({'霜渐', *OFF_STATES}, set(buffs.ward_off))
+        self.assertEqual(buffs.ward_free, ())
+        self.assertEqual([round(effect.amount, 2) for effect in buffs.effects][:2], [0.2, 0.5])
+
     def test_ward_not_affected(self):
         buffs = parse_buffs('敌方全属性抗性提升15%。敌方受到的导电伤害和声骸技能伤害不受该效果影响。')
         self.assertEqual((buffs.ward, buffs.ward_off), (0.15, ()))

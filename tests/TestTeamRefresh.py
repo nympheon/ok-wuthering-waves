@@ -2,11 +2,13 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 from unittest.mock import Mock, patch
 
 from config import config
 from ok.test.TaskTestCase import TaskTestCase
 from ok.util.config import Config
+from src.char import CharFactory
 from src.char.BaseChar import BaseChar
 from src.char.CharFactory import apply_team_char_classes, char_dict, get_char_by_pos
 from src.char.CustomCharLoader import clear_team_char_cache, create_custom_team, save_team_char_code
@@ -16,6 +18,94 @@ from src.combat.CombatCheck import CombatCheck
 from src.scene.WWScene import WWScene
 from src.task.AutoCombatTask import AutoCombatTask
 from src.task.BaseWWTask import BaseWWTask
+
+
+class DoubtedCharTest(unittest.TestCase):
+    """刚切下场的人头像发灰, 会被低分认成别人(长离 -> 忌炎): 先留着原来的人, 一直是同一个人才换。"""
+
+    def setUp(self):
+        self.now = 100.0
+        patcher = mock.patch.object(CharFactory.time, 'monotonic', side_effect=lambda: self.now)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.task = mock.MagicMock()
+        self.changli = CharFactory.char_dict['chang_changli']['cls'](
+            self.task, 0, char_name='chang_changli', confidence=0.96)
+
+    def look(self, old, name, score, at=None):
+        """这一刻这格最像 name(score 分)。"""
+        if at is not None:
+            self.now = 100.0 + at
+
+        def find(names, threshold):
+            return SimpleNamespace(name=name, confidence=score) if name in names and score >= threshold else None
+
+        self.task.find_one.side_effect = lambda n, box=None, threshold=0.6: find([n], threshold)
+        self.task.find_best_match_in_box.side_effect = lambda box, names, threshold=0.6: find(names, threshold)
+        return CharFactory.get_char_by_pos(self.task, box='box_char_1', index=0, old_char=old)
+
+    def test_grey_head_keeps_the_char(self):
+        for at, name, score in ((0, 'chang_changli', 0.66), (0.1, 'char_jiyan', 0.64), (0.5, 'char_yuanwu', 0.73),
+                                (0.9, 'char_jiyan', 0.754), (1.0, 'chang_changli', 0.96)):
+            with self.subTest(at=at):
+                self.assertIs(self.look(self.changli, name, score, at), self.changli)
+        self.assertEqual(self.changli.confidence, 0.96)  # 看不清的那几下不把原来的高分改低
+        self.assertIsNone(self.changli.slot_doubt)
+
+    def test_low_score_newcomer_after_a_while(self):
+        for at in (0, 0.5, 1.0, 1.5):
+            self.assertIs(self.look(self.changli, 'char_jiyan', 0.64, at), self.changli)
+        self.assertEqual(self.look(self.changli, 'char_jiyan', 0.64, 1.6).char_name, 'char_jiyan')
+
+    def test_two_switches_do_not_add_up(self):
+        self.look(self.changli, 'char_jiyan', 0.64, 0)
+        self.look(self.changli, 'char_jiyan', 0.64, 0.9)
+        self.look(self.changli, 'chang_changli', 0.96, 1.0)  # 灰层退了
+        self.assertIs(self.look(self.changli, 'char_jiyan', 0.64, 1.6), self.changli)
+        self.assertIs(self.look(self.changli, 'char_jiyan', 0.64, 30), self.changli)  # 隔很久没看, 重新算
+
+    def test_real_change_is_immediate(self):
+        for name, score in (('char_hsin', 0.95), ('char_cantarella', 0.80)):
+            with self.subTest(name=name):
+                self.assertEqual(self.look(self.changli, name, score).char_name, name)
+
+    def test_wrong_char_is_corrected_at_once(self):
+        jiyan = CharFactory.char_dict['char_jiyan']['cls'](self.task, 0, char_name='char_jiyan', confidence=0.64)
+        self.assertEqual(self.look(jiyan, 'chang_changli', 0.66).char_name, 'chang_changli')
+        unknown = BaseChar(self.task, 0, char_name='unknown')
+        self.assertEqual(self.look(unknown, 'char_jiyan', 0.64).char_name, 'char_jiyan')
+
+    def test_new_team_does_not_keep_the_doubted_one(self):
+        def load(seen):
+            task = object.__new__(_TestAutoCombatTask)
+            task.__dict__.update(chars=[self.changli] + [CharFactory.char_dict[name]['cls'](
+                self.task, index, char_name=name, confidence=0.95)
+                for index, name in ((1, 'char_linnai'), (2, 'char_moning'))], _app=None)
+
+            def best(box, names, threshold=0.6):
+                name, score = seen[int(box[-1]) - 1]
+                return SimpleNamespace(name=name, confidence=score) if name in names and score >= threshold else None
+
+            with mock.patch.multiple(_TestAutoCombatTask, load_hotkey=mock.DEFAULT, info_set=mock.DEFAULT,
+                                     log_info=mock.DEFAULT, tr=lambda _self, text: text,
+                                     in_team=lambda _self: (True, 1, 3),
+                                     get_box_by_name=lambda _self, name: name,
+                                     find_one=lambda _self, name, box=None, threshold=0.6: best(box, [name], threshold),
+                                     find_best_match_in_box=lambda _self, box, names, threshold=0.6: best(
+                                         box, names, threshold)), \
+                    mock.patch('src.task.BaseCombatTask.apply_team_char_classes'):
+                self.assertTrue(task.load_chars())
+            return [char.char_name for char in task.chars]
+
+        self.assertEqual(load([('char_jiyan', 0.70), ('char_linnai', 0.95), ('char_moning', 0.95)]),
+                         ['chang_changli', 'char_linnai', 'char_moning'])
+        self.assertEqual(load([('char_hiyuki', 0.70), ('char_lucilla', 0.95), ('char_moning', 0.95)]),
+                         ['char_hiyuki', 'char_lucilla', 'char_moning'])
+
+
+class _TestAutoCombatTask(AutoCombatTask):
+    executor = None
+    frame = None
 
 
 class TestTeamRefresh(unittest.TestCase):

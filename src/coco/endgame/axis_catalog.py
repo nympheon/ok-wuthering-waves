@@ -78,6 +78,8 @@ NATIVE_STANDARD_TEAMS = [
     'Cartethyia,Ciaccona,Youhu', 'Hsin,Douling,Suisui', 'Hsin,Rover,Suisui', 'Hsin,Jinhsi,ShoreKeeper',
     'Changli,Jinhsi,Verina', 'Chixia,Hiyuki,Youhu', 'Douling,Lucy,Rebecca', 'Camellya,Sanhua,ShoreKeeper',
     'Jinhsi,Zhezhi,Verina', 'Jiyan,Mortefi,Verina', 'Encore,Sanhua,Baizhi', 'Roccia,Cantarella,Phrolova',
+    'Aemeath,Anna,Mornye', 'Anna,Mornye,Suoming', 'Anna,Camellya,ShoreKeeper',  # 安娜打辅助
+    'Anna,Lupa,Mornye', 'Anna,Sanhua,ShoreKeeper',  # 安娜自己当主C
 ]
 
 # 标准队(主流正规阵容, 用户 12-11 要的): 一个主C有能用的标准队时, 换了人的下位替代队排在所有标准队后面。
@@ -94,6 +96,7 @@ STANDARD_LINEUPS = [
     'Qingxiao,Denia,Mornye', 'Qingxiao,Linnai,Mornye',  # 清达莫 清琳莫
     'JingRan,Iuno,ShoreKeeper',  # 景尤守
     'Aemeath,Linnai,Mornye', 'Aemeath,Denia,Chisa',  # 爱琳莫 爱达千
+    'Aemeath,Anna,Mornye',  # 爱娜莫(12-22 照 4.0 安娜攻略加的, 下面的椿娜守一样)
     'Xigelika,Qiuyuan,ShoreKeeper', 'Xigelika,Qiuyuan,Ciaccona',  # 西仇守 西仇夏
     'Xigelika,Qiuyuan,Lily', 'Xigelika,Lucilla,Lily',  # 西仇莉 西洛莉
     'Luhesi,Denia,Mornye',  # 陆达莫
@@ -110,7 +113,7 @@ STANDARD_LINEUPS = [
     'Jiyan,Iuno,Ciaccona',  # 忌尤夏
     'Jinhsi,Zhezhi,Verina', 'Jinhsi,Zhezhi,ShoreKeeper',  # 今折维 今折守
     'Camellya,Linnai,Mornye', 'Camellya,Sanhua,ShoreKeeper', 'Camellya,Roccia,ShoreKeeper',  # 椿琳莫 椿散守 椿洛守
-    'Camellya,Sanhua,Verina',  # 椿散维
+    'Camellya,Sanhua,Verina', 'Camellya,Anna,ShoreKeeper',  # 椿散维 椿娜守
     'Xiangliyao,Linnai,Mornye', 'Xiangliyao,Yinlin,Verina', 'Xiangliyao,Yinlin,ShoreKeeper',  # 相琳莫 相吟维 相吟守
     'Calcharo,Xiangliyao,ShoreKeeper',  # 卡相守
     'Encore,Lupa,Mornye', 'Lingyang,Linnai,Mornye', 'Lingyang,Zhezhi,ShoreKeeper', 'Chixia,Lupa,Brant',
@@ -124,6 +127,9 @@ NATIVE_POSITIONS = {
     'Hiyuki__Lucilla__Suisui': ('Suisui', 'Lucilla', 'Hiyuki'),
     'Chisa__Hiyuki__Lucilla': ('Chisa', 'Lucilla', 'Hiyuki'),
     'Denia__Mornye__Qingxiao': ('Mornye', 'Denia', 'Qingxiao'),
+    'Anna__Mornye__Suoming': ('Mornye', 'Anna', 'Suoming'),
+    'Anna__Lupa__Mornye': ('Mornye', 'Lupa', 'Anna'),
+    'Anna__Sanhua__ShoreKeeper': ('ShoreKeeper', 'Sanhua', 'Anna'),
 }
 
 

@@ -61,6 +61,7 @@ from src.coco.endgame.tower_run import (
 from src.coco.team_refresh import TeamChangedException
 from src.task.BaseCombatTask import BaseCombatTask, CharDeadException, NotInCombatException
 from src.task.WWOneTimeTask import WWOneTimeTask
+from src.coco.endgame.arena_common import START_MARKER_BOX, FallenWatch, StartCheck
 from src.task.task_icons import task_icon
 
 logger = Logger.get_logger(__name__)
@@ -76,6 +77,8 @@ TOWER_LABEL_BOX = (0.10, 0.06, 0.90, 0.16)  # 选塔页三座塔的名字
 TOWER_FALLBACK_X = {TOWER_LEFT: 0.232, TOWER_MIDDLE: 0.5, TOWER_RIGHT: 0.768}
 TOWER_CLICK_Y = 0.5  # 点塔身(名字正下方)
 TOWER_COUNT_BOX = (0.20, 0.57, 0.95, 0.65)  # 塔身旁的「12/12」
+TOWER_COUNT_OFFSET = 0.07  # 「12/12」左边在塔名中心往右这么多(画面宽的比例)
+TOWER_COUNT_MAX_OFF = 0.1  # 离那儿再远就不是这座塔的(三座塔隔约 0.27 宽): 本塔的没读出来, 不拿隔壁塔的数
 FLOOR_CLICK_X = 0.13
 FLOOR_ROW_YS = {1: 0.213, 2: 0.356, 3: 0.497, 4: 0.639}
 PANEL_BOX = (0.40, 0.13, 0.95, 0.82)  # 层列表右边: 深境干扰、挑战目标、挑战对象(怪)
@@ -97,10 +100,6 @@ RESULT_BUTTON_STILL = 0.002  # 结算页的按钮边淡入边往上滑: 两次�
 RESULT_BUTTON_CLICKS = 3  # 点完按钮还在就再点, 最多点这么多下
 DIALOG_BOX = (0.2, 0.25, 0.8, 0.75)
 PAUSE_MENU_BOX = (0.05, 0.25, 0.95, 0.95)  # 场内 esc 出来的菜单(「返回」「重新挑战」)
-# 程序自己开打前找开战标记的框(深塔、矩阵、海墟共用): 比 BaseCombatTask 默认的上边多放 5%。出生点离标记近时
-# 图标在画面 12% 上下(12-17 残响之塔 4 层离 9 米: 图标上沿 y=172/1440), 默认的框从 15% 起把它切掉, 60 秒没找到。
-# 左边照样去 15%(任务栏有同样的图标); 右上角那排菜单图标在 7% 以内, 框不到
-START_MARKER_BOX = (0.15, 0.10, 0.85, 0.85)
 
 LEAVE_TEXT = re.compile(r'离开(深境区|稳定区|实验区|超载区)')
 FLOORS_START_TEXT = re.compile(r'挑战开始|挑戰開始')  # 层列表右下: 只是进编队页, 不花疲劳
@@ -146,7 +145,7 @@ def _join(texts):
     return ''.join(text.name for text in sorted(texts or [], key=lambda item: (round(item.y / 20), item.x)))
 
 
-class TowerTask(WWOneTimeTask, BaseCombatTask):
+class TowerTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
     CONFIG_RETRY = '失败重试次数'
     CONFIG_REHEARSAL = '只编队不开打'
     CONFIG_FULL = '满印记的层也打'
@@ -627,9 +626,16 @@ class TowerTask(WWOneTimeTask, BaseCombatTask):
         label = next((text for text in labels if TOWER_WORDS[tower] in text.name), None)
         if label is None or not counts:
             return False
-        # 数字在塔身右边, 归给左边最近的塔名
+        # 数字在塔身右边, 归给左边最近的塔名; 离得太远的是隔壁塔的(本塔的没读出来): 当没满
         center = label.x + label.width / 2
-        count = min(counts, key=lambda text: abs((text.x - center) - 0.07 * self.width))
+
+        def off(text):
+            return abs((text.x - center) - TOWER_COUNT_OFFSET * self.width)
+
+        count = min(counts, key=off)
+        if off(count) > TOWER_COUNT_MAX_OFF * self.width:
+            self.log_info(f'{TOWER_LABELS[tower]} 旁边没读到印记数, 当没满')
+            return False
         match = COUNT_TEXT.search(count.name)
         got, total = int(match[1]), int(match[2])
         self.log_info(f'{TOWER_LABELS[tower]} 印记 {got}/{total}')
@@ -1069,6 +1075,7 @@ class TowerTask(WWOneTimeTask, BaseCombatTask):
     def fight_once(self, job):
         """从点了开启挑战/重新挑战开始: 等进场 → 走到开战标记 → 按 F → 打 → 认结果。"""
         self.reset_combat_state(f'tower {job.label}')
+        self.reset_fallen()
         if not self.wait_until(self.find_start_marker, time_out=60):
             self.capture(f'{job.tower}{job.floor}_no_marker')
             return '没进场或没找到开战标记'
@@ -1079,8 +1086,12 @@ class TowerTask(WWOneTimeTask, BaseCombatTask):
         loaded = tuple(char.__class__.__name__ for char in self.chars if char is not None)
         self.log_info(f'{job.label} 开打: ' + ', '.join(loaded))
         put_opener_on_field(self)  # 再次挑战以后站场的是上一把最后在场的人: 先切回 1 号位(轴的起手)
-        self.send_key('f')
-        note_program_f_press(self)  # 等够「F 之后等待(秒)」再开打(跟手动一样), 持宏队伍从启动轴第一格开始
+        pressed_at = self.press_start()  # 按了 F 看开起来了没有, 没开起来再按
+        if pressed_at is None:
+            self.capture(f'{job.tower}{job.floor}_not_started')
+            return '按了 F 挑战没开始'
+        # 等够「F 之后等待(秒)」再开打(跟手动一样, 从开起来的那一下 F 算), 持宏队伍从启动轴第一格开始
+        note_program_f_press(self, now=pressed_at)
         self.force_abyss_combat()
         self.lock_first_target()
         self.combat_loop()
@@ -1099,10 +1110,13 @@ class TowerTask(WWOneTimeTask, BaseCombatTask):
                     char.perform()
             except TeamChangedException:
                 self.chars = [None, None, None]
-            except CharDeadException:
+                self.reset_fallen()
+            except CharDeadException as e:
                 self.log_info('有角色倒下')
+                self.note_fallen(e, dead=True)
             except NotInCombatException as e:
                 logger.info(f'tower combat out of combat: {e}')
+                self.note_fallen(e)  # 切人 10 秒没切上: 多半倒了, 这一局不再切他
             # 计时还在走(换波、一时没锁到怪、有人倒下)就接着打
             if self.in_team()[0] and (self.get_abyss_remaining_time(force=True) or 0) > 0:
                 self.force_abyss_combat()
@@ -1237,7 +1251,10 @@ class TowerTask(WWOneTimeTask, BaseCombatTask):
         self.after_result(job)
 
     def leave_arena(self):
-        """场内 esc 出菜单, 点「返回」(清掉这次进度、结束挑战), 有确认框就确认。没找到「返回」就关掉菜单, 返回 False。"""
+        """场内 esc 出菜单, 点「返回」(清掉这次进度、结束挑战), 有确认框就确认。没找到「返回」就关掉菜单, 返回 False。
+        按 esc 前先记成脱战: 菜单挡住队伍 HUD, 还记着在打的话, 按键后的等待(sleep_check)会当脱战抛出来、任务直接停
+        (12-20 矩阵重开实机撞过, 见 MatrixTask.pause_combat_checks)。"""
+        self.reset_to_false(reason='tower pause menu: leave')
         self.send_key('esc', after_sleep=1.5)
         button = self.wait_ocr(*PAUSE_MENU_BOX, match=EXIT_TEXT, time_out=4, name='tower_pause_return')
         if not button:

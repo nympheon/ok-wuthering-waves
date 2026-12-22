@@ -24,7 +24,7 @@ ZH_NAMES = {
     'Chisa': '千咲', 'Denia': '达妮娅', 'Douling': '卜灵', 'Linnai': '琳奈', 'Mornye': '莫宁',
     'Aemeath': '爱弥斯', 'Xigelika': '西格莉卡', 'Luhesi': '陆·赫斯', 'Hiyuki': '绯雪', 'Lucilla': '洛瑟菈',
     'Lucy': '露西', 'Lumi': '灯灯', 'Rebecca': '丽贝卡', 'Qingxiao': '清宵', 'JingRan': '景燃',
-    'Hsin': '心', 'Suoming': '锁暝', 'Lily': '莉莉',
+    'Hsin': '心', 'Suoming': '锁暝', 'Lily': '莉莉', 'Anna': '安娜',
 }
 
 # 工坊说明里的其它写法(异体字、简称、漂泊者的各形态)。中文名本身不用再写
@@ -57,7 +57,7 @@ SHORT_NAMES = {
     'Carlotta': '柯', 'Zhezhi': '折', 'Zani': '赞', 'Phoebe': '菲', 'Xigelika': '西', 'Qiuyuan': '仇',
     'JingRan': '景', 'Iuno': '月', 'Augusta': '日', 'Qingxiao': '清', 'YangYangSp': '秧', 'Sanhua': '散',
     'Camellya': '椿', 'Changli': '长', 'Youhu': '釉', 'Chixia': '炽', 'Brant': '布', 'Jiyan': '忌',
-    'Mortefi': '莫', 'Baizhi': '白', 'Encore': '安',
+    'Mortefi': '莫', 'Baizhi': '白', 'Encore': '安', 'Anna': ('娜', '安'),
 }
 
 ELEMENT_ZH = {
@@ -125,6 +125,7 @@ DUAL_MODES = {
     'Lucilla': ('霜渐', '声骸'),
     'Denia': ('聚爆', '集谐'),
     'Linnai': ('震谐', '集谐'),
+    'Anna': ('恒谐', '震谐'),  # 12-22 在大世界编队页核对的: 右边那个图标和爱弥斯、琳奈的震谐是同一个
 }
 # 这支队用哪个模态: 轴的名字/说明/校正表写了的照写的(手法是照那个模态写的), 没写的按队友定——两种模态各要队友给不同的
 # 东西, 队里有谁就用哪种。从上往下第一条队里有这些人的算: 写类名的是这个人(漂泊者连形态一起写), 写属性的是「这个属性的
@@ -155,6 +156,11 @@ MODE_RULES = {
     'Linnai': (
         ('集谐', ('Luhesi', 'Qingxiao'), '能响应集谐'),
         ('震谐', None, '没有要集谐的主C, 震谐她自己就能响应'),
+    ),
+    # 4.0 技能原文 + 攻略: 恒谐延奏多给 25% 普攻加深; 震谐延奏对能挂震谐·偏移的人给到 40% 全伤害加深
+    'Anna': (
+        ('恒谐', ('Suoming', 'Camellya'), '打普攻伤害, 吃恒谐延奏的普攻加深'),
+        ('震谐', ('Aemeath', 'Linnai', 'Mornye'), '能响应震谐, 给安娜回嗜血'),
     ),
 }
 
