@@ -60,7 +60,7 @@ mouse==0.7.1
 numpy==2.5.5
     # via
     #   ok-opencv-minimal
-    #   openvino-minimal
+    #   openvino
     #   shapely
 ok-opencv-minimal==5.1.0.95
     # via echodesk (pyproject.toml)
@@ -78,10 +78,10 @@ opencc==1.4.2
     # via echodesk (pyproject.toml)
 opentelemetry-api==1.45.2
     # via mcp
-openvino-minimal==2026.5.1
+openvino==2026.5.1
     # via echodesk (pyproject.toml)
 openvino-telemetry==2025.2.0
-    # via openvino-minimal
+    # via openvino
 packaging==26.3
     # via
     #   echodesk (pyproject.toml)

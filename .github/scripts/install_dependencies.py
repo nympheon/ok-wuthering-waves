@@ -8,6 +8,8 @@ import time
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
+# Each pair shares an import directory. Remove the old wheel before installing its replacement.
+BACKEND_REPLACEMENTS = {'opencv-python': 'ok-opencv-minimal', 'openvino-minimal': 'openvino'}
 
 
 def pip_install(arguments, attempts=10, retry_delay=30):
@@ -24,11 +26,10 @@ def pip_install(arguments, attempts=10, retry_delay=30):
 
 
 def legacy_backends():
-    # The old and minimal wheels own the same cv2 and openvino import paths.
     if Path(sys.prefix).resolve() != (ROOT / '.venv').resolve():
         return []
     installed = {dist.name.lower() for dist in metadata.distributions() if dist.name}
-    return sorted(installed.intersection({'opencv-python', 'openvino'}))
+    return sorted(installed.intersection(BACKEND_REPLACEMENTS))
 
 
 def main():
@@ -55,7 +56,8 @@ def main():
         if result.returncode:
             return result.returncode
         # Repair a partially upgraded environment where both distributions were installed.
-        reinstall = ['--reinstall-package', 'ok-opencv-minimal', '--reinstall-package', 'openvino-minimal']
+        for package in legacy:
+            reinstall.extend(['--reinstall-package', BACKEND_REPLACEMENTS[package]])
     result = subprocess.run([
         *uv, 'install', *environment, *reinstall,
         '--overrides', str(ROOT / 'dependency-overrides.txt'),

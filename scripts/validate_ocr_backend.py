@@ -105,6 +105,7 @@ def main():
         engine, summary = startup(selected, capture)
         assert 'intel' in selected_name.casefold()
         report['normal_startup'] = dict(device=engine.device, summary=summary, cases=check_images(engine, cases))
+        assert engine.device == selected, engine.fallback_reason
 
         # Only inject the GPU error. Recovery compiles and runs real CPU models.
         with patch.object(engine.text_detector, '_run_openvino_async', side_effect=RuntimeError('validation: GPU device lost')):

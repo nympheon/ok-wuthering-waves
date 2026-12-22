@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
+import tomllib
 import unittest
 
 from packaging.requirements import Requirement
@@ -16,6 +17,17 @@ def distribution(name, version, requires=()):
 
 
 class TestDependencyPolicy(unittest.TestCase):
+    def test_ocr_requires_full_openvino_in_both_lockfiles(self):
+        project = tomllib.loads((policy.ROOT / 'pyproject.toml').read_text(encoding='utf-8'))['project']
+        declared = [Requirement(value) for value in project['dependencies']]
+        backends = {'openvino', 'openvino-minimal'}
+        runtime = [req for req in declared if req.name in backends]
+        self.assertEqual([req.name for req in runtime], ['openvino'])
+        for filename in ('requirements.txt', 'requirements-dev.txt'):
+            with self.subTest(filename=filename):
+                locked = policy.read_requirements(policy.ROOT / filename)
+                self.assertEqual([req for req in locked if req.name in backends], runtime)
+
     def test_reviewed_override_replaces_upstream_pin(self):
         installed = [distribution('framework', '1', ['pycaw==20240210']),
                      distribution('pycaw', '20260927')]

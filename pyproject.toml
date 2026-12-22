@@ -13,7 +13,8 @@ dependencies = [
     "ok-pyside-minimal==6.12.0.post2",
     "onnxocr-ppocrv6>=0.0.1",
     "OpenCC==1.4.2",
-    "openvino-minimal==2026.5.1",
+    # EchoDesk OCR requires the full runtime's Intel GPU plugin.
+    "openvino==2026.5.1",
     "ok-opencv-minimal==5.1.0.95",
     "pyappify[standalone]==1.0.29"
 ]
