@@ -17,6 +17,9 @@ class SourceAboutTab(QWidget):
         layout.addWidget(QLabel('个人源码版', self))
         layout.addStretch(1)
 
+    def choose_update_source(self):
+        return None
+
 
 def install_source_ui():
     # ok-script 3.0.5b9 imports this page inside MainWindow.__init__.
