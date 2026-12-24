@@ -2880,6 +2880,7 @@ msgstr "全部設為預設"
 
 msgid "Set All to Coco"
 msgstr "全部設為 Coco"
+
 msgid "Use Echo Box for Daily Echo"
 msgstr "使用聲骸箱子獲取每日聲骸"
 
@@ -3052,7 +3053,9 @@ msgid "current char none"
 msgstr "未辨識到上場角色"
 
 #: src/task/DailyTask.py
-msgid "Cultivation Target requires Simplified Chinese; farming Tacet Suppression instead."
+msgid ""
+"Cultivation Target requires Simplified Chinese; farming Tacet Suppression "
+"instead."
 msgstr "培養目標僅支援簡體中文，改為刷無音區。"
 
 msgid "Auto Endgame"
@@ -3099,8 +3102,13 @@ msgstr "依自動打本的配隊編隊、換信物並挑戰冥歌海墟。"
 msgid "🎁 4.0 Livestream Code Redemption"
 msgstr "🎁 4.0前瞻兌換碼"
 
-msgid "Redeem the 4.0 livestream codes NEWFEDERATION, CHAPTEROFTHEYEAR and MECHREADY and claim the mail rewards. The Daily Task also runs this once per account until the codes expire."
-msgstr "兌換4.0前瞻兌換碼 NEWFEDERATION、CHAPTEROFTHEYEAR、MECHREADY 並領取郵件獎勵。兌換碼過期前，日常一條龍也會為每個帳號執行一次。"
+msgid ""
+"Redeem the 4.0 livestream codes NEWFEDERATION, CHAPTEROFTHEYEAR and "
+"MECHREADY and claim the mail rewards. The Daily Task also runs this once per"
+" account until the codes expire."
+msgstr ""
+"兌換4.0前瞻兌換碼 NEWFEDERATION、CHAPTEROFTHEYEAR、MECHREADY "
+"並領取郵件獎勵。兌換碼過期前，日常一條龍也會為每個帳號執行一次。"
 
 msgid "Code redemption failed"
 msgstr "兌換碼兌換失敗"
@@ -3140,13 +3148,16 @@ msgstr "夢魘巢穴重試次數已達上限，本次跳過該巢穴。"
 msgid "Enable Cloud Game"
 msgstr "啟用雲端遊戲"
 
-msgid "Turn off to remove the browser from the device list. Restart EchoDesk to apply."
+msgid ""
+"Turn off to remove the browser from the device list. Restart EchoDesk to "
+"apply."
 msgstr "關閉後，裝置清單將不再顯示瀏覽器。重新啟動 EchoDesk 後生效。"
 
 msgid "Alternate Substats"
 msgstr "備選有效詞條"
 
-msgid "Optional second group. Either group must meet the same rules on its own."
+msgid ""
+"Optional second group. Either group must meet the same rules on its own."
 msgstr "可選的第二組有效詞條。兩組分別判斷，任一組達標即可保留。"
 
 msgid "The map opened instead of the challenge. Check the cultivation target."
@@ -3155,7 +3166,9 @@ msgstr "開啟了地圖，未進入挑戰。請檢查培養目標。"
 msgid "Battle Pass page not detected. Skipping rewards."
 msgstr "未辨識到先約電台頁面，跳過獎勵領取。"
 
-msgid "Daily tasks finished. Battle Pass rewards skipped because the page was not detected."
+msgid ""
+"Daily tasks finished. Battle Pass rewards skipped because the page was not "
+"detected."
 msgstr "每日任務已結束。未辨識到先約電台頁面，已跳過獎勵領取。"
 
 msgid "Could not verify the Rechallenge button. Stopped."
@@ -3176,7 +3189,9 @@ msgstr "隱藏系統游標"
 msgid "Middle Click Without Moving"
 msgstr "原地按下中鍵"
 
-msgid "Hide the pointer over the cloud game until you switch devices or disable this option."
+msgid ""
+"Hide the pointer over the cloud game until you switch devices or disable "
+"this option."
 msgstr "在雲端遊戲頁面隱藏游標。切換裝置或關閉此選項後恢復顯示。"
 
 msgid "Keep the pointer in place when centering the camera in cloud games."
@@ -3184,3 +3199,10 @@ msgstr "在雲端遊戲中重設視角時，保持滑鼠游標位置不變。"
 
 msgid "Anna"
 msgstr "安娜"
+
+msgid ""
+"Check event gifts and collect all mail attachments at the start of each run."
+msgstr "每次開始日常任務時，檢查並領取簽到等活動贈禮和全部郵件附件。"
+
+msgid "Claim Version Rewards"
+msgstr "領取版本獎勵"

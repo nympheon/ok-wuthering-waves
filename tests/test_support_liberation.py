@@ -234,6 +234,7 @@ class SuisuiForteTest(unittest.TestCase):
         char.click_liberation = liberation
         char.heavy_attack = lambda *a, **k: char.calls.append('重击')
         char.click_resonance = lambda *a, **k: char.calls.append('E')
+        char.click_echo = lambda *a, **k: char.calls.append('声骸')
         char.try_e = lambda: char.calls.append('E1') or e1
         char.forte2_available = lambda: forte2(now())
         char.forte3_available = lambda: forte3(now())
@@ -248,8 +249,8 @@ class SuisuiForteTest(unittest.TestCase):
         self.assertEqual(len(casts), 1)
         self.assertGreaterEqual(casts[0][1], 3)
         self.assertLess(casts[0][1], 3.2)
-        # 放完大招回路还满着、协奏满了: 不用再补普攻
-        self.assertEqual(char.calls[-1], casts[0])
+        # 声骸在开大招前放; 放完大招回路还满着、协奏满了: 不用再补普攻
+        self.assertEqual(char.calls[-2:], ['声骸', casts[0]])
 
     def test_no_e_once_second_segment_lit(self):
         # 第二段亮了就不再按 E(按了会直接切人, 白攒), 之前照旧

@@ -3,7 +3,7 @@
 from datetime import datetime
 
 from PySide6.QtCore import QPoint, QTimer, Qt
-from PySide6.QtWidgets import QHBoxLayout, QMenu, QVBoxLayout
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QMenu, QVBoxLayout
 
 from ok import og
 from ok.ui.qt.kit.buttons import Button
@@ -21,6 +21,7 @@ from src.coco.endgame.planner import COPY_NONE, COPY_TO_2, COPY_TO_3, wastes_lev
 from src.coco.endgame.settings import load_settings, matrix_stable, tower_copy, wastes_level_picks
 from src.coco.gui.DashboardTab import DashboardTab
 from src.coco.gui.EndgameTab import EndgameTab
+from src.coco.keybar import SHOW as KEY_BAR_SHOW
 from src.coco.recorder.RecorderTab import AxisRecorderTab
 from src.coco.recorder.recording import party_snapshot
 
@@ -69,6 +70,10 @@ class HomeTab(CustomTab):
         cards = QHBoxLayout()
         combat_card, self.combat_status, self.combat_details, self.combat_button = self._card(
             'Auto Combat', self._toggle_combat, lambda: self._settings('AutoCombatTask'))
+        self.key_bar_toggle = QCheckBox(self.tr(KEY_BAR_SHOW), combat_card)
+        self.key_bar_toggle.setToolTip(self.tr('战斗时在游戏画面上显示当前角色这一段按哪些键'))
+        self.key_bar_toggle.toggled.connect(self._toggle_key_bar)
+        combat_card.layout().addWidget(self.key_bar_toggle, alignment=Qt.AlignmentFlag.AlignLeft)
         self.quick_settings = Config('EchoDeskHome', {'quick_mode': FARM_MODE})
         self.active_quick_mode = None
         farm_card, self.farm_status, self.farm_details, self.farm_button = self._card(
@@ -99,6 +104,8 @@ class HomeTab(CustomTab):
         self.timer.setInterval(500)
         self.timer.timeout.connect(self.refresh)
         self.quick_tabs.current_changed.connect(self._on_quick_mode_changed)
+        if ensure := getattr(getattr(og, 'my_app', None), 'ensure_key_bar', None):
+            ensure()
 
     def _card(self, title, trigger, settings):
         card = Card()
@@ -190,6 +197,13 @@ class HomeTab(CustomTab):
         keys = ('Auto Target', 'Use Liberation', 'Start Combat with F')
         options = [self.tr(key) for key in keys if task is not None and task.config.get(key, False)]
         self.combat_details.setText('  ·  '.join(options))
+        basic = self._basic_config()
+        self.key_bar_toggle.setEnabled(basic is not None)
+        checked = bool(basic.get(KEY_BAR_SHOW)) if basic is not None else False
+        if self.key_bar_toggle.isChecked() != checked:
+            self.key_bar_toggle.blockSignals(True)
+            self.key_bar_toggle.setChecked(checked)
+            self.key_bar_toggle.blockSignals(False)
 
     def _show_quick_status(self, task, window, executor):
         self.farm_button.setEnabled(task is not None and window is not None)
@@ -298,6 +312,23 @@ class HomeTab(CustomTab):
         if (run_bar := self._run_bar()) is not None:
             run_bar.refresh()
             run_bar.toggle_executor()
+
+    def _basic_config(self):
+        executor = self.executor or getattr(og, 'executor', None)
+        global_config = getattr(executor, 'global_config', None)
+        return global_config.get_config('Basic Options') if global_config is not None else None
+
+    def _toggle_key_bar(self, checked):
+        basic = self._basic_config()
+        if basic is None:
+            return
+        basic[KEY_BAR_SHOW] = bool(checked)
+        settings_page = getattr(getattr(og, 'main_window', None), 'settings_page', None)
+        if settings_page is not None:
+            for section in getattr(settings_page, 'sections', ()):
+                if section.has_key(KEY_BAR_SHOW):
+                    for form in getattr(section, 'forms', ()):
+                        form.update_config()
 
     def _toggle_combat(self):
         if (task := self._task('AutoCombatTask')) is not None:

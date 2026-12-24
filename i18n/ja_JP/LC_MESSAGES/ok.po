@@ -2755,6 +2755,7 @@ msgstr "全員を標準版に"
 
 msgid "Set All to Coco"
 msgstr "全員を Coco 版に"
+
 msgid "Use Echo Box for Daily Echo"
 msgstr "音骸ボックスでデイリー用の音骸を獲得"
 
@@ -2926,7 +2927,9 @@ msgid "current char none"
 msgstr "出場中のキャラを認識できませんでした"
 
 #: src/task/DailyTask.py
-msgid "Cultivation Target requires Simplified Chinese; farming Tacet Suppression instead."
+msgid ""
+"Cultivation Target requires Simplified Chinese; farming Tacet Suppression "
+"instead."
 msgstr "育成目標は簡体字中国語のみ対応しています。代わりに無音区を周回します。"
 
 msgid "Auto Endgame"
@@ -2973,8 +2976,13 @@ msgstr "自動攻略の計画に沿って編成し、印を装備して海墟の
 msgid "🎁 4.0 Livestream Code Redemption"
 msgstr "🎁 4.0 生放送 交換コード"
 
-msgid "Redeem the 4.0 livestream codes NEWFEDERATION, CHAPTEROFTHEYEAR and MECHREADY and claim the mail rewards. The Daily Task also runs this once per account until the codes expire."
-msgstr "4.0 生放送の交換コード NEWFEDERATION、CHAPTEROFTHEYEAR、MECHREADY を交換し、メールの報酬を受け取ります。コードの期限までは、デイリータスクもアカウントごとに 1 回実行します。"
+msgid ""
+"Redeem the 4.0 livestream codes NEWFEDERATION, CHAPTEROFTHEYEAR and "
+"MECHREADY and claim the mail rewards. The Daily Task also runs this once per"
+" account until the codes expire."
+msgstr ""
+"4.0 生放送の交換コード NEWFEDERATION、CHAPTEROFTHEYEAR、MECHREADY "
+"を交換し、メールの報酬を受け取ります。コードの期限までは、デイリータスクもアカウントごとに 1 回実行します。"
 
 msgid "Code redemption failed"
 msgstr "交換コードの交換に失敗しました"
@@ -3014,13 +3022,16 @@ msgstr "悪夢の巣の再試行回数が上限に達しました。今回はこ
 msgid "Enable Cloud Game"
 msgstr "クラウドゲームを有効にする"
 
-msgid "Turn off to remove the browser from the device list. Restart EchoDesk to apply."
+msgid ""
+"Turn off to remove the browser from the device list. Restart EchoDesk to "
+"apply."
 msgstr "オフにするとデバイス一覧からブラウザーが削除されます。設定を反映するには EchoDesk を再起動してください。"
 
 msgid "Alternate Substats"
 msgstr "代替サブステータス"
 
-msgid "Optional second group. Either group must meet the same rules on its own."
+msgid ""
+"Optional second group. Either group must meet the same rules on its own."
 msgstr "任意の第2グループです。どちらかのグループが単独で同じ条件を満たせば残します。"
 
 msgid "The map opened instead of the challenge. Check the cultivation target."
@@ -3029,7 +3040,9 @@ msgstr "挑戦画面ではなくマップが開きました。育成目標を確
 msgid "Battle Pass page not detected. Skipping rewards."
 msgstr "先駆ラジオの画面を確認できないため、報酬の受け取りをスキップします。"
 
-msgid "Daily tasks finished. Battle Pass rewards skipped because the page was not detected."
+msgid ""
+"Daily tasks finished. Battle Pass rewards skipped because the page was not "
+"detected."
 msgstr "デイリー任務が終了しました。先駆ラジオの画面を確認できなかったため、報酬の受け取りをスキップしました。"
 
 msgid "Could not verify the Rechallenge button. Stopped."
@@ -3050,7 +3063,9 @@ msgstr "システムカーソルを非表示にする"
 msgid "Middle Click Without Moving"
 msgstr "カーソルを動かさずに中クリック"
 
-msgid "Hide the pointer over the cloud game until you switch devices or disable this option."
+msgid ""
+"Hide the pointer over the cloud game until you switch devices or disable "
+"this option."
 msgstr "クラウドゲームの画面でカーソルを隠します。デバイスを切り替えるか、この設定をオフにすると再表示されます。"
 
 msgid "Keep the pointer in place when centering the camera in cloud games."
@@ -3058,3 +3073,10 @@ msgstr "クラウドゲームでカメラを正面に戻すときにカーソル
 
 msgid "Anna"
 msgstr "アンナ"
+
+msgid ""
+"Check event gifts and collect all mail attachments at the start of each run."
+msgstr "デイリータスクの開始時に毎回、ログインボーナスなどのイベント報酬を確認し、メールの添付品をすべて受け取ります。"
+
+msgid "Claim Version Rewards"
+msgstr "バージョン報酬を受け取る"

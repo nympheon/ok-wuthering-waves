@@ -1,6 +1,7 @@
 """鸣潮客户端自己的日志(Client.log)对到跑轴记录上: 出招、被拒、大招演出、协奏、怪的状态。
 
-只处理明文 Client.log 和同一目录中的轮换日志。
+游戏把日志写在 <游戏目录>/Client/Saved/Logs/Client.log, 每满 20MB 改名成 Client-backup-<起>-<止>.log 再开新的,
+一局可能跨两份。支持明文日志与客户端逐字节异或混淆日志(奇数字节 ^0xA5、偶数字节 ^0xEF, 仅只读磁盘日志文件)。
 每行开头是本机时间到毫秒, 和跑轴记录开头的 wall 是同一个钟(游戏出招比 EchoDesk 按键晚 10~15ms)。
 
 一局收尾后读这局前后那一段, 只挑下面这些事件存成 <局>.game.json 放在记录旁边。原文里有登录令牌、账号和设备信息,
@@ -33,6 +34,7 @@ ASK_WINDOW = 0.05
 STOP_SKILL_WINDOW = 1.5
 STOP_RUNNING_WINDOW = 10.0
 
+_XOR = bytes(b ^ (0xA5 if b & 1 else 0xEF) for b in range(256))
 _TEXT = re.compile(rb'Log file open|\[\d{4}\.\d\d\.\d\d-')
 _LINE_STAMP = re.compile(rb'^\[(\d{4}\.\d\d\.\d\d-\d\d\.\d\d\.\d\d:\d{3})\]', re.M)
 # 只要 C# 层打的这几种行, 先在字节上筛掉别的再解码
@@ -150,9 +152,11 @@ def find_log_dir(exe_paths=None):
 
 
 def log_format(head):
-    """只读取明文日志。"""
+    """看文件开头: 'plain' 明文 / 'xor' 异或混淆 / None 认不出来。混淆开头 3 字节是 BOM 一类的东西, 跳过再认。"""
     if _TEXT.match(head.lstrip(b'\xef\xbb\xbf')):
         return 'plain'
+    if _TEXT.search(head[:24].translate(_XOR)):
+        return 'xor'
     return None
 
 
@@ -188,19 +192,21 @@ def _open_shared(path):
     return open(path, 'rb')
 
 
-def _stamp_at(f, offset):
+def _stamp_at(f, offset, mode):
     f.seek(offset)
     data = f.read(1 << 16)
+    if mode == 'xor':
+        data = data.translate(_XOR)
     found = _LINE_STAMP.search(data, data.find(b'\n') + 1)
     return found.group(1) if found else None
 
 
-def _start_offset(f, size, start):
+def _start_offset(f, size, start, mode):
     """二分找一个偏移, 它前面的行都比 start 早(时间戳一路往后走, 多线程乱序只差几毫秒)。"""
     lo, hi = 0, size
     while hi - lo > CHUNK:
         mid = (lo + hi) // 2
-        stamp = _stamp_at(f, mid)
+        stamp = _stamp_at(f, mid, mode)
         if stamp is not None and stamp < start:
             lo = mid
         else:
@@ -230,14 +236,14 @@ def read_window(path, start, end, busy=None):
         if mode is None:
             return out
         size = f.seek(0, os.SEEK_END)
-        f.seek(_start_offset(f, size, start_b))
+        f.seek(_start_offset(f, size, start_b, mode))
         carry, total = b'', 0
         while total < MAX_READ:
             chunk = f.read(CHUNK)
             if not chunk:
                 break
             total += len(chunk)
-            data = carry + chunk
+            data = carry + (chunk.translate(_XOR) if mode == 'xor' else chunk)
             cut = data.rfind(b'\n') + 1
             carry = data[cut:]
             last = _scan(data[:cut], start_b, end_b, out)
@@ -281,7 +287,7 @@ def clock_shift(path):
         return 0
     if mode is None:
         return 0
-    stamps = _LINE_STAMP.findall(tail)
+    stamps = _LINE_STAMP.findall(tail.translate(_XOR) if mode == 'xor' else tail)
     if not stamps:
         return 0
     diff = stamp_epoch(stamps[-1].decode('ascii')) - mtime
@@ -502,6 +508,47 @@ def capture(run_path, wall0, wall1, log_dir=None, busy=None):
         json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
     os.replace(part, path)
     return path
+
+
+class LiveLog:
+    """边打边读(悬浮按键框用): 从现在写到的地方往后读。游戏 0.2 秒写一次。"""
+
+    def __init__(self, folder, wall0):
+        path = os.path.join(folder, LOG_NAME)
+        self._parser = _Parser(wall0, clock_shift(path))
+        self._file = _open_shared(path)
+        self._mode = log_format(self._file.read(64))
+        # 往回多读一点: 开局那一下可能已经写进去了
+        self._file.seek(max(0, self._file.seek(0, os.SEEK_END) - (1 << 16)))
+        self._carry = b''
+
+    def close(self):
+        try:
+            self._file.close()
+        except OSError:
+            pass
+
+    def read(self):
+        """新写出来的事件, 和日志写到了哪一刻(相对开局秒); 没有新内容时后一个是 None。"""
+        if self._mode is None:
+            return [], None
+        chunk = self._file.read()
+        if not chunk and os.fstat(self._file.fileno()).st_size < self._file.tell():
+            # 满 20MB 时游戏抄走一份备份, 把这份原地清空从头写
+            self._file.seek(0)
+            self._carry = b''
+            chunk = self._file.read()
+        if self._mode == 'xor':
+            chunk = chunk.translate(_XOR)
+        data = self._carry + chunk
+        cut = data.rfind(b'\n') + 1
+        data, self._carry = data[:cut], data[cut:]
+        lines, known = [], len(self._parser.events)
+        _scan(data, b'', b'\xff', lines)
+        for stamp, text in lines:
+            self._parser.feed(stamp, text)
+        stamps = _LINE_STAMP.findall(data)
+        return self._parser.events[known:], self._parser._t(stamps[-1].decode('ascii')) if stamps else None
 
 
 # ---------- 复盘页用 ----------

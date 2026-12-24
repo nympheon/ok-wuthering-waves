@@ -68,7 +68,7 @@ from src.coco.characters.base import CocoCharacter
 from src.coco.characters.defaults import resolve_default_class, source_preferences
 
 _char_dict_raw = {
-    Labels.char_anna: {'cls': Anna, 'char_type': CharType.SUB_DPS, 'ring_index': Elements.FIRE},
+    Labels.char_anna: {'cls': Anna, 'char_type': CharType.SUB_DPS, 'ring_index': Elements.FIRE, 'buff_time': 16},
     Labels.char_aalto: {'cls': Aalto, 'char_type': CharType.SUB_DPS,
                              'ring_index': Elements.WIND},
     Labels.char_yangyang: {'cls': Yangyang, 'char_type': CharType.SUB_DPS, 'ring_index': Elements.WIND},

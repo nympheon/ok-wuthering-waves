@@ -5,8 +5,8 @@
       "commit": "5bc5aeb775c70bd870b1ca20a7c473bab1cbf090"
     },
     "Aemeath": {
-      "date": "2026-10-08",
-      "commit": "36b4b28e77a7b5c8fe015c9a5f89e02c1ca9858c"
+      "date": "2026-12-23",
+      "commit": "6e4d65eceed400099525f89dbd47d47342655b8c"
     },
     "Augusta": {
       "date": "2026-11-18",
@@ -234,7 +234,7 @@
     },
     "Anna": {
       "date": "2026-12-22",
-      "commit": "934f26ef09a1e79e7909a6135a86e21ec3799a16"
+      "commit": "81716fac236a323c9a3ca2992edbede686dce990"
     }
   },
   "coco": {
@@ -242,6 +242,11 @@
       "module": "aemeath",
       "date": "2026-11-18",
       "commit": "4794842e24dee855e647d05f29885ca55cab4c69"
+    },
+    "Anna": {
+      "module": "anna",
+      "date": "2026-12-22",
+      "commit": "934f26ef09a1e79e7909a6135a86e21ec3799a16"
     },
     "Baizhi": {
       "module": "baizhi",
@@ -355,8 +360,8 @@
     },
     "Qingxiao": {
       "module": "qingxiao",
-      "date": "2026-11-18",
-      "commit": "019a8dd84090b4554828ed1f1193886cfdc410da"
+      "date": "2026-12-23",
+      "commit": "d0f6081abac308625f2d2225a91c3d46d3036a4c"
     },
     "Qiuyuan": {
       "module": "qiuyuan",
@@ -390,8 +395,8 @@
     },
     "Suisui": {
       "module": "suisui",
-      "date": "2026-12-22",
-      "commit": "422b689e72e7c9b2602184a11a748b913838981c"
+      "date": "2026-12-23",
+      "commit": "d0f6081abac308625f2d2225a91c3d46d3036a4c"
     },
     "Taoqi": {
       "module": "taoqi",
@@ -412,6 +417,11 @@
       "module": "xigelika",
       "date": "2026-11-18",
       "commit": "bfd63df62214f2155b340f63622729a0092a5cd6"
+    },
+    "YangYangSp": {
+      "module": "yangyangsp",
+      "date": "2026-12-23",
+      "commit": "d0f6081abac308625f2d2225a91c3d46d3036a4c"
     },
     "Yinlin": {
       "module": "yinlin",

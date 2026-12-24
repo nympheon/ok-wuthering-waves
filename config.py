@@ -6,6 +6,7 @@ from ok import Box, ConfigOption, Icon
 from ok.util.GlobalConfig import create_basic_options
 from src.game_launcher import get_game_launch_arguments
 from src.coco.foreground_input import SendInput
+from src.coco.keybar import add_settings as add_key_bar_settings
 from src.task.redeem_codes import codes_active
 from src.task.process_feature import process_feature
 from src.task.task_icons import task_icon
@@ -132,6 +133,7 @@ def blur_area(width, height):
 
 
 basic_config_option = create_basic_options(enable_blur=True)
+add_key_bar_settings(basic_config_option)
 
 key_config_option = ConfigOption('Game Hotkey', {
     'Echo Key': 'q',
@@ -309,8 +311,6 @@ config = {
         ["src.task.DailyTask", "DailyTask"],
         # Listed only until the hard-coded codes expire.
         *([["src.task.RedeemCodeTask", "RedeemCodeTask"]] if codes_active() else []),
-        ["src.task.GalGameTask", "GalGameTask"],
-        ["src.task.RahaiBlocksTask", "RahaiBlocksTask"],
         ["src.task.FarmEchoTask", "FarmEchoTask"],
         ["src.coco.endgame.TowerTask", "TowerTask"],
         ["src.coco.endgame.MatrixTask", "MatrixTask"],

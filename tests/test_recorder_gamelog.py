@@ -15,6 +15,7 @@ from unittest import mock
 from src.coco.recorder import gamelog as g
 
 BOM = b'\xef\xbb\xbf'
+ENC = bytes(g._XOR.index(b) for b in range(256))
 WALL0 = g.stamp_epoch('2026.12.14-00.50.00:000')
 
 A = '[Skill][EntityId:101:Player:BP_Alpha_C_2147400001]'
@@ -91,35 +92,37 @@ def outside_lines():
     return early, late
 
 
-def write_log(path, lines, header='Log file open, [2026.12.14-00.40.00]'):
+def write_log(path, lines, xor=True, header='Log file open, [2026.12.14-00.40.00]'):
     text = '\r\n'.join([header] + lines) + '\r\n'
+    raw = BOM + text.encode('utf-8')
     with open(path, 'wb') as f:
-        f.write((BOM + text.encode('utf-8')))
+        f.write(raw.translate(ENC) if xor else raw)
     # 修改时间就是最后一行写进去的时候(认时区偏移拿它比)
     last = g.stamp_epoch(lines[-1][1:24]) + 1
     os.utime(path, (last, last))
 
 
-def make_log_dir(folder, split=None):
+def make_log_dir(folder, xor=True, split=None):
     """游戏日志文件夹: Client.log 一份; split 给了就在那一行切开, 前半截改名成备份(游戏满 20MB 轮换)。"""
     early, late = outside_lines()
     lines = [early] + fight_lines() + [late]
     logs = os.path.join(folder, 'Saved', 'Logs')
     os.makedirs(logs)
     if split is None:
-        write_log(os.path.join(logs, g.LOG_NAME), lines)
+        write_log(os.path.join(logs, g.LOG_NAME), lines, xor)
     else:
         cut = lines[split][1:20]
-        write_log(os.path.join(logs, f'Client-backup-2026.12.14-00.40.00-{cut}.log'), lines[:split])
-        write_log(os.path.join(logs, g.LOG_NAME), lines[split:], header=f'Log file open, [{cut}]')
+        write_log(os.path.join(logs, f'Client-backup-2026.12.14-00.40.00-{cut}.log'), lines[:split], xor)
+        write_log(os.path.join(logs, g.LOG_NAME), lines[split:], xor, header=f'Log file open, [{cut}]')
         # 不相干的旧备份: 时间对不上, 不读
         write_log(os.path.join(logs, 'Client-backup-2026.12.13-10.00.00-2026.12.13-10.05.00.log'),
-                  [line(0, ask(A, 97, '昨天的'))])
+                  [line(0, ask(A, 97, '昨天的'))], xor)
     return logs
 
 
 class FormatTest(unittest.TestCase):
     def test_detects_formats(self):
+        self.assertEqual(g.log_format((BOM + b'Log file open, [2026').translate(ENC)), 'xor')
         self.assertEqual(g.log_format(BOM + b'Log file open, [2026'), 'plain')
         self.assertEqual(g.log_format(b'[2026.12.14-00.50.00:000][1]'), 'plain')
         self.assertIsNone(g.log_format(bytes(range(40))))
@@ -186,6 +189,54 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(g.clock_shift(path), 0)
         os.utime(path, (last + 8 * 3600, last + 8 * 3600))  # 日志记的是 UTC, 本机东八区
         self.assertEqual(g.clock_shift(path), -8 * 3600)
+
+    def test_reads_plain_log_as_well(self):
+        logs = make_log_dir(self.folder, xor=False)
+        path = os.path.join(logs, g.LOG_NAME)
+        start, end = g.epoch_stamp(WALL0 - 3), g.epoch_stamp(WALL0 + 26)
+        texts = [text for _, text in g.read_window(path, start, end)]
+        self.assertTrue(any('技能1' in t for t in texts))
+
+
+class LiveTest(unittest.TestCase):
+    """边打边读(悬浮按键框)。"""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self.path = os.path.join(self.folder, g.LOG_NAME)
+        write_log(self.path, [line(-1, ask(A, 10, '开打前的')), line(0.1, ask(A, 11, '普攻1'))])
+        self.live = g.LiveLog(self.folder, WALL0)
+        self.addCleanup(self.live.close)
+
+    def write(self, text):
+        with open(self.path, 'ab') as f:
+            f.write(text.encode('utf-8').translate(ENC))
+
+    def read(self):
+        events, at = self.live.read()
+        return [event.get('n', event['k']) for event in events], at
+
+    def test_reads_what_is_new(self):
+        self.assertEqual(self.read(), (['开打前的', '普攻1'], 0.1))
+        self.assertEqual(self.read(), ([], None))
+        first, second = line(0.4, ask(A, 12, '普攻2')), line(0.5, '别的', module='UiManager')
+        self.write(first[:60])  # 一行只写了一半
+        self.assertEqual(self.read(), ([], None))
+        self.write(first[60:] + '\r\n' + second + '\r\n')
+        events, at = self.live.read()
+        self.assertEqual(([event['n'] for event in events], at), (['普攻2'], 0.5))
+        self.write(line(0.45, f'{A} BaseSkillComponent.DoSkillEnd [技能Id: 12][技能名: 普攻2]') + '\r\n')
+        self.read()
+        self.assertEqual(events[0]['d'], 0.05)
+
+    def test_goes_on_after_rotation(self):
+        self.write(line(0.6, ask(A, 12, '普攻2')) + '\r\n半行')
+        self.assertEqual(self.read(), (['开打前的', '普攻1', '普攻2'], 0.6))
+        os.truncate(self.path, 0)  # 写满了: 游戏抄走一份备份, 原地清空从头写
+        self.assertEqual(self.read(), ([], None))
+        self.write(line(0.8, ask(A, 13, '普攻3')) + '\r\n')
+        self.assertEqual(self.read(), (['普攻3'], 0.8))
 
 
 class ParseTest(unittest.TestCase):

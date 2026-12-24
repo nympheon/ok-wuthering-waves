@@ -39,6 +39,10 @@ class Hang(BaseException):
     """模拟时间或调用次数超限: 真游戏里这就是卡死。BaseException 防止被角色代码的 except Exception 吞掉。"""
 
 
+class FakeTaskGap(AttributeError):
+    """真任务有、假任务没有的东西: 是这个工具要补, 不是角色代码的问题。"""
+
+
 class Clock:
     def __init__(self):
         self.t = 100000.0
@@ -61,8 +65,8 @@ def patch_time():
     for mod_name, mod in list(sys.modules.items()):
         if mod is None:
             continue
-        if mod_name.startswith(('src.char.', 'src.coco.characters.')) or mod_name in (
-                'src.task.BaseCombatTask', 'src.coco.combat_timing', 'src.coco.macrokit'):
+        if mod_name.startswith(('src.char.', 'src.task.', 'src.combat.', 'src.coco.characters.')) or mod_name in (
+                'src.coco.combat_timing', 'src.coco.macrokit'):
             if getattr(mod, 'time', None) is not None and getattr(mod.time, '__name__', '') == 'time':
                 mod.time = fake_time
 
@@ -152,6 +156,17 @@ class FakeTask:
         self.keys_down = set()
         self.log = []
         self.in_sleep_check = False
+
+    def __getattr__(self, name):
+        """上面和下面都没写的, 用真任务类里的(切人逻辑、硬超时检查都是这么来的), 框架加了新方法不用回来补。
+        只找 src/ 下的类: ok 那几层要截图和窗口, 这里没有, 用到了就得在 FakeTask 里写个假的。"""
+        for cls in BaseCombatTask.__mro__:
+            if cls.__module__.startswith('src.') and name in cls.__dict__:
+                value = cls.__dict__[name]
+                return value.__get__(self, type(self)) if hasattr(value, '__get__') else value
+        if hasattr(BaseCombatTask, name):
+            raise FakeTaskGap(f'FakeTask 缺 {name}')
+        raise AttributeError(f'任务上没有 {name}')
 
     # ---------- 基础 ----------
     def flag(self, key, p_on=0.35, mean_on=1.2, mean_off=1.5):
@@ -468,13 +483,7 @@ class FakeTask:
         return CLOCK.t - start
 
 
-# 从真的 BaseCombatTask 借切人逻辑和硬超时检查
-for _name in ['switch_next_char', '_choose_switch_target', '_oldest_switch_target', '_unbuffed_support_target',
-              '_switch_rule_3_target', '_target_has_switch_cd', '_log_switch_candidate', '_log_switch_choice',
-              '_buff_remaining', '_lowest_buff_remaining_target', '_unbuffed_non_main_target',
-              '_choose_intro_switch_target', '_choose_switch_target_by_buff_time', '_apply_intro_flags',
-              '_support_chain_limit_reached', '_record_switch_chain']:
-    setattr(FakeTask, _name, BaseCombatTask.__dict__[_name])
+# 真的只写日志, 这里换成 --trace 打印
 FakeTask._log_switch_candidate = lambda self, char, priority: _trace_candidate(self, char, priority)
 FakeTask._log_switch_choice = lambda self, c, t, h, r: _trace_choice(self, c, t, h, r)
 
@@ -535,6 +544,9 @@ def run_team(team, seed, seconds, frozen_ratio=0.0):
             break
         except Hang as e:
             problems.append((f'HANG {char.name}', str(e)))
+            break
+        except FakeTaskGap as e:
+            problems.append((f'GAP {char.name}', str(e)))
             break
         except Exception as e:
             problems.append((f'EXC {char.name}', ''.join(traceback.format_exception(e)[-6:])))
@@ -609,6 +621,7 @@ def main():
     global TRACE
     TRACE = args.trace
     total_problems = 0
+    gaps = {}
     for team in teams:
         for seed in ([args.seed] if args.seed is not None else range(args.seeds)):
             CLOCK.t = 100000.0
@@ -628,7 +641,11 @@ def main():
             print(f'{tag} {",".join(team)} seed{seed} | {summary}' + (f' | starving {starving}' if starving else ''))
             for p, detail in problems:
                 print(f'    {p}: {detail.strip()[:1500]}')
+                if p.startswith('GAP '):
+                    gaps[detail] = gaps.get(detail, 0) + 1
     print(f'done, {total_problems} bad runs')
+    for detail, count in gaps.items():
+        print(f'    其中 {count} 局是{detail}, 要在本文件的 FakeTask 里补, 不是角色代码的问题')
     return int(total_problems != 0)
 
 

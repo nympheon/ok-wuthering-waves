@@ -9,14 +9,14 @@ requires-python = ">=3.14.10,<3.15"
 dependencies = [
     "dulwich==1.2.21",
     "mcp==2.3.0",
-    "ok-script[ocr,qt]==3.0.29",
+    "ok-script[ocr,qt]==3.0.34",
     "ok-pyside-minimal==6.12.0.post2",
     "onnxocr-ppocrv6>=0.0.1",
     "OpenCC==1.4.2",
     # EchoDesk OCR requires the full runtime's Intel GPU plugin.
     "openvino==2026.5.1",
     "ok-opencv-minimal==5.1.0.95",
-    "pyappify[standalone]==1.0.29"
+    "pyappify[standalone]==1.0.30"
 ]
 
 [project.optional-dependencies]

@@ -36,6 +36,8 @@ class Suisui(CocoCharacter, NativeSuisui):
             self.logger.warning('Suisui forte3 detection timed out')
             return
 
+        # 声骸要在开大招前放: 开完大招人在天上放不出来。按到进冷却为止, 1 秒还没出去就不等了
+        self.click_echo()
         liberation_clicked = False
         start = time.time()
         while self.time_elapsed_accounting_for_freeze(start) < self.CONCERTO_TIMEOUT:

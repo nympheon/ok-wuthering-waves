@@ -14,9 +14,9 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from src.char import Anna as anna_module  # noqa: E402
+from src.coco.characters import anna as anna_module  # noqa: E402
 from src.char import BaseChar as base_module  # noqa: E402
-from src.char.Anna import Anna  # noqa: E402
+from src.coco.characters.anna import Anna  # noqa: E402
 from src.char.BaseChar import CharType  # noqa: E402
 from src.char.CharFactory import char_dict  # noqa: E402
 from src.coco.endgame.characters import team_modes  # noqa: E402
@@ -101,8 +101,9 @@ def team(*names):
     infos = {info['cls'].__name__: info for info in char_dict.values()}
     for index, name in enumerate(names):
         info = infos[name]
-        task.chars.append(info['cls'](task, index, char_name=info['canonical_name'], char_type=info['char_type'],
-                                      buff_time=info['buff_time']))
+        cls = Anna if name == 'Anna' else info['cls']
+        task.chars.append(cls(task, index, char_name=info['canonical_name'], char_type=info['char_type'],
+                              buff_time=info['buff_time']))
     return next(char for char in task.chars if isinstance(char, Anna))
 
 
@@ -208,11 +209,12 @@ class AnnaTemplateTest(unittest.TestCase):
 
         features = FeatureSet(False, None, **config['template_matching'])
         for path in (ROOT / 'assets/templates').glob('*anna_*.png'):
-            name, _, x, y = path.stem.rsplit('_', 3)
+            name, res, x, y = path.stem.rsplit('_', 3)
+            fw, fh = (int(part) for part in res.split('x'))
             x, y = int(x), int(y)
             crop = cv2.imread(str(path))
             h, w = crop.shape[:2]
-            frame = np.zeros((1440, 2560, 3), dtype=np.uint8)
+            frame = np.zeros((fh, fw, 3), dtype=np.uint8)
             with self.subTest(name=name):
                 self.assertFalse(features.find_one_feature(frame, name))
                 frame[y:y+h, x:x+w] = crop
@@ -222,7 +224,10 @@ class AnnaTemplateTest(unittest.TestCase):
     def test_templates_are_shipped_and_named(self):
         from src.Labels import Labels
         shipped = {path.stem.rsplit('_', 3)[0] for path in (ROOT / 'assets' / 'templates').glob('*anna_*.png')}
-        self.assertEqual({'char_anna', 'anna_ember', 'anna_moon', 'anna_scythe'}, shipped)
+        self.assertEqual(
+            {'char_anna', 'anna_ember', 'anna_moon', 'anna_scythe', 'anna_eclipse', 'anna_phantom', 'anna_pyre'},
+            shipped,
+        )
         for name in shipped:
             self.assertEqual(name, Labels[name].value)
 

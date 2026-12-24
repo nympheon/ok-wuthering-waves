@@ -61,4 +61,6 @@ class Qingxiao(CocoCharacter, NativeQingxiao):
         if broke_on_h2 and self.task is not None:
             # R 未放出时(按钮没亮),强化重击落地动画还没结束就切会撞 not_in_team ERROR;等切人判定稳定再切
             self.task.wait_until(lambda: self.task.in_team()[0], time_out=1.0)
+        # 声骸放在整套最后(清达莫轴也是大招后才放)。大招演完约 0.5 秒才能出招, 所以按到进冷却为止
+        self.click_echo(time_out=1.5)
         self.switch_next_char()

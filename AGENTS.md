@@ -33,6 +33,9 @@ git ls-remote --exit-code https://github.com/wk321425/coco-ww.git refs/heads/mai
 
 ### 检查基线
 
+- 2026-12-24，官方 `5f5d58f31bf7d23aaf177919d0eb76dcf4aa87bf`（v4.0.1）功能同步。包含原生安娜识别与热熔副C手法、爱弥斯双人治疗队留场输出、日常启动领取签到与版本邮件、先约电台免费奖励弹窗安全关闭、登录等待更新与重启复用、移除已结束的 3.8 GalGame 和拉海洛方块活动，以及 `ok-script 3.0.34` 与 `pyappify 1.0.30`（保留完整版 `openvino==2026.5.1`）。沿用 EchoDesk 源码发布流程。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/7f3c4ce...5f5d58f)
+- 2026-12-24，已审阅 coco `1173c59d69e363e996103f260a1f976623a72c0c`（v2.0.10 后），已移植选定功能：安娜双模态版迁入 coco 加固版（与原生版分家，默认使用原生版）、穗穗/清宵/秧秧·玄翎补放声骸加固版、`Client.log` 逐字节 XOR 混淆日志解码与 `LiveLog`（仅只读磁盘日志文件，继续严格遵守不访问游戏进程内存的要求）、`tools/char_fuzz.py` 自动委托真任务方法、悬浮按键框（`src/coco/keybar/`，默认关闭，设置页与首页自动战斗卡片联动）。跳过分类「导出日志」（沿用 `ok-script` 自带一键导出）、内置繁简字表（EchoDesk 已安装 `OpenCC`）、弹窗内嵌修改及 README/版本/关于页改动。[coco 增量](https://github.com/wk321425/coco-ww/compare/53d6501...1173c59)
+
 - 2026-12-22，官方 `7f3c4ced8a7496d6491d8f1247f34c639ae1ec37`（v3.8.38）功能同步。包含无铭探索者副本重开、先约电台和培养库存核对、云游戏窗口与输入，以及配置迁移模块。登录态导入、导出均须单独选择，沿用 EchoDesk 源码发布流程。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/b382a7f...7f3c4ce)
 - 2026-12-22，已审阅 coco `53d650129052ea7611c0438a73845bb4f441de24`（v2.0.9），已移植选定的第 1～7 项。跳过桌面快捷方式、图标和更新说明样式。此前未选的繁体识别、弹窗和关于页仍待选。非明文日志解析继续暂缓，复盘仅处理明文文件。日志文件读取与游戏进程内存访问是不同操作，继续遵守不访问游戏进程内存的要求。[coco 增量](https://github.com/wk321425/coco-ww/compare/4929140...53d6501)
 
@@ -49,12 +52,14 @@ git ls-remote --exit-code https://github.com/wk321425/coco-ww.git refs/heads/mai
 
 ### EchoDesk 中的 coco 功能
 
-- 游戏 4.0 新角色安娜使用单一默认实现，按队友选择主攻或辅助，自动打本支持双模态。绯雪、洛瑟菈、穗穗的更新仅用于加固版。重新识别队伍时，切人冷却期间低置信度的头像暂时保留原角色。[安娜](https://github.com/wk321425/coco-ww/commit/934f26e) · [三人打法](https://github.com/wk321425/coco-ww/commit/422b689) · [绯雪归刃](https://github.com/wk321425/coco-ww/commit/2ac19ea) · [洛瑟菈关闭解放](https://github.com/wk321425/coco-ww/commit/9fb1c85) · [头像复核](https://github.com/wk321425/coco-ww/commit/8cece5d)
+- 悬浮按键框（`src/coco/keybar/`）在战斗时以点击穿透方式于游戏画面上方/下方显示当前角色按键序列与进度条，默认关闭，设置页「Basic Options」与首页自动战斗卡片开关双向同步，借助 `LiveLog` 实时统计普攻段数。[悬浮按键框](https://github.com/wk321425/coco-ww/commit/48aad97)
+- 穗穗、清宵、秧秧·玄翎补放声骸逻辑均置于 `src/coco/characters/` 加固版中（原生版保持官方行为）；`tools/char_fuzz.py` 通过 `FakeTask.__getattr__` 自动委托 `BaseCombatTask` 方法并区分 `FakeTaskGap`。[补放声骸](https://github.com/wk321425/coco-ww/commit/d0f6081) · [穗穗测试](https://github.com/wk321425/coco-ww/commit/6fd74d9) · [压测自动委托](https://github.com/wk321425/coco-ww/commit/f421acb)
+- 游戏 4.0 新角色安娜原生版采用官方热熔副C手法（`src/char/Anna.py`），coco 双模态版（按队友切换主攻/辅助）位于 `src/coco/characters/anna.py` 供「角色默认代码」切换（默认原生版），头像统一采用官方 `char_anna` 模板，自动打本支持双模态。绯雪、洛瑟菈、穗穗的更新仅用于加固版。重新识别队伍时，切人冷却期间低置信度的头像暂时保留原角色。[安娜](https://github.com/wk321425/coco-ww/commit/934f26e) · [三人打法](https://github.com/wk321425/coco-ww/commit/422b689) · [绯雪归刃](https://github.com/wk321425/coco-ww/commit/2ac19ea) · [洛瑟菈关闭解放](https://github.com/wk321425/coco-ww/commit/9fb1c85) · [头像复核](https://github.com/wk321425/coco-ww/commit/8cece5d)
 - 刷四费声骸支持沙多里斯、刻托和波莱莫斯，优先点击图鉴滚动条，旧序号按原列表迁移。队伍内置代码通过本地历史摘要识别旧副本，保存手改成员时保留其他成员的导入代码。[图鉴](https://github.com/wk321425/coco-ww/commit/473fe9d) · [内置副本](https://github.com/wk321425/coco-ww/commit/c543d1b)
 - 海墟按信物剩余次数、伤害构成、海域特性和怪物抗性配队，支持上下半场寻路及失败重试。深塔、矩阵、海墟共用开战确认和倒地记录。复盘按 EchoDesk 的录制格式处理跨局收尾与缩放拖动。[海墟配队](https://github.com/wk321425/coco-ww/commit/4300d9b) · [寻路与重试](https://github.com/wk321425/coco-ww/commit/448523b) · [逐怪抗性](https://github.com/wk321425/coco-ww/commit/924f9ac) · [打本、队伍与复盘修复](https://github.com/wk321425/coco-ww/commit/801698b)
 
 - 「自动打本」增加全自动分析、按怪物词条和增幅卡估分、进阶轴重打与普通轴保底、总分达到目标停止、深塔抗性与疲劳配队。沿用本地队伍存档和任务级代码覆盖。[分析与战斗修复](https://github.com/wk321425/coco-ww/commit/385f5b4) · [模态与共鸣链](https://github.com/wk321425/coco-ww/commit/eb34e61) · [深塔](https://github.com/wk321425/coco-ww/commit/18169ee) · [期望重打](https://github.com/wk321425/coco-ww/commit/9b0c345) · [起手位](https://github.com/wk321425/coco-ww/commit/a526b9f) · [重开](https://github.com/wk321425/coco-ww/commit/ad6f8d7) · [目标分](https://github.com/wk321425/coco-ww/commit/00fd52d) · [怪物词条](https://github.com/wk321425/coco-ww/commit/4adc89d) · [进阶轴保底](https://github.com/wk321425/coco-ww/commit/a7bccda)
-- 队伍导出与工坊支持结构化详情，跑轴记录从明文 Client.log 选取本局事件写入录制目录下的 events.game.json，跳过无法识别的格式。[队伍详情](https://github.com/wk321425/coco-ww/commit/0b43196) · [日志复盘](https://github.com/wk321425/coco-ww/commit/b318ed5)
+- 队伍导出与工坊支持结构化详情，跑轴记录与悬浮按键框支持只读解析明文与客户端 XOR 混淆的 `Client.log`（绝不读取进程内存、不留存敏感原文），复盘将本局事件写入录制目录下的 `events.game.json`。[队伍详情](https://github.com/wk321425/coco-ww/commit/0b43196) · [日志复盘](https://github.com/wk321425/coco-ww/commit/b318ed5) · [实时日志](https://github.com/wk321425/coco-ww/commit/48aad97)
 
 - 「角色默认代码」可以逐个角色选择 EchoDesk 原生版或 coco 加固版。先按完整阵容匹配本地队伍代码，再找角色默认版本。独立角色实现和源提交、日期放在 `src/coco/characters/`。原生版日期优先从当前 Git 历史读取，加固版日期对应移植的源文件提交。[原生角色加固](https://github.com/wk321425/coco-ww/commit/0025424)
 - 「角色代码」中的同队存档放在 `configs/custom_team_variants/`。工坊可在后台按当前阵容批量拉取，用户切换存档时才应用代码。[同队多版本](https://github.com/wk321425/coco-ww/commit/a50d6ff) · [角色排列](https://github.com/wk321425/coco-ww/commit/ef403ca)
