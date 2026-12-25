@@ -16,7 +16,7 @@ from src.coco.combat_timing import (check_rotation, forget_held_input, release_p
                                     remember_held_input, set_direct_mouse_release)
 from src.coco.concerto import con_colors, con_hud_visible, measure_con_arc
 from src.combat.CombatCheck import CombatCheck
-from src.combat.frame_vote import can_sample_next_frame, confirm_state
+from src.combat.frame_vote import can_sample_next_frame
 from src.task.BaseWWTask import isolate_white_text_to_black, isolate_dim_text_to_black, binarize_for_matching
 
 logger = Logger.get_logger(__name__)
@@ -1401,12 +1401,12 @@ class BaseCombatTask(CombatCheck):
         return self.calculate_color_percentage(white_color, self.get_box_by_name('box_resonance'))
 
     def is_con_full(self):
-        """检查当前角色的协奏值是否已满（满值需连续 2 帧确认，避免单帧同色特效误判）。
+        """检查当前角色的协奏值是否已满。
 
         Returns:
             bool: 如果协奏值已满则返回 True, 否则 False。
         """
-        return confirm_state(self, lambda: self.get_current_con() == 1, target=True, frames=2)
+        return self.get_current_con() == 1
 
     def _ensure_ring_index(self):
         """确保当前角色协奏值环的颜色索引已识别。

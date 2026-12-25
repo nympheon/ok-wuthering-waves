@@ -111,8 +111,7 @@ class CombatCheck(BaseWWTask):
     def check_f_break(self):
         if self.can_break:
             return True
-        if confirm_state(self, lambda: bool(self.find_one(Labels.f_break_full, threshold=0.92)),
-                         target=True, frames=2):
+        if self.find_one(Labels.f_break_full, threshold=0.92):
             self.logger.debug('检测到完整的 F 键破韧提示（f_break_full）')
             self.can_break = True
             return True

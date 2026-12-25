@@ -100,10 +100,16 @@ class TestFrameVote(unittest.TestCase):
         self.assertEqual(prompt_driver.next_calls, 1)
 
     def test_check_f_break_accepts_two_consecutive_frames(self):
-        task, full_driver, _ = self._make_f_break_task([True, True], [False, False])
+        task, _, prompt_driver = self._make_f_break_task([False, False], [True, True])
         self.assertTrue(task.check_f_break())
         self.assertTrue(task.can_break)
-        self.assertEqual(full_driver.next_calls, 1)
+        self.assertEqual(prompt_driver.next_calls, 1)
+
+    def test_check_f_break_full_accepts_single_frame(self):
+        task, full_driver, _ = self._make_f_break_task([True, False], [False, False])
+        self.assertTrue(task.check_f_break())
+        self.assertTrue(task.can_break)
+        self.assertEqual(full_driver.next_calls, 0)
 
     def _make_combat_check_task(self, target_frames, health_frames):
         target_driver = _FrameDriver(target_frames)
@@ -154,19 +160,13 @@ class TestFrameVote(unittest.TestCase):
         self.assertTrue(task.do_check_in_combat(False))
         self.assertEqual(calls, [(True, 30, True)])
 
-    def test_is_con_full_rejects_single_frame_edge_spike_and_accepts_two_frames(self):
-        spike = _FrameDriver([1.0, 0.92])
+    def test_is_con_full_uses_single_frame_read(self):
+        full = _FrameDriver([1.0, 0.92])
         task = AutoCombatTask.__new__(AutoCombatTask)
-        task.next_frame = spike.next_frame
-        task.get_current_con = spike.current
-        self.assertFalse(task.is_con_full())
-        self.assertEqual(spike.next_calls, 1)
-
-        steady = _FrameDriver([1.0, 1.0])
-        task.next_frame = steady.next_frame
-        task.get_current_con = steady.current
+        task.next_frame = full.next_frame
+        task.get_current_con = full.current
         self.assertTrue(task.is_con_full())
-        self.assertEqual(steady.next_calls, 1)
+        self.assertEqual(full.next_calls, 0)
 
         low = _FrameDriver([0.85, 1.0])
         task.next_frame = low.next_frame
