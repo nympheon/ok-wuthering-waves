@@ -194,6 +194,7 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
                     self.manage_boss_interactions()
                 else:
                     self.is_revived = False
+                missed_overworld_restart = False
                 if self._just_entered_boss_realm:
                     self._just_entered_boss_realm = False
                 elif not self.in_combat():
@@ -209,12 +210,12 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
                             self.log_info(self.tr('not in combat try click restart'))
                             if self.walk_to_treasure_and_restart():
                                 self.handle_boss_restart_after_treasure()
-                            else:
-                                self.scroll_and_click_buttons()
+                            elif not self.scroll_and_click_buttons():
+                                missed_overworld_restart = True
 
                 count += 1
                 self.log_info(self.tr('start wait in combat'))
-                if not self._in_realm and not self._has_treasure and not self.in_combat():
+                if not self._in_realm and (not self._has_treasure or missed_overworld_restart) and not self.in_combat():
                     self.go_to_boss_minimap()
                     self.execute_treasure_hunt()
 
@@ -749,16 +750,19 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
     def scroll_and_click_buttons(self):
         self.sleep(0.2)
         start = time.time()
+        interacted = False
         if self._has_treasure and not self.find_f_with_text():
             self.scroll_relative(0.5, 0.5, 1)
             self.sleep(0.2)
         while self.find_f_with_text() and not self.in_combat() and time.time() - start < 5:
+            interacted = True
             self.log_info(self.tr('scroll_and_click_buttons'))
             self.scroll_relative(0.5, 0.5, 1)
             self.sleep(0.2)
             self.send_key('f')
             if self.handle_claim_button():
                 self._has_treasure = True
+        return interacted
 
     def walk_to_treasure_and_restart(self):
         if self.find_treasure_icon():

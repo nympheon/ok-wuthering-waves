@@ -159,3 +159,62 @@ class TestExplorerRestart(RestartFixture):
         self.task.click.assert_not_called()
         self.task.run_until.assert_called_once()
         self.task.go_to_boss_minimap.assert_not_called()
+
+
+class TestOverworldRestartFallback(unittest.TestCase):
+    def _make_overworld_task(self, repeat_count):
+        task = object.__new__(FarmEchoTask)
+        task.config = {'Boss': 'Other', 'Repeat Farm Count': repeat_count, 'Teleport to Boss': 'No', 'Combat Wait Time': 0}
+        task.tr = str
+        task.log_info = Mock()
+        task.log_debug = Mock()
+        task.log_error = Mock()
+        task.in_realm = Mock(return_value=False)
+        task.in_world = Mock(return_value=True)
+        task.in_combat = Mock(return_value=False)
+        task.find_treasure_icon = Mock(return_value=None)
+        task.find_f_with_text = Mock(return_value=None)
+        task.wait_until = Mock(return_value=False)
+        task.sleep = Mock()
+        task.scroll_relative = Mock()
+        task.send_key = Mock()
+        task.handle_claim_button = Mock(return_value=False)
+        task.check_boss_name = Mock()
+        task.combat_once = Mock()
+        task.collect_echo_after_combat = Mock()
+        task.go_to_boss_minimap = Mock()
+        task.execute_treasure_hunt = Mock()
+        task._just_entered_boss_realm = False
+        return task
+
+    def test_falls_back_to_minimap_when_treasure_and_f_missing_after_prior_treasure(self):
+        task = self._make_overworld_task(repeat_count=2)
+        task.walk_to_treasure_and_restart = Mock(side_effect=[True, None])
+
+        task.do_run()
+
+        self.assertTrue(task._has_treasure)
+        task.go_to_boss_minimap.assert_called_once_with()
+        task.execute_treasure_hunt.assert_called_once_with()
+
+    def test_skips_minimap_when_treasure_restart_succeeds(self):
+        task = self._make_overworld_task(repeat_count=2)
+        task.walk_to_treasure_and_restart = Mock(return_value=True)
+
+        task.do_run()
+
+        self.assertTrue(task._has_treasure)
+        task.go_to_boss_minimap.assert_not_called()
+        task.execute_treasure_hunt.assert_not_called()
+
+    def test_skips_minimap_when_scroll_and_click_finds_f(self):
+        task = self._make_overworld_task(repeat_count=2)
+        task.walk_to_treasure_and_restart = Mock(side_effect=[True, None])
+        task.find_f_with_text = Mock(side_effect=[False, False, True, True, False])
+
+        task.do_run()
+
+        self.assertTrue(task._has_treasure)
+        task.go_to_boss_minimap.assert_not_called()
+        task.execute_treasure_hunt.assert_not_called()
+        task.send_key.assert_called_once_with('f')
