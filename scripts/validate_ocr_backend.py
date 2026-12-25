@@ -1,4 +1,4 @@
-"""Check actual OCR startup and CPU recovery using saved images, without a game."""
+"""Check actual CPU E-Core dynamic-input OCR startup and ANY_CORE fallback using saved images."""
 
 import json
 import logging
@@ -56,7 +56,7 @@ def load_cases():
     return cases
 
 
-def startup(expected, capture):
+def startup(capture):
     capture.messages.clear()
     executor = TaskExecutor(SimpleNamespace(), exit_event=threading.Event(),
                             global_config=SimpleNamespace(get_config=lambda name: {}),
@@ -66,13 +66,14 @@ def startup(expected, capture):
     assert not executor._ocr_init_thread.is_alive(), 'OCR startup did not finish'
     assert 'default' in executor._ocr_lib, 'OCR startup failed; see preceding logs'
     engine = executor.ocr_lib()
-    assert engine.device == expected, engine.device
+    assert engine.device == 'CPU', engine.device
     for component in [engine.text_detector, engine.text_recognizer]:
         actual = component.session.get_property('EXECUTION_DEVICES')
         actual = [actual] if isinstance(actual, str) else list(actual)
-        assert actual == [expected], actual
+        assert actual == ['CPU'], actual
         assert component.session.inputs[0].partial_shape.is_dynamic
         assert component.force_shape is None
+        assert component.cpu_cache_capacity == ocr.CPU_RUNTIME_CACHE_CAPACITY
     summaries = [message for message in capture.messages if 'OCR 后端已就绪' in message]
     assert len(summaries) == 1, summaries
     return engine, summaries[0]
@@ -101,30 +102,45 @@ def main():
     logger.addHandler(capture)
     try:
         report, cases = {}, load_cases()
-        selected, selected_name = ocr.select_intel_igpu(ocr.ov.Core())
-        engine, summary = startup(selected, capture)
-        assert 'intel' in selected_name.casefold()
-        report['normal_startup'] = dict(device=engine.device, summary=summary, cases=check_images(engine, cases))
-        assert engine.device == selected, engine.fallback_reason
+        engine, summary = startup(capture)
+        report['normal_startup'] = dict(
+            device=engine.device,
+            device_name=engine.device_name,
+            scheduling_mode=engine.scheduling_mode,
+            threads=engine.threads,
+            cache_capacity=engine.cpu_cache_capacity,
+            summary=summary,
+            cases=check_images(engine, cases),
+        )
 
-        # Only inject the GPU error. Recovery compiles and runs real CPU models.
-        with patch.object(engine.text_detector, '_run_openvino_async', side_effect=RuntimeError('validation: GPU device lost')):
-            runtime_cases = check_images(engine, cases)
-        assert engine.device == 'CPU'
-        assert sum('OCR 后端已就绪' in message for message in capture.messages) == 1
-        assert sum('OCR 后端已切换至 CPU' in message for message in capture.messages) == 1
-        report['runtime_gpu_failure'] = dict(device=engine.device, reason=engine.fallback_reason, cases=runtime_cases)
+        # Simulate a non-hybrid CPU where ECORE_ONLY is unsupported.
+        base_core = ocr.ov.Core
 
-        with patch('src.ocr.select_intel_igpu', side_effect=RuntimeError('validation: integrated adapter unavailable')):
-            fallback, summary = startup('CPU', capture)
-        report['gpu_unavailable_startup'] = dict(device=fallback.device, summary=summary, cases=check_images(fallback, cases))
+        class NoEcoreCore(base_core):
+            def compile_model(self, model, device, options=None):
+                if isinstance(options, dict) and 'SCHEDULING_CORE_TYPE' in options:
+                    raise RuntimeError('validation: ECORE_ONLY unsupported on non-hybrid CPU')
+                return super().compile_model(model, device, options)
+
+        with patch.object(ocr.ov, 'Core', NoEcoreCore):
+            fallback, fb_summary = startup(capture)
+        assert fallback.scheduling_mode == 'ANY_CORE', fallback.scheduling_mode
+        report['any_core_fallback'] = dict(
+            device=fallback.device,
+            device_name=fallback.device_name,
+            scheduling_mode=fallback.scheduling_mode,
+            threads=fallback.threads,
+            cache_capacity=fallback.cpu_cache_capacity,
+            summary=fb_summary,
+            cases=check_images(fallback, cases),
+        )
 
         output = ROOT / 'cache' / 'ocr-validation' / 'installed-backend-validation.json'
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-        print('通过：Intel 核显使用动态输入的检测和识别模型，仅输出一条启动摘要，命中 31/31 项。')
-        print('通过：模拟 GPU 设备丢失后，使用 CPU 模型恢复识别，命中 31/31 项，仅输出一条切换日志。')
-        print('通过：核显不可用时，启动时回退至 CPU 并记录原因，命中 31/31 项。')
+        print(f'通过：CPU ({engine.device_name}) 使用 {engine.scheduling_mode} ({engine.threads} 线程) '
+              f'动态输入 FP32 模型（形状缓存 {engine.cpu_cache_capacity}），仅输出一条启动摘要，命中 31/31 项。')
+        print('通过：非混合架构 CPU 回退至 ANY_CORE 正常执行，命中 31/31 项。')
         print(f'验证结果已写入 {output}')
     finally:
         logger.removeHandler(capture)

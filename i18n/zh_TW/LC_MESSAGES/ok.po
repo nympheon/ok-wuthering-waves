@@ -3272,11 +3272,11 @@ msgstr "目前隊伍與執行狀態"
 msgid "OCR: Initializing"
 msgstr "OCR：初始化中"
 
-msgid "OCR: Intel iGPU"
-msgstr "OCR：Intel 核顯"
+msgid "OCR: CPU (E-Core)"
+msgstr "OCR：CPU（能效核）"
 
-msgid "OCR: CPU (Fallback)"
-msgstr "OCR：CPU（回退）"
+msgid "OCR: CPU"
+msgstr "OCR：CPU"
 
 msgid "Team Code"
 msgstr "隊伍代碼"

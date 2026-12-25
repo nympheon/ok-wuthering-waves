@@ -220,12 +220,14 @@ class HomeTab(CustomTab):
         if not info['ready']:
             self.ocr_status.setText(self.tr('OCR: Initializing'))
             self.ocr_status.setToolTip('')
-        elif info['is_fallback']:
-            self.ocr_status.setText(self.tr('OCR: CPU (Fallback)'))
-            self.ocr_status.setToolTip(f"{info['device_name']}\n{info['fallback_reason']}")
+        elif info['scheduling_mode'] == 'ECORE_ONLY':
+            self.ocr_status.setText(self.tr('OCR: CPU (E-Core)'))
+            threads = f" · {info['threads']} 线程" if info['threads'] else ''
+            self.ocr_status.setToolTip(f"{info['device_name']} · E-Core{threads}")
         else:
-            self.ocr_status.setText(self.tr('OCR: Intel iGPU'))
-            self.ocr_status.setToolTip(f"{info['device']} · {info['device_name']}")
+            self.ocr_status.setText(self.tr('OCR: CPU'))
+            threads = f" · {info['threads']} 线程" if info['threads'] else ''
+            self.ocr_status.setToolTip(f"{info['device_name']}{threads}")
 
     def _show_daily(self, task, window, executor):
         self.daily_button.setEnabled(task is not None and window is not None)

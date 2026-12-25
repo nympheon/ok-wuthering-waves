@@ -2,11 +2,11 @@
 
 - 不需要 TDD 开发，避免过度防御与过度设计。
 
-## 保留 EchoDesk 的 Intel 核显 OCR
+## 保留 EchoDesk 的 CPU E-Core 动态输入 OCR
 
-- 同步任何上游时保留完整版 `openvino`，禁止换成缺少 Intel GPU 插件的 `openvino-minimal`，也不要同时安装两者。2026-12-23 已选用完整版 `2026.5.1`。升级时选用兼容项目 Python 和 Windows x64 的最新稳定版，并同步锁定 `pyproject.toml`、`requirements.txt`、`requirements-dev.txt`。
-- 核对 `.github/scripts/install_dependencies.py` 的迁移方向。两种发行包共用导入目录，已有精简版时先卸载它再安装完整版。保留 `src/ocr.py` 按设备类型和名称选择 Intel 核显的逻辑，检测与识别均使用动态输入，核显不可用时回退 CPU，不使用独显或 NPU。
-- 更新 OCR 依赖、安装脚本或后端后，用项目虚拟环境运行 `python -X utf8 scripts/validate_ocr_backend.py`。核实检测和识别模型都在真实 Intel 核显上执行并通过样图检查，再验证启动和运行中的 CPU 回退。无核显的环境须注明实机验证缺口，不能只凭模拟测试或 CPU 自检判定核显正常。
+- 同步任何上游时保留官方完整版 `openvino`，不要换成 `openvino-minimal`，也不要同时安装两者。2026-12-23 已选用完整版 `2026.5.1`。升级时选用兼容项目 Python 和 Windows x64 的最新稳定版，并同步锁定 `pyproject.toml`、`requirements.txt`、`requirements-dev.txt`。
+- 核对 `.github/scripts/install_dependencies.py` 的迁移方向。两种发行包共用导入目录，已有精简版时先卸载它再安装完整版。2026-12-26 起 `src/ocr.py` 已改用 OpenVINO `CPU` 动态输入（FP32，混合架构优先 `SCHEDULING_CORE_TYPE=ECORE_ONLY`、非混合架构自动回退 `ANY_CORE`，`CPU_RUNTIME_CACHE_CAPACITY=64`），不再使用核显、独显、NPU 或磁盘 `.cl_cache`。
+- 更新 OCR 依赖、安装脚本或后端后，用项目虚拟环境运行 `python -X utf8 scripts/validate_ocr_backend.py`。核实检测和识别模型都在真实 CPU 上以动态输入执行、在混合架构上命中 `ECORE_ONLY` 并通过全部样图检查，同时验证非混合架构的 `ANY_CORE` 回退路径。
 - EchoDesk 已于 2026-12-26 全链路移除冗余的旧版声骸 YOLO 模块（`OpenVinoYolo8Detect.py`、`OnnxYolo8Detect.py`、`nms.py`、`assets/echo_model/echo.onnx` 及 `BaseWWTask` / `FarmEchoTask` / `NightmareNestTask` / `CultivationTask` / `FarmMapTask` 中的 YOLO 调用）；同步上游时不要再把声骸 YOLO 代码或权重带回。
 
 ## 检查两个上游
