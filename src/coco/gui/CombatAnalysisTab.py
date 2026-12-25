@@ -19,8 +19,10 @@ class CombatAnalysisTab(CustomTab):
         return 'Combat Analysis'
 
     def __init__(self):
-        super().__init__()
         self._executor = None
+        self.dashboard = None
+        self.replay = None
+        super().__init__()
         self.sub_tabs = TabStrip('underline')
         self.sub_tabs.add_tab(TAB_LIVE, self.tr('Live Dashboard'))
         self.sub_tabs.add_tab(TAB_REPLAY, self.tr('Combat Replay'))
@@ -29,7 +31,7 @@ class CombatAnalysisTab(CustomTab):
 
         self.stack = QStackedWidget(self)
         self.dashboard = DashboardTab()
-        self.replay = None
+        self.dashboard.executor = self._executor
         self._replay_placeholder = QWidget(self.stack)
         self._replay_layout = QVBoxLayout(self._replay_placeholder)
         self._replay_layout.setContentsMargins(0, 0, 0, 0)
@@ -46,8 +48,9 @@ class CombatAnalysisTab(CustomTab):
     @executor.setter
     def executor(self, value):
         self._executor = value
-        self.dashboard.executor = value
-        if self.replay is not None:
+        if getattr(self, 'dashboard', None) is not None:
+            self.dashboard.executor = value
+        if getattr(self, 'replay', None) is not None:
             self.replay.executor = value
 
     def _ensure_replay(self):
