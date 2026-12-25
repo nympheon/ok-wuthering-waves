@@ -11,12 +11,7 @@ from onnxocr.predict_base import PredictBase
 from onnxocr.predict_det import TextDetector
 from onnxocr.predict_rec import TextRecognizer
 
-from src.coco.thread_priority import set_background_thread_priority
-
-CL_CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024  # 2.0 GiB
-CL_CACHE_TARGET_BYTES = int(1.2 * 1024 * 1024 * 1024)  # 1.2 GiB
 _last_backend = None
-_prune_started = False
 _ov_lock = threading.Lock()
 
 
@@ -83,61 +78,30 @@ def ocr_cache_stats(cache_dir=None):
     return {'files': files, 'bytes': total, 'cl_files': cl_files, 'cl_bytes': cl_bytes}
 
 
-def prune_cl_cache(cache_dir=None, *, max_bytes=CL_CACHE_MAX_BYTES, target_bytes=CL_CACHE_TARGET_BYTES, logger=None):
-    """Trim oldest .cl_cache kernel files once above max_bytes; never touch .blob model caches."""
+def clear_cl_cache(cache_dir=None, *, logger=None):
+    """Manually remove OpenCL .cl_cache files while preserving .blob model caches."""
     folder = Path(cache_dir) if cache_dir is not None else ocr_cache_dir()
-    if not folder.is_dir() or max_bytes <= 0:
-        return {'removed': 0, 'freed_bytes': 0, 'remaining_bytes': 0}
-    entries = []
-    total = 0
-    try:
-        with os.scandir(folder) as it:
-            for entry in it:
-                if not entry.name.endswith('.cl_cache') or not entry.is_file():
-                    continue
-                try:
-                    st = entry.stat()
-                except OSError:
-                    continue
-                total += st.st_size
-                entries.append((st.st_mtime_ns, st.st_size, entry.path))
-    except OSError:
-        return {'removed': 0, 'freed_bytes': 0, 'remaining_bytes': 0}
-
-    if total <= max_bytes:
-        return {'removed': 0, 'freed_bytes': 0, 'remaining_bytes': total}
-
-    target = min(max(0, target_bytes), max_bytes)
-    entries.sort(key=lambda item: item[0])
+    if not folder.is_dir():
+        return {'removed': 0, 'freed_bytes': 0, 'failed': 0}
     removed = 0
     freed = 0
-    for _mtime, size, path in entries:
-        if total <= target:
-            break
+    failed = 0
+    try:
+        with os.scandir(folder) as it:
+            targets = [(entry.path, entry.stat().st_size) for entry in it
+                       if entry.name.endswith('.cl_cache') and entry.is_file()]
+    except OSError:
+        return {'removed': 0, 'freed_bytes': 0, 'failed': 0}
+    for path, size in targets:
         try:
             os.unlink(path)
+            removed += 1
+            freed += size
         except OSError:
-            continue
-        total -= size
-        freed += size
-        removed += 1
+            failed += 1
     if removed and logger is not None:
-        logger.info(f'已回收 {removed} 个旧 OpenVINO .cl_cache（释放 {freed / (1024 * 1024):.1f} MB，'
-                    f'剩余 {total / (1024 * 1024):.1f} MB）')
-    return {'removed': removed, 'freed_bytes': freed, 'remaining_bytes': total}
-
-
-def _schedule_cl_cache_prune(cache_dir, logger=None):
-    global _prune_started
-    if _prune_started:
-        return
-    _prune_started = True
-
-    def worker():
-        set_background_thread_priority()
-        prune_cl_cache(cache_dir, logger=logger)
-
-    threading.Thread(target=worker, name='OcrCachePrune', daemon=True).start()
+        logger.info(f'已手动清理 {removed} 个 OpenVINO .cl_cache（释放 {freed / (1024 * 1024):.1f} MB）')
+    return {'removed': removed, 'freed_bytes': freed, 'failed': failed}
 
 
 def get_ocr_backend_status():
@@ -261,7 +225,6 @@ class IntelGpuOCR(ONNXPaddleOcr):
             device, name = select_intel_igpu(self._core)
             self._load_models(device, name)
             self._smoke_test()
-            _schedule_cl_cache_prune(cache, logger=getattr(self, 'logger', None))
         except RuntimeError as error:
             self.fallback_reason = ' '.join(str(error).split())
             self._load_cpu()

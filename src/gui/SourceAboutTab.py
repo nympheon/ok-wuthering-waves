@@ -2,8 +2,9 @@
 
 from importlib import import_module
 from pathlib import Path
+import threading
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 
@@ -17,17 +18,21 @@ from ok.ui.qt.kit.switch import Switch
 from ok.ui.qt.kit.theme import theme
 from ok.util.config import Config
 
+from src.coco.thread_priority import set_background_thread_priority
 from src.identity import DISPLAY_NAME
-from src.ocr import get_ocr_backend_status, ocr_cache_stats
+from src.ocr import clear_cl_cache, get_ocr_backend_status, ocr_cache_stats
 from src.user_data_transfer import default_export_path, export_config, import_config, inspect_archive
 
 
 class SourceAboutTab(QWidget):
     update_card = None
+    _ocr_cache_cleared = Signal(dict)
 
     def __init__(self, config, exit_event=None, parent=None):
         super().__init__(parent)
         self._config = config or {}
+        self._clearing_ocr_cache = False
+        self._ocr_cache_cleared.connect(self._on_ocr_cache_cleared)
         theme.install(self)
 
         outer = QVBoxLayout(self)
@@ -73,6 +78,9 @@ class SourceAboutTab(QWidget):
         runtime_layout.setSpacing(8)
         runtime_header = QHBoxLayout()
         runtime_header.addWidget(Label('OCR 与缓存状态', 'subtitle', runtime_card), 1)
+        self.clear_ocr_cache_button = Button('清理 OCR 缓存', 'trash', size='small', parent=runtime_card)
+        self.clear_ocr_cache_button.clicked.connect(self._clear_ocr_cache)
+        runtime_header.addWidget(self.clear_ocr_cache_button)
         refresh_btn = Button('刷新', 'refresh', size='small', parent=runtime_card)
         refresh_btn.clicked.connect(self._refresh_runtime_info)
         runtime_header.addWidget(refresh_btn)
@@ -129,8 +137,54 @@ class SourceAboutTab(QWidget):
         cl_mb = stats['cl_bytes'] / (1024 * 1024)
         total_mb = stats['bytes'] / (1024 * 1024)
         cache_line = (f"OpenVINO 缓存：{total_mb:.1f} MB（共 {stats['files']} 个文件，"
-                      f"其中 .cl_cache {cl_mb:.1f} MB / {stats['cl_files']} 个，超 2 GB 自动裁至 1.2 GB）")
+                      f"其中 .cl_cache {cl_mb:.1f} MB / {stats['cl_files']} 个；仅手动清理）")
         self.runtime_info.setText(f'{ocr_line}\n{cache_line}')
+        self.clear_ocr_cache_button.setEnabled((not self._clearing_ocr_cache) and stats['cl_files'] > 0)
+
+    def _clear_ocr_cache(self):
+        if self._clearing_ocr_cache:
+            return
+        stats = ocr_cache_stats()
+        if stats['cl_files'] <= 0:
+            show_toast(self.window(), '当前没有可清理的 .cl_cache 文件。', title='OCR 缓存', tone='info')
+            self._refresh_runtime_info()
+            return
+        cl_mb = stats['cl_bytes'] / (1024 * 1024)
+        message = (
+            f"将删除 {stats['cl_files']} 个 OpenCL 内核缓存文件（约 {cl_mb:.1f} MB），保留 .blob 模型缓存。\n\n"
+            '清理不会影响识别准确率，仅在下次首次遇到各宽度文本时重新编译一次；适合在更新 Intel 核显驱动或缓存长期积压后使用。'
+        )
+        dialog = Dialog(self.window(), '确认清理 OCR 缓存', message, ok_text='确认清理', width=500)
+        try:
+            if not dialog.exec():
+                return
+        finally:
+            dialog.deleteLater()
+        self._clearing_ocr_cache = True
+        self.clear_ocr_cache_button.setEnabled(False)
+        self.clear_ocr_cache_button.setText('清理中…')
+
+        def worker():
+            set_background_thread_priority()
+            result = clear_cl_cache()
+            self._ocr_cache_cleared.emit(result)
+
+        threading.Thread(target=worker, name='ClearOcrCache', daemon=True).start()
+
+    def _on_ocr_cache_cleared(self, result):
+        self._clearing_ocr_cache = False
+        self.clear_ocr_cache_button.setText('清理 OCR 缓存')
+        self._refresh_runtime_info()
+        removed = result.get('removed', 0)
+        freed_mb = result.get('freed_bytes', 0) / (1024 * 1024)
+        failed = result.get('failed', 0)
+        note = f'（{failed} 个文件正被占用已跳过）' if failed else ''
+        show_toast(
+            self.window(),
+            f'已清理 {removed} 个 .cl_cache 文件，释放 {freed_mb:.1f} MB{note}。',
+            title='OCR 缓存已清理',
+            tone='success' if not failed else 'warning',
+        )
 
     @staticmethod
     def _open_local_dir(path: Path):

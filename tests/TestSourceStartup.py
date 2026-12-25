@@ -30,6 +30,7 @@ class TestSourceStartup(unittest.TestCase):
                 self.assertIsInstance(page, SourceAboutTab)
                 self.assertIsNone(page.update_card)
                 self.assertIsNone(page.choose_update_source())
+                self.assertIsNotNone(page.clear_ocr_cache_button)
                 self.assertIsNotNone(page.export_button)
                 self.assertIsNotNone(page.import_button)
                 self.assertEqual(self.app.applicationName(), 'EchoDesk')

@@ -193,6 +193,23 @@ class TestOCRBackend(unittest.TestCase):
         self.assertIsInstance(engine, ocr.IntelGpuOCR)
         self.assertEqual(engine.device, 'GPU.1')
 
+    def test_clear_cl_cache_removes_only_cl_cache_and_keeps_blob(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            blob = root / 'model.blob'
+            cl1 = root / 'k1.cl_cache'
+            cl2 = root / 'k2.cl_cache'
+            blob.write_bytes(b'blob-data')
+            cl1.write_bytes(b'12345')
+            cl2.write_bytes(b'67890')
+            result = ocr.clear_cl_cache(root)
+            self.assertEqual(result, {'removed': 2, 'freed_bytes': 10, 'failed': 0})
+            self.assertTrue(blob.exists())
+            self.assertFalse(cl1.exists())
+            self.assertFalse(cl2.exists())
+
 
 if __name__ == '__main__':
     unittest.main()
