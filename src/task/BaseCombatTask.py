@@ -16,6 +16,7 @@ from src.coco.combat_timing import (check_rotation, forget_held_input, release_p
                                     remember_held_input, set_direct_mouse_release)
 from src.coco.concerto import con_colors, con_hud_visible, measure_con_arc
 from src.combat.CombatCheck import CombatCheck
+from src.combat.frame_vote import can_sample_next_frame, confirm_state
 from src.task.BaseWWTask import isolate_white_text_to_black, isolate_dim_text_to_black, binarize_for_matching
 
 logger = Logger.get_logger(__name__)
@@ -168,6 +169,8 @@ class BaseCombatTask(CombatCheck):
             self.next_frame()
         logger.info(f'发送按键 {key} 后等待动画超时')
 
+    CD_DROP_CONFIRM_THRESHOLD = 1.5
+
     def refresh_cd(self):
         if self.scene.cd_refreshed:
             return
@@ -176,10 +179,13 @@ class BaseCombatTask(CombatCheck):
         if cds is None:
             cds = {}
             self.cds[index] = cds
-        cds['time'] = time.time()
-        cds['resonance'] = 0
-        cds['liberation'] = 0
-        cds['echo'] = 0
+        prev_remaining = {}
+        if prev_time := cds.get('time'):
+            elapsed = self.time_elapsed_accounting_for_freeze(prev_time)
+            for name in ('resonance', 'echo', 'liberation'):
+                prev_remaining[name] = max(0.0, (cds.get(name) or 0) - elapsed)
+        read_at = time.time()
+        new_cds = {'resonance': 0, 'liberation': 0, 'echo': 0}
         cd_x = self._cd_ocr_relative_x
         texts = self._cd_ocr_text(cd_x(0.82), 0.86, cd_x(0.97), 0.93)
         if texts:
@@ -191,7 +197,7 @@ class BaseCombatTask(CombatCheck):
                             if text.x < box.x + box.width and text.x + text.width > box.x]
                 if len(overlaps) == 1:
                     name = overlaps[0]
-                    cds[name] = convert_cd(text)
+                    new_cds[name] = convert_cd(text)
                     resolved.add(name)
                 elif len(overlaps) > 1:
                     ambiguous.update(overlaps)
@@ -199,7 +205,20 @@ class BaseCombatTask(CombatCheck):
             # Read only the affected slots which lack their own number.
             for name in slots:
                 if name in ambiguous and name not in resolved:
-                    cds[name] = self.read_skill_cd(name)
+                    new_cds[name] = self.read_skill_cd(name)
+        dropped = [
+            name for name in ('resonance', 'echo', 'liberation')
+            if prev_remaining.get(name, 0) > self.CD_DROP_CONFIRM_THRESHOLD and new_cds[name] <= 0.2
+        ]
+        if dropped and can_sample_next_frame(self):
+            self.next_frame()
+            read_at = time.time()
+            for name in dropped:
+                rechecked = self.read_skill_cd(name)
+                if rechecked > 0.2:
+                    new_cds[name] = rechecked
+        cds['time'] = read_at
+        cds.update(new_cds)
         self.scene.cd_refreshed = True
         self.log_debug(f'技能冷却信息已刷新：{cds}，距记录时间 {time.time() - cds["time"]} 秒')
 
@@ -1382,12 +1401,12 @@ class BaseCombatTask(CombatCheck):
         return self.calculate_color_percentage(white_color, self.get_box_by_name('box_resonance'))
 
     def is_con_full(self):
-        """检查当前角色的协奏值是否已满。
+        """检查当前角色的协奏值是否已满（满值需连续 2 帧确认，避免单帧同色特效误判）。
 
         Returns:
             bool: 如果协奏值已满则返回 True, 否则 False。
         """
-        return self.get_current_con() == 1
+        return confirm_state(self, lambda: self.get_current_con() == 1, target=True, frames=2)
 
     def _ensure_ring_index(self):
         """确保当前角色协奏值环的颜色索引已识别。

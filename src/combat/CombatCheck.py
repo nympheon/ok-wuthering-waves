@@ -11,6 +11,7 @@ from ok import find_color_rectangles, get_mask_in_color_range, is_pure_black
 from src import text_white_color
 from src.Labels import Labels
 from src.char.Roccia import Roccia
+from src.combat.frame_vote import confirm_state
 from src.task.BaseWWTask import BaseWWTask
 
 logger = Logger.get_logger(__name__)
@@ -100,20 +101,26 @@ class CombatCheck(BaseWWTask):
         self.scene.set_not_in_combat()
         return False
 
+    def _has_f_break_prompt(self):
+        return bool(
+            self.find_one('f_break', box=self.box_of_screen(0.2, 0.2, 0.75,
+                                                            0.8, hcenter=True, vcenter=True), target_height=720)
+            and not self.is_pick_f()
+        )
+
     def check_f_break(self):
         if self.can_break:
             return True
-        if self.find_one(Labels.f_break_full, threshold=0.92):
+        if confirm_state(self, lambda: bool(self.find_one(Labels.f_break_full, threshold=0.92)),
+                         target=True, frames=2):
             self.logger.debug('检测到完整的 F 键破韧提示（f_break_full）')
             self.can_break = True
             return True
         if not self.can_break and not self._in_liberation and time.time() - self.last_break_check_time > 1:
             self.last_break_check_time = time.time()
-            if self.find_one('f_break', box=self.box_of_screen(0.2, 0.2, 0.75,
-                                                               0.8, hcenter=True, vcenter=True), target_height=720):
-                if not self.is_pick_f():
-                    self.can_break = True
-                    return True
+            if confirm_state(self, self._has_f_break_prompt, target=True, frames=2):
+                self.can_break = True
+                return True
 
     def f_break(self):
         if self.can_break or self.check_f_break():
@@ -176,10 +183,10 @@ class CombatCheck(BaseWWTask):
             if not self.on_combat_check():
                 self.log_info(self.tr('on_combat_check failed'))
                 return self.reset_to_false(reason='on_combat_check failed')
-            if self.has_target():
+            if confirm_state(self, self.has_target, target=False, frames=2):
                 self.last_in_realm_not_combat = 0
                 return self.scene.set_in_combat()
-            has_health = self.check_health_bar()
+            has_health = confirm_state(self, self.check_health_bar, target=False, frames=3, min_votes=2)
             if self.is_browser() and self.cloud_health_bar_grace(has_health):
                 # 云游戏: 未锁定但敌人血条仍在(或刚消失不久)即视为战斗中,
                 # 且要先于结束条件判断, 避免技能特效/血条闪烁让声骸识别误判战斗结束
