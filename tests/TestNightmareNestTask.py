@@ -33,7 +33,6 @@ class TestNightmareNestTask(unittest.TestCase):
         task._travel_to_nest_or_skip = Mock(return_value=True)
         task.find_f_with_text = Mock(return_value=False)
         task.walk_find_echo = Mock(return_value=False)
-        task.yolo_find_echo = Mock(return_value=(False, False))
         task.wait_combat = Mock(return_value=True)
         task.combat_once = Mock(return_value=True)
         return task

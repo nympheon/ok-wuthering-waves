@@ -133,8 +133,10 @@ class EchoBoxMixin:
             self.scroll(x, y, -1)
 
     def _echo_box_check_scroll_focus(self):
+        from src.coco.foreground_input import SendInput
+
         interaction = self.executor.interaction
-        if isinstance(interaction, PynputInteraction) and not interaction.clickable():
+        if isinstance(interaction, (PynputInteraction, SendInput)) and not interaction.clickable():
             raise RuntimeError(self.tr('Keep the game in the foreground while scrolling the Bag categories.'))
 
     def is_special_inventory(self):

@@ -57,6 +57,8 @@ def _prune(root, keep_runs, keep_media):
 
 
 def party_snapshot(task):
+    from src.char.CharFactory import describe_char_code_source
+
     members = []
     for char in getattr(task, 'chars', None) or ():
         if char is None:
@@ -64,6 +66,7 @@ def party_snapshot(task):
         name = getattr(char, 'display_name', None) or getattr(char, 'name', None) or type(char).__name__
         members.append({'slot': char.index, 'name': str(name), 'class': type(char).__name__,
                         'role': str(getattr(char, 'char_type', '') or ''),
+                        'code_source': describe_char_code_source(char),
                         'confidence': round(float(getattr(char, 'confidence', 0) or 0), 3)})
     return members
 
@@ -73,14 +76,22 @@ def _team_code_snapshot(task, members):
 
     # Only a loaded team implementation identifies a matched team code. Character defaults
     # and manual-only recordings have no team-code version to report.
-    if len(members) != 3 or not any(is_team_char_class(type(char))
-                                    for char in task.chars if char is not None):
+    team_chars = [char for char in getattr(task, 'chars', None) or ()
+                  if char is not None and is_team_char_class(type(char))]
+    if len(members) != 3 or not team_chars:
         return {}
 
     team = [member['class'] for member in members]
     if len(set(team)) != 3:
         return {}
-    folder = get_custom_team_folder(team)
+    folder = None
+    for char in team_chars:
+        loaded = getattr(type(char), '_echodesk_code_folder', None) or getattr(char, '_echodesk_code_folder', None)
+        if loaded:
+            folder = Path(loaded)
+            break
+    if folder is None:
+        folder = get_custom_team_folder(team)
     try:
         manifest = json.loads((folder / TEAM_MANIFEST_FILE).read_text(encoding='utf-8'))
     except (OSError, UnicodeError, ValueError):
@@ -351,7 +362,7 @@ class Recorder:
             run.worker.start()
             return run
 
-    def stop(self, reason, expected=None):
+    def stop(self, reason, expected=None, *, schedule_game_log=True):
         with self.lock:
             run = self.run
             if run is None or expected is not None and expected is not run:
@@ -359,9 +370,13 @@ class Recorder:
             run.close(reason)
             logger.removeHandler(self.log_tap)
             self.last, self.run = run, None
-            if run.settings.get('game_log'):
+            if schedule_game_log and run.settings.get('game_log'):
                 timer = threading.Timer(gamelog.CAPTURE_DELAY, self._capture_game_events, args=(run,))
                 timer.daemon = True
+                if not hasattr(self, '_game_log_timers'):
+                    self._game_log_timers = []
+                self._game_log_timers = [t for t in self._game_log_timers if t.is_alive()]
+                self._game_log_timers.append(timer)
                 timer.start()
             if getattr(self.executor, '_axis_recording', None) is self:
                 self.executor._axis_recording = None
@@ -401,7 +416,13 @@ class Recorder:
             return run.snapshot() if run is not None else None
 
     def shutdown(self):
-        self.stop('Application closed')
+        self.stop('Application closed', schedule_game_log=False)
+        with self.lock:
+            timers = list(getattr(self, '_game_log_timers', ()))
+            if hasattr(self, '_game_log_timers'):
+                self._game_log_timers.clear()
+        for timer in timers:
+            timer.cancel()
         deadline = monotonic() + 2
         for thread in self.workers:
             thread.join(timeout=max(0.0, deadline - monotonic()))

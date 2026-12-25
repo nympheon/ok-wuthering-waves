@@ -14,7 +14,6 @@ from ok import find_boxes_by_name
 from src.task.task_icons import task_icon
 
 logger = Logger.get_logger(__name__)
-ECHO_END_CONFIRM_TIME = 0.3
 
 
 class RealmRestartError(WaitFailedException):
@@ -23,7 +22,6 @@ class RealmRestartError(WaitFailedException):
 
 class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
     owns_switch_healer_config = True
-    _echo_seen_since = None
     _collecting_echo = False
     TELEPORT_CHOICES = {
         'Weekly Challenge': ('zhange', 'Weekly Boss Name', 'Which Weekly Boss to Teleport'),
@@ -56,7 +54,7 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
             'Use Liberation': 'Do not use Liberation to Save Time',
             'Switch to Healer before and after Combat': 'Better Chance to Keep Character Alive',
         })
-        self.find_echo_method = ['Yolo', 'Run in Circle', 'Walk']
+        self.find_echo_method = ['Walk', 'Run in Circle']
         self.config_type['Teleport to Boss'] = {'type': "drop_down",
                                                 'options': ['No', *self.TELEPORT_CHOICES],
                                                 'sub_configs': {
@@ -74,7 +72,6 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
         self.boss_list = ['Other', 'Hyvatia', 'Fallacy of No Return', 'Sentry Construct', 'Lorelei', 'Lioness of Glory',
                           'Nightmare: Hecate', 'Fenrico', 'Nameless Explorer']
         self.config_type['Boss'] = {'type': "drop_down", 'options': self.boss_list}
-        self.combat_end_condition = self.find_echos
         self.add_exit_after_config()
         self._has_treasure = False
         self._in_realm = False
@@ -122,25 +119,7 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
     def check_health_bar(self):
         if self._collecting_echo:
             return self.has_health_bar() or boss_bar_has_health(self)
-        has_health = super().check_health_bar() or (self._in_combat and boss_bar_has_health(self))
-        if has_health:
-            self._echo_seen_since = None
-        return has_health
-
-    def check_combat_end(self, has_health):
-        if has_health or not self.combat_end_condition():
-            self._echo_seen_since = None
-            return None
-        now = time.monotonic()
-        if self._echo_seen_since is None:
-            self._echo_seen_since = now
-        elif now - self._echo_seen_since >= ECHO_END_CONFIRM_TIME:
-            return self.reset_to_false(reason='end condition reached')
-        return self.scene.set_in_combat()
-
-    def do_reset_to_false(self):
-        self._echo_seen_since = None
-        return super().do_reset_to_false()
+        return super().check_health_bar() or (self._in_combat and boss_bar_has_health(self))
 
     def _unbuffed_non_main_target(self, current_char, candidates):
         # 刷声骸以主C输出为主：奶没带变奏时不去切另一个没增益的奶，直接回主C
@@ -279,11 +258,8 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
                 dropped = True
             else:
                 self.middle_click(after_sleep=0.2)
-                method = self.config.get('Echo Pickup Method', 'Yolo')
-                if method == 'Yolo':
-                    dropped = self.yolo_find_echo(turn=self._in_realm, use_color=False, time_out=self.yolo_time_out,
-                                                  threshold=self.yolo_threshold)[0]
-                elif method == 'Run in Circle':
+                method = self.config.get('Echo Pickup Method', 'Walk')
+                if method == 'Run in Circle':
                     dropped = self.run_in_circle_to_find_echo(circle_count=2)
                 else:
                     dropped = self.walk_find_echo()
@@ -607,8 +583,6 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
     def init_parameters(self):
         self.target_enemy_time_out = 3 if self._in_realm else 1.2
         self.switch_char_time_out = 5 if self._in_realm else 3
-        self.yolo_threshold = 0.25 if self._in_realm else 0.65
-        self.yolo_time_out = 12 if self._in_realm else 4
 
     def go_to_boss_minimap(self, threshold=0.5, time_out=15):
         start_time = time.time()

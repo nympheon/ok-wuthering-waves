@@ -284,9 +284,6 @@ msgstr "4방향 탐색"
 msgid "Walk"
 msgstr "도보 이동"
 
-msgid "Yolo"
-msgstr "Yolo 모델"
-
 msgid "Death Count"
 msgstr "사망 횟수"
 
@@ -1283,10 +1280,6 @@ msgstr "입장용 F 상호작용 안내를 찾을 수 없습니다"
 
 msgid "can not walk to treasure!"
 msgstr "보상 위치로 이동할 수 없습니다!"
-
-#, python-brace-format
-msgid "yolo found echo {echos}"
-msgstr "YOLO가 에코를 감지했습니다: {echos}"
 
 msgid "Close the notice!"
 msgstr "공지를 닫습니다!"

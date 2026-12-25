@@ -28,8 +28,13 @@ from contextlib import contextmanager
 from pathlib import Path
 
 CONFIG_DIRS = ('configs',)
+EXTRA_DATA_DIRS = ('cache/keybar', 'ok_tasks')
+EXTRA_DATA_FILES = ('cache/endgame/matrix_learn.json', 'cache/endgame/last_runs.json')
 LOGIN_DIRS = ('cache/playwright',)
 MANIFEST_NAME = 'userdata-manifest.json'
+_SKIP_DIR_NAMES = frozenset(('__pycache__',))
+_SKIP_SUFFIXES = ('.pyc', '.pyo', '.tmp', '.okww-tmp', '.part')
+_SYNC_CLEAN_PREFIXES = ('configs/custom_teams/', 'configs/custom_team_variants/')
 
 
 @contextmanager
@@ -68,10 +73,37 @@ def _allowed(rel: str, dirs) -> bool:
     return False
 
 
+def _config_root_rel() -> str:
+    try:
+        from ok.util.config import Config
+        folder = Path(str(Config.config_folder or 'configs'))
+        if not folder.is_absolute() and '..' not in folder.parts and folder.parts:
+            return folder.as_posix()
+    except Exception:
+        pass
+    return 'configs'
+
+
+def _should_skip_export_file(rel: Path) -> bool:
+    if any(part in _SKIP_DIR_NAMES for part in rel.parts[:-1]):
+        return True
+    name = rel.name.casefold()
+    return name.endswith(_SKIP_SUFFIXES)
+
+
+def _all_non_login_entries() -> tuple[str, ...]:
+    root = _config_root_rel()
+    entries = [root] if root not in CONFIG_DIRS else []
+    entries.extend(CONFIG_DIRS)
+    entries.extend(EXTRA_DATA_DIRS)
+    entries.extend(EXTRA_DATA_FILES)
+    return tuple(dict.fromkeys(entries))
+
+
 def _validate_dirs(dirs, login_allowed):
     if not isinstance(dirs, list) or not dirs:
         raise ValueError('export manifest has no directory list')
-    allowed = CONFIG_DIRS + (LOGIN_DIRS if login_allowed else ())
+    allowed = _all_non_login_entries() + (LOGIN_DIRS if login_allowed else ())
     for rel in dirs:
         if not isinstance(rel, str) or not _allowed(rel, allowed):
             raise ValueError(f'export manifest contains a disallowed path: {rel!r}')
@@ -95,25 +127,35 @@ def export_config(working: Path, archive_path: Path, *, include_login=False,
         raise ValueError(f'working directory does not exist: {working}')
     archive_path.parent.mkdir(parents=True, exist_ok=True)
 
-    dirs = list(CONFIG_DIRS) + (list(LOGIN_DIRS) if include_login else [])
-    dirs = [rel for rel in dirs if (working / rel).is_dir()]
+    candidates = list(_all_non_login_entries()) + (list(LOGIN_DIRS) if include_login else [])
+    dirs = [rel for rel in candidates if (working / rel).exists()]
     files = 0
     total = 0
+    skipped = []
     for rel in dirs:
         _check_local_path(working, Path(rel))
-        if archive_path.resolve().is_relative_to((working / rel).resolve()):
+        target = working / rel
+        if target.is_dir() and archive_path.resolve().is_relative_to(target.resolve()):
             raise ValueError('choose an export destination outside the data directories')
     with _staged_write(archive_path, '.zip.tmp') as dst:
         with zipfile.ZipFile(dst, 'w', compression=zipfile.ZIP_DEFLATED,
                              compresslevel=6) as zf:
             for rel in dirs:
-                for path in sorted((working / rel).rglob('*')):
+                base = working / rel
+                iter_paths = [base] if base.is_file() else sorted(base.rglob('*'))
+                for path in iter_paths:
                     if not path.is_file() or path.is_symlink():
                         continue
-                    _check_local_path(working, path.relative_to(working))
-                    zf.write(path, path.relative_to(working).as_posix())
-                    files += 1
-                    total += path.stat().st_size
+                    rel_path = path.relative_to(working)
+                    if _should_skip_export_file(rel_path):
+                        continue
+                    _check_local_path(working, rel_path)
+                    try:
+                        zf.write(path, rel_path.as_posix())
+                        files += 1
+                        total += path.stat().st_size
+                    except OSError as exc:
+                        skipped.append(f'{rel_path.as_posix()} (export: {exc.strerror or exc})')
             zf.writestr(MANIFEST_NAME, json.dumps({
                 'version': 2,
                 'created_at': datetime.datetime.now().isoformat(timespec='seconds'),
@@ -122,7 +164,7 @@ def export_config(working: Path, archive_path: Path, *, include_login=False,
             }, ensure_ascii=False, indent=2))
     if progress:
         progress(f'exported {files} files')
-    return {'files': files, 'bytes': total, 'dirs': dirs,
+    return {'files': files, 'bytes': total, 'dirs': dirs, 'skipped': skipped,
             'includes_login': bool(include_login), 'archive': str(archive_path)}
 
 
@@ -227,6 +269,7 @@ def import_config(working: Path, archive_path: Path, *, include_login: bool = Fa
     # only after the write completes, so a mid-write I/O error cannot truncate
     # the original config.
     files = 0
+    restored_rel = set()
     with zipfile.ZipFile(archive_path, 'r') as zf:
         for member in members:
             rel = Path(member.filename)
@@ -239,12 +282,51 @@ def import_config(working: Path, archive_path: Path, *, include_login: bool = Fa
                 with zf.open(member) as src, _staged_write(target, '.okww-tmp') as dst:
                     shutil.copyfileobj(src, dst)
                 files += 1
+                restored_rel.add(rel.as_posix())
             except OSError as exc:
                 skipped.append(f'{member.filename} (restore: {exc.strerror or exc})')
+
+    # Clean stale team/variant files that were backed up when the archive
+    # explicitly restores those subtrees, so deleted teams don't linger.
+    for prefix in _SYNC_CLEAN_PREFIXES:
+        if not any(name.startswith(prefix) for name in restored_rel):
+            continue
+        root = working / prefix.rstrip('/')
+        if not root.is_dir():
+            continue
+        for existing in sorted(root.rglob('*'), reverse=True):
+            if existing.is_file():
+                rel_posix = existing.relative_to(working).as_posix()
+                if rel_posix not in restored_rel and existing.resolve() in backed_up:
+                    try:
+                        existing.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            elif existing.is_dir() and existing != root:
+                try:
+                    existing.rmdir()
+                except OSError:
+                    pass
+
+    _clear_runtime_caches()
     if progress:
         progress(f'imported {files} files')
     return {'files': files, 'backup': str(backup_root), 'dirs': effective_dirs,
             'skipped': skipped}
+
+
+def _clear_runtime_caches():
+    try:
+        from src.coco.characters.defaults import _settings
+        _settings.cache_clear()
+    except Exception:
+        pass
+    try:
+        from src.char.CustomCharLoader import clear_custom_char_cache, clear_team_char_cache
+        clear_custom_char_cache()
+        clear_team_char_cache()
+    except Exception:
+        pass
 
 
 def default_export_path(working: Path) -> Path:
@@ -253,4 +335,4 @@ def default_export_path(working: Path) -> Path:
     desktop = Path.home() / 'Desktop'
     if not desktop.is_dir():
         desktop = Path.home()
-    return desktop / f'okww-config-{stamp}.zip'
+    return desktop / f'echodesk-config-{stamp}.zip'

@@ -260,6 +260,8 @@ class KeyFlow:
         self._swap = None      # 日志里最近一次换人: (时刻, 实体号)
         self._t = 0.0
         self._shown = None
+        self._dirty = False
+        self._again_until = None
         self._choices = []
         self._flow = self._times = ()
         self._at = 0
@@ -296,17 +298,23 @@ class KeyFlow:
             if event.get('on') in self.team:
                 self._choose(event['on'])
                 self.turns.append(Turn(event['on'], 0.0))
+        self._dirty = True
         return self._update()
 
     def tick(self, t):
         """按住的键到点了变成长按; 日志断了就退回按点左键算。"""
         self._t = max(self._t, t)
-        self._holds(t)
-        if self._log_at is not None and t - self._log_at > LOG_DEAD:
+        promoted = self._holds(t)
+        log_expired = self._log_at is not None and t - self._log_at > LOG_DEAD
+        if log_expired:
             self._log_at = None
+        again_due = self._again_until is not None and self._t >= self._again_until
+        if not (self._dirty or promoted or log_expired or again_due):
+            return False
         return self._update()
 
     def _holds(self, t):
+        promoted = False
         for key, (label, since) in tuple(self._down.items()):
             if label is None:
                 continue
@@ -314,6 +322,8 @@ class KeyFlow:
             if t - since >= HOLD:
                 self._down[key] = (None, since)
                 self._press(hold, since)
+                promoted = True
+        return promoted
 
     def _input(self, event):
         action, key, t = event.get('a'), str(event.get('k') or ''), event['t']
@@ -425,6 +435,7 @@ class KeyFlow:
                     turn.moves.append((event, keys))
                 if not execute:
                     self._moved = event['t']
+        self._dirty = True
         return self._update()
 
     def _swapped(self, t, who):
@@ -453,7 +464,9 @@ class KeyFlow:
     # --- 接下来按什么 -----------------------------------------------------------------
 
     def _update(self):
+        self._dirty = False
         if not self.turns:
+            self._again_until = None
             return False
         now, swap = self._log_at, self._swap
         tapped, since = self._down.get('left', (None, None))
@@ -464,6 +477,16 @@ class KeyFlow:
         self.pressed = [label for label, _, _ in steps]
         _, began, ended = steps[-1] if steps else (None, 0, 0)
         whole = _seconds(began, ended)
+        raw_ended = ended
+        if raw_ended and raw_ended != INF:
+            if self._t < raw_ended:
+                self._again_until = raw_ended
+            elif self._t - raw_ended < AGAIN:
+                self._again_until = raw_ended + AGAIN
+            else:
+                self._again_until = None
+        else:
+            self._again_until = None
         if ended and self._t - ended < AGAIN:
             # 刚松开的可能马上又按住, 过一会儿才算按完。松开的时刻还没到: 代码里写好了按多久的, 一按就知道
             whole, ended = whole if self._t < ended else 0, INF

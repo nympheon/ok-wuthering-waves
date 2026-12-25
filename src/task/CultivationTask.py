@@ -362,10 +362,7 @@ class CultivationTask(DomainTask):
         try:
             if self.pick_echo():
                 return
-            # 残像聚落的找声骸方法：先向前找，再转向扫描。
-            if self.walk_find_echo(time_out=5, backward_time=2.5):
-                return
-            self.yolo_find_echo(turn=True, use_color=False, time_out=30)
+            self.walk_find_echo(time_out=5, backward_time=2.5)
         except TaskDisabledException:
             raise
         except Exception as error:

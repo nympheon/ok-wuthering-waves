@@ -14,6 +14,7 @@ DEFAULT_BASE_URL = 'https://raw.githubusercontent.com/wk321425/coco-ww-char-code
 SETTINGS_FILE = 'code_fetch.json'
 DEFAULT_ARCHIVE_HOSTS = {'github.com', 'raw.githubusercontent.com'}
 LEGACY_HOSTS = {'okwwcharcode.ok-script.com', 'cfokwwchar.ok-script.com'}
+_settings_cache = None
 
 
 def normalize_base_url(value):
@@ -31,7 +32,16 @@ def normalize_base_url(value):
 
 
 def load_settings():
+    global _settings_cache
     path = Path(Config.config_folder) / SETTINGS_FILE
+    try:
+        st = path.stat()
+        cache_key = (str(path), st.st_mtime_ns, st.st_size)
+    except OSError:
+        cache_key = (str(path), None, None)
+    if _settings_cache is not None and _settings_cache[0] == cache_key:
+        cached = _settings_cache[1]
+        return {**cached, 'extra_archive_hosts': list(cached.get('extra_archive_hosts', []))}
     try:
         raw = json.loads(path.read_text(encoding='utf-8-sig'))
         if not isinstance(raw, dict):
@@ -50,10 +60,12 @@ def load_settings():
     settings['extra_archive_hosts'] = [
         host.strip().lower() for host in hosts if isinstance(host, str) and host.strip()
     ] if isinstance(hosts, list) else []
+    _settings_cache = (cache_key, {**settings, 'extra_archive_hosts': list(settings['extra_archive_hosts'])})
     return settings
 
 
 def save_settings(settings):
+    global _settings_cache
     payload = dict(settings)
     payload['base_url'] = normalize_base_url(payload.get('base_url'))
     folder = Path(Config.config_folder)
@@ -66,6 +78,7 @@ def save_settings(settings):
             json.dump(payload, output, ensure_ascii=False, indent=2)
             output.write('\n')
         os.replace(temporary, folder / SETTINGS_FILE)
+        _settings_cache = None
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)

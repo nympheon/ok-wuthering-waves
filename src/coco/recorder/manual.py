@@ -10,6 +10,8 @@ from time import monotonic
 import win32api
 import win32gui
 
+from src.coco.thread_priority import set_background_thread_priority
+
 
 _NATIVE_KEYS = {ord(key.upper()): key for key in 'wasdqerft1234'} | {
     0x20: 'space', 0xA0: 'lshift', 0x01: 'left', 0x02: 'right', 0x04: 'middle',
@@ -59,6 +61,7 @@ class ManualInputs:
         return bool(hwnd and win32gui.GetForegroundWindow() == hwnd)
 
     def _poll(self):
+        set_background_thread_priority()
         previous = None
         previous_plan = None
         previous_run = None
@@ -107,7 +110,7 @@ class ManualInputs:
                 held.clear()
                 toggle_pressed = False
             previous, previous_plan, previous_run = current, plan, run
-            self.done.wait(1 / 120)
+            self.done.wait(1 / 120 if capture_keys else 1 / 25)
 
     @staticmethod
     def _pointer_in_window(hwnd):

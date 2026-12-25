@@ -284,9 +284,6 @@ msgstr "4方向を探索"
 msgid "Walk"
 msgstr "後退して前進"
 
-msgid "Yolo"
-msgstr "Yoloモデル"
-
 msgid "Death Count"
 msgstr "死亡回数"
 
@@ -1279,10 +1276,6 @@ msgstr "入場用の F 操作表示が見つかりません"
 
 msgid "can not walk to treasure!"
 msgstr "報酬まで移動できません！"
-
-#, python-brace-format
-msgid "yolo found echo {echos}"
-msgstr "YOLO が音骸を検出しました: {echos}"
 
 msgid "Close the notice!"
 msgstr "お知らせを閉じます！"

@@ -25,6 +25,17 @@ def pip_install(arguments, attempts=10, retry_delay=30):
         time.sleep(retry_delay)
 
 
+def run_with_retry(command, attempts=3, retry_delay=10, label='uv 依赖安装'):
+    for attempt in range(1, attempts + 1):
+        result = subprocess.run(command)
+        if result.returncode == 0:
+            return 0
+        if attempt == attempts:
+            return result.returncode
+        print(f'{label}失败（第 {attempt}/{attempts} 次尝试），将在 {retry_delay} 秒后重试。', flush=True)
+        time.sleep(retry_delay)
+
+
 def legacy_backends():
     if Path(sys.prefix).resolve() != (ROOT / '.venv').resolve():
         return []
@@ -58,13 +69,13 @@ def main():
         # Repair a partially upgraded environment where both distributions were installed.
         for package in legacy:
             reinstall.extend(['--reinstall-package', BACKEND_REPLACEMENTS[package]])
-    result = subprocess.run([
+    returncode = run_with_retry([
         *uv, 'install', *environment, *reinstall,
         '--overrides', str(ROOT / 'dependency-overrides.txt'),
         '-r', str(ROOT / 'requirements-dev.txt'),
     ])
-    if result.returncode:
-        return result.returncode
+    if returncode:
+        return returncode
     return subprocess.run([sys.executable, str(ROOT / 'scripts/check_dependencies.py')]).returncode
 
 

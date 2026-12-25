@@ -147,14 +147,14 @@ key_config_option = ConfigOption('Game Hotkey', {
     'Bag Key': 'b',
 }, description='In Game Hotkey for Skills', config_description={
     'Bag Key': 'In-game hotkey used to open the Bag.',
-}, show_at_tab=True, icon=Icon.GAME)
+}, show_at_tab=False, icon=Icon.GAME)
 
 char_config_option = ConfigOption('Character Config', {
     'Iuno C6': False,
     'Roccia C6': False,
     'Chisa DPS': False,
     'Suoming DPS': False,
-}, description='Character Config', show_at_tab=True, icon=Icon.PEOPLE)
+}, description='Character Config', show_at_tab=False, icon=Icon.PEOPLE)
 
 monthly_card_config_option = ConfigOption('Monthly Card Config', {
     'Check Monthly Card': True,
@@ -210,9 +210,7 @@ config = {
         ["src.coco.gui.HomeTab", "HomeTab"],
         ["src.gui.CharacterCodeTab", "CharacterCodeTab"],
         ["src.coco.gui.EndgameTab", "EndgameTab"],
-        ["src.coco.gui.DefaultCharacterTab", "DefaultCharacterTab"],
-        ["src.coco.recorder.RecorderTab", "AxisRecorderTab"],
-        ["src.coco.gui.DashboardTab", "DashboardTab"],
+        ["src.coco.gui.CombatAnalysisTab", "CombatAnalysisTab"],
     ],
     'ocr': {
         'lib': 'onnxocr',
@@ -281,8 +279,8 @@ config = {
     'window_size': {
         'width': 1200,
         'height': 800,
-        'min_width': 1200,
-        'min_height': 800,
+        'min_width': 960,
+        'min_height': 680,
     },
     'supported_resolution': {
         'ratio': '16:9',

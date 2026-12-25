@@ -1,8 +1,4 @@
-import os.path
-
-import cv2
-
-from ok import Config, Logger, get_path_relative_to_exe, og
+from ok import Logger, og
 
 logger = Logger.get_logger(__name__)
 
@@ -15,7 +11,6 @@ class Globals:
             from src.identity import apply_qt_identity
             apply_qt_identity()
             install_source_ui()
-        self._yolo_model = None
         self.mini_map_arrow = None
         self.logged_in = False
         self.key_bar = None
@@ -45,27 +40,6 @@ class Globals:
         except Exception as error:
             logger.error('悬浮按键框没建起来', error)
         return self.key_bar
-
-    @property
-    def yolo_model(self):
-        if self._yolo_model is None:
-            weights = get_path_relative_to_exe(os.path.join("assets", "echo_model", "echo.onnx"))
-            if not og.config.get("ocr").get("params").get("use_openvino"):
-                try:
-                    from src.OnnxYolo8Detect import OnnxYolo8Detect
-                except ImportError as error:
-                    logger.warning(f"ONNX Runtime 不可用，声骸识别回退到 OpenVINO：{error}")
-                else:
-                    logger.info("声骸识别使用 ONNX Runtime YOLOv8")
-                    self._yolo_model = OnnxYolo8Detect(weights=weights)
-            if self._yolo_model is None:
-                logger.info("声骸识别使用 OpenVINO YOLOv8")
-                from src.OpenVinoYolo8Detect import OpenVinoYolo8Detect
-                self._yolo_model = OpenVinoYolo8Detect(weights=weights)
-        return self._yolo_model
-
-    def yolo_detect(self, image, threshold=0.6, label=-1):
-        return self.yolo_model.detect(image, threshold=threshold, label=label)
 
 
 if __name__ == "__main__":

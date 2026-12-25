@@ -103,6 +103,32 @@ class LoaderOverrideTest(TempConfigCase):
         for char, class_name in zip(chars, TEAM):
             self.assertIs(type(char), builtin(class_name)[1])
 
+    def test_builtin_override_and_code_tag_follow_default_source_preference(self):
+        from src.coco.characters.defaults import COCO, NATIVE, set_source
+        from src.coco.characters.anna import Anna as CocoAnna
+        anna_key, anna_cls = builtin('Anna')
+        lupa_key, lupa_cls = builtin('Lupa')
+        mornye_key, mornye_cls = builtin('Mornye')
+        anna_team = loader.normalize_team(('Anna', 'Lupa', 'Mornye'))
+        anna_key_str = loader.get_team_key(anna_team)
+        task = mock.MagicMock(team_code_overrides={anna_key_str: loader.TEAM_CODE_OVERRIDE_BUILTIN})
+        chars = [
+            anna_cls(task, 0, char_name=anna_key, confidence=0.96),
+            lupa_cls(task, 1, char_name=lupa_key, confidence=0.96),
+            mornye_cls(task, 2, char_name=mornye_key, confidence=0.96),
+        ]
+        native_entry = AxisEntry(members=anna_team, source=SOURCE_NATIVE, kind=KIND_NATIVE)
+        native_tag = team_code.code_tag(native_entry)
+        try:
+            set_source('Anna', COCO)
+            resolved = CharFactory.apply_team_char_classes(task, chars)
+            self.assertIs(type(resolved[0]), CocoAnna)
+            self.assertEqual(resolved[0]._echodesk_code_source, 'coco')
+            coco_tag = team_code.code_tag(native_entry)
+            self.assertNotEqual(coco_tag, native_tag)
+        finally:
+            set_source('Anna', NATIVE)
+
     def test_live_and_variant_do_not_share_a_cache(self):
         self.assertEqual(self.apply()[0].MARK, 'live')
         self.assertEqual(self.apply({KEY: str(self.variant)})[0].MARK, 'variant')

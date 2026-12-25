@@ -284,9 +284,6 @@ msgstr "4方向搜索"
 msgid "Walk"
 msgstr "后退再前进"
 
-msgid "Yolo"
-msgstr "Yolo模型"
-
 msgid "Death Count"
 msgstr "死亡次数"
 
@@ -1328,10 +1325,6 @@ msgstr "找不到进入的 F 交互提示"
 
 msgid "can not walk to treasure!"
 msgstr "无法走到奖励处！"
-
-#, python-brace-format
-msgid "yolo found echo {echos}"
-msgstr "YOLO 检测到声骸：{echos}"
 
 msgid "Close the notice!"
 msgstr "关闭公告!"
@@ -3127,3 +3120,142 @@ msgstr "每次开始日常任务时，检查并领取签到等活动赠礼和全
 
 msgid "Claim Version Rewards"
 msgstr "领取版本奖励"
+
+msgid "Start"
+msgstr "开始"
+
+msgid "Stop"
+msgstr "停止"
+
+msgid "Resume"
+msgstr "继续"
+
+msgid "Ready"
+msgstr "就绪"
+
+msgid "Settings"
+msgstr "设置"
+
+msgid "Connected"
+msgstr "已连接"
+
+msgid "Disconnected"
+msgstr "未连接"
+
+msgid "In combat"
+msgstr "战斗中"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "Enable"
+msgstr "启用"
+
+msgid "Disable"
+msgstr "禁用"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Pause"
+msgstr "暂停"
+
+msgid "Logs"
+msgstr "日志"
+
+msgid "HUD hidden"
+msgstr "队伍 HUD 隐藏"
+
+msgid "Value"
+msgstr "值"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Time Elapsed"
+msgstr "已用时间"
+
+msgid "Stamina"
+msgstr "体力"
+
+msgid "Combat Analysis"
+msgstr "战斗复盘"
+
+msgid "Live Dashboard"
+msgstr "实时面板"
+
+msgid "Party & Runtime Status"
+msgstr "当前队伍与运行状态"
+
+msgid "OCR: Initializing"
+msgstr "OCR：初始化中"
+
+msgid "OCR: Intel iGPU"
+msgstr "OCR：Intel 核显"
+
+msgid "OCR: CPU (Fallback)"
+msgstr "OCR：CPU（回退）"
+
+msgid "F-key hook failed"
+msgstr "F 键监听异常"
+
+msgid "Key bar error"
+msgstr "悬浮按键框异常"
+
+msgid "Recorder"
+msgstr "跑轴记录"
+
+msgid "Enable or disable Combat Axis Recorder"
+msgstr "开启或关闭战斗跑轴记录"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Delete recording"
+msgstr "删除录像"
+
+msgid "Permanently delete recording {name}?"
+msgstr "永久删除录像 {name}？"
+
+msgid "Team Code"
+msgstr "队伍代码"
+
+msgid "Search teams…"
+msgstr "搜索队伍或角色…"
+
+msgid "● Blue: imported/custom active  ·  ● Red: built-in active"
+msgstr "● 蓝色：已启用导入/自定义代码  ·  ● 红色：当前为内置代码"
+
+msgid "Workshop Settings"
+msgstr "工坊设置"
+
+msgid "Offline Cache"
+msgstr "离线缓存"
+
+msgid "Workshop unreachable; loaded local cached index."
+msgstr "无法连接工坊，已加载本地缓存列表。"
+
+msgid "Confirm batch switch"
+msgstr "确认批量切换"
+
+msgid "Set all supported characters to {target}?"
+msgstr "将所有支持的角色统一切换为「{target}」？"
+
+msgid "Confirm"
+msgstr "确认"
+
+msgid "Updated and reloaded {count} active character(s)."
+msgstr "已更新并热重载 {count} 个当前队伍角色。"
+
+msgid ""
+"A matched team uses its own code. These defaults apply to built-in and other"
+" lineups."
+msgstr "匹配到自定义队伍代码时优先使用队伍代码；切回内置模式或未匹配阵容时按此处默认生效。"
+
+msgid ""
+"Read local Client.log (plaintext or XOR-obfuscated) from disk to annotate "
+"hits and skills without reading game memory."
+msgstr "仅只读本地磁盘 Client.log（支持明文与混淆日志）补充技能和普攻事件，不访问游戏内存。"

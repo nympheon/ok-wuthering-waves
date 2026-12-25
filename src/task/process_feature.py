@@ -1,7 +1,6 @@
-from src.task.BaseWWTask import convert_bw, binarize_for_matching, convert_dialog_icon, isolate_gua_strokes
-
-
 def process_feature(feature_name, feature):
+    from src.task.BaseWWTask import convert_bw, binarize_for_matching, convert_dialog_icon, isolate_gua_strokes
+
     if feature_name == 'illusive_realm_exit':
         feature.mat = convert_bw(feature.mat)
     elif feature_name in ('purple_target_distance_icon', 'abyss_tower_start_marker'):

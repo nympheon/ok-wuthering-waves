@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 from ok import og, Icon
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.cards import Card, SettingRow
+from ok.ui.qt.kit.dialogs import Dialog
 from ok.ui.qt.kit.feedback import show_toast
 from ok.ui.qt.kit.inputs import ComboBox
 from ok.ui.qt.kit.switch import Switch
@@ -85,7 +86,7 @@ class AccountConfigContent(ConfigForm):
 
 
 class AccountTaskCard(Card):
-    def __init__(self, account, tasks, remove, parent=None):
+    def __init__(self, account, tasks, remove, parent=None, move=None):
         super().__init__(parent)
         self.expanded = False
         self.header = QWidget(self)
@@ -98,6 +99,16 @@ class AccountTaskCard(Card):
         labels.addWidget(self.title_label)
         labels.addWidget(self.description_label)
         self.header_layout.addLayout(labels, 1)
+        self.move_up_button = Button(icon="chevron-up", variant="subtle", size="small")
+        self.move_up_button.setToolTip('上移')
+        self.move_down_button = Button(icon="chevron-down", variant="subtle", size="small")
+        self.move_down_button.setToolTip('下移')
+        if move is not None:
+            self.move_up_button.clicked.connect(lambda: move(self, -1))
+            self.move_down_button.clicked.connect(lambda: move(self, 1))
+        else:
+            self.move_up_button.hide()
+            self.move_down_button.hide()
         self.expand_button = Button(icon="chevron-down", variant="subtle")
         self.expand_button.clicked.connect(lambda: self.set_expanded(not self.expanded))
         self.details = QWidget(self)
@@ -107,6 +118,8 @@ class AccountTaskCard(Card):
         layout.setContentsMargins(12, 6, 12, 6)
         layout.addWidget(self.header)
         layout.addWidget(self.details)
+        self.header_layout.addWidget(self.move_up_button)
+        self.header_layout.addWidget(self.move_down_button)
         self.header_layout.addWidget(self.expand_button)
         self.tasks = tasks
         self.reference = deepcopy(account.get('task'))
@@ -152,7 +165,7 @@ class AccountTaskCard(Card):
         self.config_layout = QVBoxLayout(self.config_container)
         self.config_layout.setContentsMargins(0, 0, 0, 0)
         self.viewLayout.addWidget(self.config_container)
-        self.delete_button = Button('删除账号', icon="trash")
+        self.delete_button = Button('删除账号', icon="trash", variant="danger")
         self.delete_button.clicked.connect(lambda: remove(self))
         footer = QHBoxLayout()
         footer.addStretch(1)
@@ -246,6 +259,7 @@ class MultiAccountConfigTab(CustomTab):
         self.elapsed_text = ''
         self.results_signature = None
         self.run_results = {}
+        self._last_info_snapshot = None
         header = QHBoxLayout()
         title = QLabel('多账号配置')
         title.setProperty('role', 'subtitle')
@@ -331,19 +345,51 @@ class MultiAccountConfigTab(CustomTab):
 
     def add_account(self, account=None):
         account = account or {'account_key': '', 'task': None, 'config': {}}
-        card = AccountTaskCard(account, collect_available_tasks(self.executor), self.remove_account)
+        card = AccountTaskCard(account, collect_available_tasks(self.executor),
+                               self._confirm_remove_account, move=self.move_account)
         card.account_edit.textChanged.connect(lambda: self.update_card_result(card))
         self.cards.append(card)
         self.update_card_result(card)
         self.accounts_layout.addWidget(card)
+        self._update_move_buttons()
         if not account['account_key']:
             card.set_expanded(True)
+
+    def _update_move_buttons(self):
+        last = len(self.cards) - 1
+        for idx, card in enumerate(self.cards):
+            card.move_up_button.setEnabled(idx > 0)
+            card.move_down_button.setEnabled(idx < last)
+
+    def move_account(self, card, delta):
+        if card not in self.cards:
+            return
+        idx = self.cards.index(card)
+        target = idx + delta
+        if not 0 <= target < len(self.cards):
+            return
+        self.cards.pop(idx)
+        self.cards.insert(target, card)
+        self.accounts_layout.removeWidget(card)
+        self.accounts_layout.insertWidget(target, card)
+        self._update_move_buttons()
+
+    def _confirm_remove_account(self, card):
+        name = display_account(card.account_edit.text()) or '新账号'
+        dialog = Dialog(self.window(), '删除账号', f'确认删除账号「{name}」及其独立任务配置？',
+                        ok_text='删除', danger=True)
+        try:
+            if dialog.exec():
+                self.remove_account(card)
+        finally:
+            dialog.deleteLater()
 
     def remove_account(self, card):
         self.cards.remove(card)
         self.accounts_layout.removeWidget(card)
         card.hide()
         card.deleteLater()
+        self._update_move_buttons()
 
     def show_error(self, error):
         show_toast(self, str(error), title=self.tr('Multi-account configuration'), tone='danger', duration=6000)
@@ -397,16 +443,18 @@ class MultiAccountConfigTab(CustomTab):
             f'{status}: {self.tr(self.runner.name)} {self.tr("Time Elapsed")}: {self.elapsed_text}')
         self.status_card.show()
         info = dict(self.runner.info) if self.runner else {}
-        self.status_table.setRowCount(len(info))
-        for row, (key, value) in enumerate(info.items()):
-            text = value_to_string(value)
-            if self.status_table.item(row, 0) is None:
-                self.status_table.setItem(row, 0, QTableWidgetItem())
-                self.status_table.setItem(row, 1, QTableWidgetItem())
-            self.status_table.item(row, 0).setText(og.app.tr(key))
-            # gettext uses the empty msgid for catalog metadata, not an empty label.
-            self.status_table.item(row, 1).setText(og.app.tr(text) if text else '')
-        self.status_table.schedule_fit()
+        snapshot = tuple((k, value_to_string(v)) for k, v in info.items())
+        if snapshot != self._last_info_snapshot:
+            self._last_info_snapshot = snapshot
+            self.status_table.setRowCount(len(snapshot))
+            for row, (key, text) in enumerate(snapshot):
+                if self.status_table.item(row, 0) is None:
+                    self.status_table.setItem(row, 0, QTableWidgetItem())
+                    self.status_table.setItem(row, 1, QTableWidgetItem())
+                self.status_table.item(row, 0).setText(og.app.tr(key))
+                # gettext uses the empty msgid for catalog metadata, not an empty label.
+                self.status_table.item(row, 1).setText(og.app.tr(text) if text else '')
+            self.status_table.schedule_fit()
 
     def close_task_info(self):
         self.dismissed_run = self.info_run

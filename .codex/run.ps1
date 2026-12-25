@@ -16,10 +16,35 @@ if (-not (Test-Path -LiteralPath $pythonPath)) {
 # The elevated launcher merges stdout and stderr into a file the terminal can read.
 if ($LogPath) {
     $captureCode = @'
+import ctypes
+from ctypes import wintypes
 import os
 import subprocess
 import sys
 import time
+
+
+def _post_wm_close(pid):
+    try:
+        user32 = ctypes.WinDLL('user32', use_last_error=True)
+        enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        posted = False
+
+        @enum_proc
+        def _callback(hwnd, _lparam):
+            nonlocal posted
+            proc_id = wintypes.DWORD(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(proc_id))
+            if proc_id.value == pid and user32.IsWindowVisible(hwnd):
+                user32.PostMessageW(hwnd, 0x0010, 0, 0)
+                posted = True
+            return True
+
+        user32.EnumWindows(_callback, 0)
+        return posted
+    except Exception:
+        return False
+
 
 with open(sys.argv[1], 'ab', buffering=0) as output:
     process = subprocess.Popen(
@@ -29,7 +54,12 @@ with open(sys.argv[1], 'ab', buffering=0) as output:
     try:
         while process.poll() is None:
             if os.path.exists(sys.argv[1] + '.stop'):
-                process.terminate()
+                if _post_wm_close(process.pid):
+                    deadline = time.monotonic() + 5.0
+                    while process.poll() is None and time.monotonic() < deadline:
+                        time.sleep(0.1)
+                if process.poll() is None:
+                    process.terminate()
                 break
             time.sleep(0.1)
         result = process.wait()

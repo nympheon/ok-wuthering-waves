@@ -55,9 +55,13 @@ class TestInstallDependencies(unittest.TestCase):
 
     def test_does_not_check_after_dependency_install_fails(self):
         with patch.object(installer.metadata, 'version', return_value='0.13.9'), \
-                patch.object(installer.subprocess, 'run', return_value=subprocess.CompletedProcess([], 2)) as run:
+                patch.object(installer.subprocess, 'run', return_value=subprocess.CompletedProcess([], 2)) as run, \
+                patch.object(installer.time, 'sleep') as sleep:
             self.assertEqual(2, installer.main())
-        self.assertEqual(1, run.call_count)
+        self.assertEqual(3, run.call_count)
+        self.assertEqual(2, sleep.call_count)
+        for invocation in run.call_args_list:
+            self.assertNotIn('check_dependencies.py', ' '.join(invocation.args[0]))
 
     def test_upgrade_replaces_overlapping_vision_packages(self):
         self.installed.return_value = [SimpleNamespace(name=name) for name in

@@ -6,6 +6,8 @@ from PySide6.QtGui import QPixmap
 
 from src.char.CharFactory import char_dict
 
+_portrait_cache = {}
+
 
 @cache
 def _templates_by_label():
@@ -18,10 +20,22 @@ def _templates_by_label():
     return paths
 
 
-def character_portrait(class_name: str) -> QPixmap:
+@cache
+def _class_to_label():
+    mapping = {}
     for label, info in char_dict.items():
-        if info['cls'].__name__ == class_name:
-            path = _templates_by_label().get(getattr(label, 'value', label))
-            if path is not None:
-                return QPixmap(str(path))
-    return QPixmap()
+        cls = info.get('cls')
+        if cls is not None:
+            mapping.setdefault(cls.__name__, getattr(label, 'value', label))
+    return mapping
+
+
+def character_portrait(class_name: str) -> QPixmap:
+    cached = _portrait_cache.get(class_name)
+    if cached is not None:
+        return cached
+    label = _class_to_label().get(class_name)
+    path = _templates_by_label().get(label) if label is not None else None
+    pixmap = QPixmap(str(path)) if path is not None else QPixmap()
+    _portrait_cache[class_name] = pixmap
+    return pixmap

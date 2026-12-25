@@ -60,6 +60,13 @@ class TestDependencyPolicy(unittest.TestCase):
         errors = policy.check_dependencies(installed, [Requirement('framework[ocr]==1')], [])
         self.assertEqual(errors, ['framework：缺少 missing; extra == "ocr"'])
 
+    def test_forbidden_minimal_and_conflicting_backends_are_rejected(self):
+        for forbidden, replacement in (('openvino-minimal', 'openvino'), ('opencv-python', 'ok-opencv-minimal')):
+            with self.subTest(forbidden=forbidden):
+                installed = [distribution(forbidden, '1.0'), distribution(replacement, '2.0')]
+                errors = policy.check_dependencies(installed, [], [])
+                self.assertTrue(any(forbidden in error and replacement in error for error in errors))
+
 
 if __name__ == '__main__':
     unittest.main()

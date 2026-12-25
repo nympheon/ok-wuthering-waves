@@ -10,6 +10,8 @@ from ok import og
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.cards import Card
 from ok.ui.qt.kit.labels import Label
+from ok.ui.qt.kit.switch import Switch
+from ok.ui.qt.tasks.tasks_page import set_trigger_enabled
 from ok.ui.qt.widget.CustomTab import CustomTab
 
 from src.coco.recorder.RecorderTab import AxisRecorderTab, AxisTimeline, clock, slot_name
@@ -46,6 +48,11 @@ class DashboardTab(CustomTab):
         controls = QHBoxLayout()
         self.task = Label('', 'title', word_wrap=True)
         controls.addWidget(self.task, 1)
+        self.recorder_toggle = Switch(False, self)
+        self.recorder_toggle.setToolTip(self.tr('Enable or disable Combat Axis Recorder'))
+        self.recorder_toggle.toggled.connect(self._toggle_recorder)
+        controls.addWidget(Label(self.tr('Recorder'), 'secondary'))
+        controls.addWidget(self.recorder_toggle)
         settings = Button(self.tr('Recorder settings'), 'gear')
         settings.clicked.connect(self._settings)
         controls.addWidget(settings)
@@ -76,6 +83,7 @@ class DashboardTab(CustomTab):
         self.add_card(self.tr('Combat logs'), self.logs)
 
         self._last_log = None
+        self._last_static_key = None
         self.timer = QTimer(self)
         self.timer.setInterval(300)
         self.timer.timeout.connect(self.refresh)
@@ -102,6 +110,13 @@ class DashboardTab(CustomTab):
     def refresh(self):
         executor = self.executor or getattr(og, 'executor', None)
         recorder = recorder_for(executor)
+        recorder_owner = getattr(recorder, 'owner', None)
+        self.recorder_toggle.setEnabled(recorder_owner is not None)
+        want_checked = bool(recorder_owner and recorder_owner.enabled)
+        if self.recorder_toggle.isChecked() != want_checked:
+            self.recorder_toggle.blockSignals(True)
+            self.recorder_toggle.setChecked(want_checked)
+            self.recorder_toggle.blockSignals(False)
         current = getattr(executor, 'current_task', None)
         running = current if getattr(current, 'running', False) else None
         auto = executor.get_task_by_class_name('AutoCombatTask') if executor else None
@@ -124,6 +139,7 @@ class DashboardTab(CustomTab):
         self.status.setText(f"{status}  ·  {self.tr('Last recording')}" if snapshot and snapshot['end'] else status)
 
         if not snapshot:
+            self._last_static_key = None
             party_task = running if getattr(running, 'chars', None) else auto
             slot = next((char.index for char in getattr(party_task, 'chars', ())
                          if char is not None and char.is_current_char), None)
@@ -137,6 +153,13 @@ class DashboardTab(CustomTab):
             if getattr(running, '_in_combat', False) and started and not paused:
                 self.duration.setText(clock(max(0, time() - started)))
             return
+        if snapshot['end']:
+            static_key = (snapshot['header'].get('started'), snapshot['end'].get('t'), len(snapshot['logs']))
+            if self._last_static_key == static_key:
+                return
+            self._last_static_key = static_key
+        else:
+            self._last_static_key = None
         elapsed = snapshot['elapsed']
         self.duration.setText(clock(elapsed))
         self.switches.setText(str(max(0, len(snapshot['switches']) - 1)))
@@ -165,6 +188,8 @@ class DashboardTab(CustomTab):
             slot = member['slot']
             prefix = '●' if slot == active else '○'
             details = [self.tr(member['name']), self.tr(member['role'])]
+            if member.get('code_source'):
+                details.append(member['code_source'])
             if slot in elapsed:
                 details.append(f'{elapsed[slot]:.1f} s')
             if slot == active:
@@ -173,6 +198,12 @@ class DashboardTab(CustomTab):
         if active is not None and not any(member['slot'] == active for member in team):
             lines.append(slot_name({}, active))
         self.party.setText('\n'.join(lines) or self.tr('Party not recognized yet'))
+
+    def _toggle_recorder(self, checked):
+        recorder = recorder_for(self.executor or getattr(og, 'executor', None))
+        if recorder is not None:
+            set_trigger_enabled(recorder.owner, bool(checked))
+            self.refresh()
 
     def _show_logs(self, events):
         if events == self._last_log:
@@ -190,6 +221,12 @@ class DashboardTab(CustomTab):
             og.main_window.show_task(recorder.owner)
 
     def _replay(self):
+        parent = self.parentWidget()
+        while parent is not None:
+            if callable(getattr(parent, 'show_replay', None)):
+                parent.show_replay()
+                return
+            parent = parent.parentWidget()
         window = og.main_window
         if window is not None and (tab := window.findChild(AxisRecorderTab)) is not None:
             window.switch_to(tab)

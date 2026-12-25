@@ -1,10 +1,12 @@
 """Shared HTTPS access for the character-code workshop."""
 
+import gzip
+import io
 import json
 import re
-import tempfile
-from pathlib import Path
-from urllib.error import HTTPError
+import time
+from concurrent.futures import ThreadPoolExecutor
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
@@ -14,7 +16,31 @@ from src.char.CustomCharLoader import get_english_char_name, inspect_team_archiv
 from src.char.WorkshopSource import archive_url, index_url
 
 WORKSHOP_USER_AGENT = "EchoDesk"
+WORKSHOP_HEADERS = {"User-Agent": WORKSHOP_USER_AGENT, "Accept-Encoding": "gzip"}
 logger = Logger.get_logger(__name__)
+
+
+def _urlopen_bytes(url, *, max_bytes, timeout, retries=3):
+    last_error = None
+    for attempt in range(max(1, int(retries))):
+        try:
+            with urlopen(Request(url, headers=WORKSHOP_HEADERS), timeout=timeout) as response:
+                content = response.read(max_bytes + 1)
+                headers = getattr(response, "headers", None)
+                encoding = headers.get("Content-Encoding", "") if headers is not None else ""
+                if isinstance(encoding, str) and "gzip" in encoding.lower():
+                    content = gzip.decompress(content)
+                return content
+        except HTTPError as error:
+            if error.code < 500 or attempt + 1 >= retries:
+                raise
+            last_error = error
+        except (URLError, TimeoutError, OSError) as error:
+            if attempt + 1 >= retries:
+                raise
+            last_error = error
+        time.sleep(0.35 * (attempt + 1))
+    raise last_error
 
 
 def workshop_team_slug(team):
@@ -33,8 +59,7 @@ def fetch_all_workshop_teams(settings=None):
     url = index_url(settings=settings)
     logger.info(f"向角色代码工坊请求所有队伍：{url}")
     try:
-        with urlopen(Request(url, headers={"User-Agent": WORKSHOP_USER_AGENT}), timeout=15) as response:
-            content = response.read(5_000_001)
+        content = _urlopen_bytes(url, max_bytes=5_000_000, timeout=15)
     except HTTPError as error:
         if error.code == 404:
             return []
@@ -75,8 +100,7 @@ def fetch_workshop_codes(team):
     url = workshop_team_url(team)
     logger.info(f"向角色代码工坊请求队伍：{url}")
     try:
-        with urlopen(Request(url, headers={"User-Agent": WORKSHOP_USER_AGENT}), timeout=15) as response:
-            content = response.read(2_000_001)
+        content = _urlopen_bytes(url, max_bytes=2_000_000, timeout=15)
     except HTTPError as error:
         if error.code == 404:
             return []
@@ -111,13 +135,31 @@ def matches_workshop_team(code, members):
     return sorted(name.casefold() for name in workshop_code_members(code)) == members
 
 
+class _InMemoryArchive(io.BytesIO):
+    """BytesIO archive wrapper exposing `.name` and `.read_bytes()` for zero-disk inspection."""
+
+    def __init__(self, data, name="team.zip"):
+        super().__init__(data)
+        self.name = name
+
+    def read_bytes(self):
+        return self.getvalue()
+
+
 def download_workshop_archive(code):
     url = archive_url(code.get("downloadUrl") or code.get("rawUrl"))
-    with urlopen(Request(url, headers={"User-Agent": WORKSHOP_USER_AGENT}), timeout=30) as response:
-        content = response.read(20_000_001)
+    content = _urlopen_bytes(url, max_bytes=20_000_000, timeout=30)
     if len(content) > 20_000_000:
         raise ValueError("Workshop archive is too large.")
-    with tempfile.TemporaryDirectory() as temp_dir:
-        archive_path = Path(temp_dir) / "team.zip"
-        archive_path.write_bytes(content)
-        return inspect_team_archive(archive_path)
+    name = str(code.get("filename") or code.get("name") or "team.zip")
+    return inspect_team_archive(_InMemoryArchive(content, name))
+
+
+def download_workshop_archives_parallel(codes, max_workers=4):
+    """Download multiple workshop archives concurrently while preserving input order."""
+    items = list(codes)
+    if len(items) <= 1:
+        return [download_workshop_archive(code) for code in items]
+    workers = max(1, min(int(max_workers), len(items)))
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="WorkshopFetch") as pool:
+        return list(pool.map(download_workshop_archive, items))

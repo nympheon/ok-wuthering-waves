@@ -302,6 +302,40 @@ class UserDataTransferTest(unittest.TestCase):
         self.assertIn('cache/playwright', result['dirs'])
         self.assertGreater(result['files'], 0)
 
+    def test_echodesk_extra_data_and_transient_filtering(self):
+        (self.working / 'cache' / 'endgame').mkdir(parents=True, exist_ok=True)
+        (self.working / 'cache' / 'endgame' / 'matrix_learn.json').write_text('{"v": 1}', encoding='utf-8')
+        (self.working / 'cache' / 'endgame' / 'last_runs.json').write_text('{"tower": {}}', encoding='utf-8')
+        (self.working / 'cache' / 'keybar').mkdir(parents=True, exist_ok=True)
+        (self.working / 'cache' / 'keybar' / 'A__B__C.json').write_text('{"runs": []}', encoding='utf-8')
+        (self.working / 'ok_tasks').mkdir(parents=True, exist_ok=True)
+        (self.working / 'ok_tasks' / 'my_task.py').write_text('# custom\n', encoding='utf-8')
+        (self.working / 'ok_tasks' / '__pycache__').mkdir(parents=True, exist_ok=True)
+        (self.working / 'ok_tasks' / '__pycache__' / 'my_task.cpython-314.pyc').write_bytes(b'pyc')
+        (self.working / 'configs' / 'stale.tmp').write_text('tmp', encoding='utf-8')
+
+        archive = self.working.parent / 'echodesk.zip'
+        exported = udt.export_config(self.working, archive)
+        with zipfile.ZipFile(archive) as zf:
+            names = set(zf.namelist())
+        self.assertIn('cache/endgame/matrix_learn.json', names)
+        self.assertIn('cache/endgame/last_runs.json', names)
+        self.assertIn('cache/keybar/A__B__C.json', names)
+        self.assertIn('ok_tasks/my_task.py', names)
+        self.assertFalse(any('__pycache__' in n or n.endswith('.tmp') for n in names))
+        self.assertEqual(exported['skipped'], [])
+
+        # Add a stale custom team file after export and verify import cleans it up.
+        (self.working / 'configs' / 'custom_teams' / 'A__B__C').mkdir(parents=True, exist_ok=True)
+        (self.working / 'configs' / 'custom_teams' / 'A__B__C' / 'A.py').write_text('v1', encoding='utf-8')
+        archive2 = self.working.parent / 'echodesk-teams.zip'
+        udt.export_config(self.working, archive2)
+        stale_file = self.working / 'configs' / 'custom_teams' / 'X__Y__Z' / 'X.py'
+        stale_file.parent.mkdir(parents=True, exist_ok=True)
+        stale_file.write_text('stale', encoding='utf-8')
+        udt.import_config(self.working, archive2)
+        self.assertFalse(stale_file.exists())
+
 
 if __name__ == '__main__':
     unittest.main()

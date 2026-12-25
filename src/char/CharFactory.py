@@ -257,8 +257,22 @@ def get_char_by_pos(task, box, index, old_char):
     return BaseChar(task, index, char_name=name)
 
 
+def describe_char_code_source(char):
+    """Return a concise Chinese label for the code implementation currently backing `char`."""
+    if char is None:
+        return ''
+    explicit = getattr(type(char), '_echodesk_code_source', None) or getattr(char, '_echodesk_code_source', None)
+    if explicit:
+        return str(explicit)
+    if is_team_char_class(type(char)):
+        return '队伍代码'
+    if isinstance(char, CocoCharacter):
+        return 'coco'
+    return '原生'
+
+
 def apply_team_char_classes(task, chars):
-    """Resolve a saved team's active code, or the fallback for each recognized character."""
+    """Resolve a saved team's active code, or the default character implementation."""
     infos = [char_dict.get(char.char_name) if char is not None else None for char in chars]
     recognized_team = None
     team = None
@@ -273,7 +287,7 @@ def apply_team_char_classes(task, chars):
             folder = get_custom_team_folder(recognized_team)
             if override is not None or any((folder / f'{member}.py').is_file() for member in recognized_team):
                 team = recognized_team
-    preferences = source_preferences() if team is None else {}
+    preferences = source_preferences()
     for index, (char, info) in enumerate(zip(chars, infos)):
         if info is None:
             continue
@@ -281,8 +295,10 @@ def apply_team_char_classes(task, chars):
         if team is None:
             desired_cls = resolve_default_class(builtin_cls, preferences)
         else:
-            desired_cls = load_team_char_class(builtin_cls, team, override)
+            loaded_cls = load_team_char_class(builtin_cls, team, override)
+            desired_cls = resolve_default_class(builtin_cls, preferences) if loaded_cls is builtin_cls else loaded_cls
         if type(char) is desired_cls:
+            char._echodesk_code_source = describe_char_code_source(char)
             continue
         replacement = desired_cls(
             task,
@@ -302,6 +318,7 @@ def apply_team_char_classes(task, chars):
         elif type(char) is builtin_cls or from_same_team:
             replacement.__dict__.update(char.__dict__)
         replacement.is_current_char = char.is_current_char
+        replacement._echodesk_code_source = describe_char_code_source(replacement)
         chars[index] = _apply_char_config(task, replacement, info)
     return chars
 

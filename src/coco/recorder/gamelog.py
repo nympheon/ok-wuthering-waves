@@ -179,14 +179,27 @@ def _open_shared(path):
             import ctypes
             import msvcrt
             from ctypes import wintypes
-            create = ctypes.WinDLL('kernel32', use_last_error=True).CreateFileW
+            kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+            create = kernel32.CreateFileW
             create.restype = wintypes.HANDLE
             create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
                                wintypes.DWORD, wintypes.HANDLE)
+            close_handle = kernel32.CloseHandle
+            close_handle.argtypes = (wintypes.HANDLE,)
+            close_handle.restype = wintypes.BOOL
             # GENERIC_READ, FILE_SHARE_READ|WRITE|DELETE, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL
             handle = create(path, 0x80000000, 0x7, None, 3, 0x80, None)
             if handle and handle != wintypes.HANDLE(-1).value:
-                return os.fdopen(msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY), 'rb')
+                try:
+                    fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+                except Exception:
+                    close_handle(handle)
+                    raise
+                try:
+                    return os.fdopen(fd, 'rb')
+                except Exception:
+                    os.close(fd)
+                    raise
         except (OSError, AttributeError, ImportError):
             pass
     return open(path, 'rb')
@@ -515,8 +528,10 @@ class LiveLog:
 
     def __init__(self, folder, wall0):
         path = os.path.join(folder, LOG_NAME)
+        self._path = path
         self._parser = _Parser(wall0, clock_shift(path))
         self._file = _open_shared(path)
+        self._ino = os.fstat(self._file.fileno()).st_ino
         self._mode = log_format(self._file.read(64))
         # 往回多读一点: 开局那一下可能已经写进去了
         self._file.seek(max(0, self._file.seek(0, os.SEEK_END) - (1 << 16)))
@@ -528,27 +543,49 @@ class LiveLog:
         except OSError:
             pass
 
+    def _reopen_if_rotated(self):
+        try:
+            st = os.stat(self._path)
+        except OSError:
+            return False
+        if st.st_ino == self._ino and st.st_size >= self._file.tell():
+            return False
+        if st.st_ino != self._ino:
+            # 满 20MB 时游戏把旧文件改名备份并新建 Client.log: 切到新句柄从头读
+            new_file = _open_shared(self._path)
+            self.close()
+            self._file = new_file
+            self._ino = os.fstat(self._file.fileno()).st_ino
+            head = self._file.read(64)
+            self._mode = log_format(head) or self._mode
+            self._file.seek(0)
+        else:
+            # 原地清空从头写
+            self._file.seek(0)
+        self._carry = b''
+        return True
+
     def read(self):
         """新写出来的事件, 和日志写到了哪一刻(相对开局秒); 没有新内容时后一个是 None。"""
         if self._mode is None:
             return [], None
         chunk = self._file.read()
-        if not chunk and os.fstat(self._file.fileno()).st_size < self._file.tell():
-            # 满 20MB 时游戏抄走一份备份, 把这份原地清空从头写
-            self._file.seek(0)
-            self._carry = b''
+        if not chunk and self._reopen_if_rotated():
             chunk = self._file.read()
+        if not chunk:
+            return [], None
         if self._mode == 'xor':
             chunk = chunk.translate(_XOR)
         data = self._carry + chunk
         cut = data.rfind(b'\n') + 1
         data, self._carry = data[:cut], data[cut:]
-        lines, known = [], len(self._parser.events)
-        _scan(data, b'', b'\xff', lines)
+        lines = []
+        last = _scan(data, b'', b'\xff', lines)
         for stamp, text in lines:
             self._parser.feed(stamp, text)
-        stamps = _LINE_STAMP.findall(data)
-        return self._parser.events[known:], self._parser._t(stamps[-1].decode('ascii')) if stamps else None
+        events = list(self._parser.events)
+        self._parser.events.clear()
+        return events, self._parser._t(last.decode('ascii')) if last is not None else None
 
 
 # ---------- 复盘页用 ----------

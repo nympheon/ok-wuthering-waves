@@ -32,7 +32,7 @@ catch {
     $exitCode = 1
     Write-Host "`n启动失败：$($_.Exception.Message)" -ForegroundColor Red
     if (-not $NoPause -and -not $CheckOnly) {
-        $null = Read-Host 'Press Enter to close'
+        $null = Read-Host '按回车键关闭窗口'
     }
 }
 exit $exitCode

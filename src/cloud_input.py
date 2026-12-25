@@ -82,13 +82,21 @@ class CloudCursor:
             # Repeat for a new document in the same tab after navigation.
             self.current = (capture, page)
             _evaluate(capture, page, HIDE_CURSOR_JS)
+            return True
+        return False
 
     def watch(self, exit_event):
+        from src.coco.thread_priority import set_background_thread_priority
+
+        set_background_thread_priority()
+        wait_seconds = 1.0
         try:
-            while not exit_event.wait(0.5):
+            while not exit_event.wait(wait_seconds):
                 try:
-                    self.sync()
+                    active = self.sync()
+                    wait_seconds = 2.0 if active else 3.0
                 except Exception as exc:
+                    wait_seconds = 3.0
                     logger.debug(f'Cloud cursor sync failed: {exc}')
         finally:
             self.restore()

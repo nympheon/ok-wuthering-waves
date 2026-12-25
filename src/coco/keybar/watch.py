@@ -160,6 +160,7 @@ class Watch:
 
     def __init__(self, wanted, put):
         self.fight = None
+        self.last_error = None
         self._wanted = wanted
         self._put = put
         self._missed = None  # 没在看的时候就在打的任务
@@ -218,6 +219,7 @@ class Watch:
             try:
                 note(*args)
             except Exception as e:
+                self.last_error = str(e)
                 self._wanted, self.fight = lambda: False, None
                 logger.error('悬浮按键框出错, 重启 EchoDesk 前不再显示', e)
         return guarded

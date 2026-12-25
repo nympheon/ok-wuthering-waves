@@ -5,13 +5,15 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QSizePolicy, QVBoxLayout, QWidget)
 
-from ok import Icon
+from ok import Icon, og
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.cards import Card
+from ok.ui.qt.kit.dialogs import Dialog
+from ok.ui.qt.kit.feedback import show_toast
 from ok.ui.qt.kit.labels import Label
 from ok.ui.qt.widget.CustomTab import CustomTab
 
-from src.char.CharFactory import char_dict
+from src.char.CharFactory import apply_team_char_classes, char_dict
 from src.char.CustomCharLoader import get_english_char_name
 from src.coco.characters.defaults import COCO, NATIVE, set_all_sources, set_source, source_preferences, source_versions
 from src.coco.characters.portraits import character_portrait
@@ -30,19 +32,23 @@ class DefaultCharacterTab(CustomTab):
         self.characters = {cls.__name__: self.tr(get_english_char_name(cls)) for cls in classes}
         self.choices = source_preferences()
         self._selected = None
+        self._history_started = False
+        self.history = None
 
         heading = Label(self.name, 'title', self)
-        rule = Label(self.tr('A matched team uses its own code. These defaults apply to other lineups.'), 'caption', self)
+        rule = Label(self.tr('A matched team uses its own code. These defaults apply to built-in and other lineups.'), 'caption', self)
         rule.setWordWrap(True)
+        self.summary_label = Label('', 'caption', self)
         intro = QVBoxLayout()
-        intro.setSpacing(5)
+        intro.setSpacing(4)
         intro.addWidget(heading)
         intro.addWidget(rule)
+        intro.addWidget(self.summary_label)
 
         all_native = Button(self.tr('Set All to Native'))
-        all_native.clicked.connect(lambda: self._select_all_sources(NATIVE))
+        all_native.clicked.connect(lambda: self._confirm_select_all(NATIVE))
         all_coco = Button(self.tr('Set All to Coco'), variant='tonal')
-        all_coco.clicked.connect(lambda: self._select_all_sources(COCO))
+        all_coco.clicked.connect(lambda: self._confirm_select_all(COCO))
         header = QHBoxLayout()
         header.addLayout(intro, 1)
         header.addWidget(all_native, alignment=Qt.AlignmentFlag.AlignTop)
@@ -85,7 +91,7 @@ class DefaultCharacterTab(CustomTab):
         details.setSpacing(12)
         details.addLayout(selection)
         self.cards = {}
-        for key, name, repository in ((NATIVE, 'EchoDesk Native', 'nympheon/ok-wuthering-waves'),
+        for key, name, repository in ((NATIVE, 'EchoDesk Native', 'ok-oldking/ok-wuthering-waves'),
                                       (COCO, 'coco Enhanced', 'wk321425/coco-ww')):
             card = Card()
             layout = QVBoxLayout(card)
@@ -116,22 +122,38 @@ class DefaultCharacterTab(CustomTab):
         self.search.textChanged.connect(self._filter)
         self.has_coco.toggled.connect(self._filter)
         self.list.currentItemChanged.connect(self._selection_changed)
+        self._update_summary()
         self._filter()
-
-        self.history = QProcess(self)
-        self.history.setWorkingDirectory(str(PROJECT))
-        self.history.finished.connect(self._history_loaded)
-        self.history.start('git', ['--no-pager', 'log', '--no-renames', '--format=@%cs %H',
-                                   '--name-only', '--', 'src/char'])
 
     @property
     def name(self):
         return self.tr('Default Character Code')
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._history_started:
+            self._history_started = True
+            self.history = QProcess(self)
+            self.history.setWorkingDirectory(str(PROJECT))
+            self.history.finished.connect(self._history_loaded)
+            self.history.start('git', ['--no-pager', 'log', '--no-renames', '--format=@%cs %H',
+                                       '--name-only', '--', 'src/char'])
+
+    def closeEvent(self, event):
+        if self.history is not None and self.history.state() != QProcess.ProcessState.NotRunning:
+            self.history.kill()
+            self.history.waitForFinished(500)
+        super().closeEvent(event)
+
     def _source(self, class_name):
         if class_name in self.versions[COCO] and self.choices.get(class_name) == COCO:
             return COCO
         return NATIVE
+
+    def _update_summary(self):
+        coco_available = len(self.versions[COCO])
+        coco_selected = sum(1 for name in self.versions[COCO] if self.choices.get(name) == COCO)
+        self.summary_label.setText(f'当前已启用 {coco_selected} / {coco_available} 个 coco 加固版角色')
 
     def _item_text(self, class_name):
         source = self.tr('coco Enhanced' if self._source(class_name) == COCO else 'EchoDesk Native')
@@ -166,8 +188,16 @@ class DefaultCharacterTab(CustomTab):
         self.character_title.setText(self.characters.get(character, self.tr('No matching characters')))
         if character:
             pixmap = character_portrait(character)
-            self.avatar.setPixmap(pixmap.scaled(self.avatar.size(), Qt.AspectRatioMode.KeepAspectRatio,
-                                                Qt.TransformationMode.SmoothTransformation))
+            if not pixmap.isNull():
+                ratio = max(1.0, float(self.devicePixelRatioF()))
+                scaled = pixmap.scaled(
+                    round(self.avatar.width() * ratio), round(self.avatar.height() * ratio),
+                    Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation,
+                )
+                scaled.setDevicePixelRatio(ratio)
+                self.avatar.setPixmap(scaled)
+            else:
+                self.avatar.clear()
         else:
             self.avatar.clear()
         active = self._source(character)
@@ -185,24 +215,64 @@ class DefaultCharacterTab(CustomTab):
             button.setText(self.tr('Selected' if character and active == key else 'Use as default'))
             button.setEnabled(character is not None and active != key and (key == NATIVE or version is not None))
 
+    def _reload_live_chars(self):
+        executor = self.executor or getattr(og, 'executor', None)
+        if executor is None:
+            return 0
+        reloaded = 0
+        tasks = list(getattr(executor, 'onetime_tasks', ()) or ()) + list(getattr(executor, 'trigger_tasks', ()) or ())
+        for task in tasks:
+            chars = getattr(task, 'chars', None)
+            if not chars:
+                continue
+            old_types = tuple(type(c) if c is not None else None for c in chars)
+            apply_team_char_classes(task, chars)
+            reloaded += sum(old is not (type(c) if c is not None else None) for old, c in zip(old_types, chars))
+        return reloaded
+
+    def _confirm_select_all(self, key):
+        target = self.tr('coco Enhanced' if key == COCO else 'EchoDesk Native')
+        dialog = Dialog(
+            self.window(),
+            self.tr('Confirm batch switch'),
+            self.tr('Set all supported characters to {target}?').format(target=target),
+            ok_text=self.tr('Confirm'),
+        )
+        try:
+            if dialog.exec():
+                self._select_all_sources(key)
+        finally:
+            dialog.deleteLater()
+
     def _select_source(self, key):
         if self._selected is None:
             return
         set_source(self._selected, key)
         self.choices = source_preferences()
-        self.list.currentItem().setText(self._item_text(self._selected))
+        self._update_summary()
+        if self.list.currentItem() is not None:
+            self.list.currentItem().setText(self._item_text(self._selected))
         self._update_details()
+        reloaded = self._reload_live_chars()
+        if reloaded:
+            show_toast(self.window(), self.tr('Updated and reloaded {count} active character(s).').format(count=reloaded),
+                       tone='success')
 
     def _select_all_sources(self, key):
         set_all_sources(key)
         self.choices = source_preferences()
+        self._update_summary()
         for row in range(self.list.count()):
             item = self.list.item(row)
             item.setText(self._item_text(item.data(Qt.ItemDataRole.UserRole)))
         self._update_details()
+        reloaded = self._reload_live_chars()
+        if reloaded:
+            show_toast(self.window(), self.tr('Updated and reloaded {count} active character(s).').format(count=reloaded),
+                       tone='success')
 
     def _history_loaded(self, exit_code, _status):
-        if exit_code != 0:
+        if exit_code != 0 or self.history is None:
             return
         found = {}
         stamp = None

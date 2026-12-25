@@ -2,7 +2,9 @@ import ast
 import hashlib
 import importlib.util
 import inspect
+import io
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -47,6 +49,7 @@ CHARACTER_DISPLAY_NAMES = {
 
 _custom_class_cache = {}
 _team_class_cache = {}
+_runs_builtin_cache = {}
 # Framework character sources never change at runtime, but the team code checks read
 # them once per member per team, which turns a scan over every team into a hundred
 # file reads. Cache the result and keep the existing clear hooks pointed at it.
@@ -650,6 +653,7 @@ def _write_team_code(team, codes, import_codes=None, mode=None):
 def clear_team_char_cache(team=None, char_cls_or_name=None):
     if team is None:
         _team_class_cache.clear()
+        _runs_builtin_cache.clear()
         clear_builtin_code_cache()
         return
     team_key = get_team_key(team)
@@ -657,7 +661,28 @@ def clear_team_char_cache(team=None, char_cls_or_name=None):
     for key in tuple(_team_class_cache):
         if key[0] == team_key and (class_name is None or key[1] == class_name):
             _team_class_cache.pop(key, None)
+    for key in tuple(_runs_builtin_cache):
+        if key[1] == team_key and (class_name is None or key[2] == class_name):
+            _runs_builtin_cache.pop(key, None)
     clear_builtin_code_cache()
+
+
+def _cached_runs_builtin_code(base, class_names, char_cls, path):
+    py_stat = path.stat()
+    manifest_path = Path(base) / TEAM_MANIFEST_FILE
+    try:
+        manifest_mtime = manifest_path.stat().st_mtime_ns
+    except OSError:
+        manifest_mtime = None
+    builtin_text = read_builtin_char_code(char_cls)
+    cache_key = (str(Path(base).resolve()), get_team_key(class_names), char_cls.__name__)
+    signature = (py_stat.st_mtime_ns, py_stat.st_size, manifest_mtime, builtin_text)
+    cached = _runs_builtin_cache.get(cache_key)
+    if cached is not None and cached[0] == signature:
+        return cached[1]
+    result = _runs_builtin_code(base, class_names, char_cls, path.read_text(encoding="utf-8"))
+    _runs_builtin_cache[cache_key] = (signature, result)
+    return result
 
 
 def load_team_char_class(char_cls, team, folder=None):
@@ -670,7 +695,7 @@ def load_team_char_class(char_cls, team, folder=None):
     if not path.exists():
         return char_cls
     try:
-        if _runs_builtin_code(base, class_names, char_cls, path.read_text(encoding="utf-8")):
+        if _cached_runs_builtin_code(base, class_names, char_cls, path):
             return char_cls
         return _load_team_char_class_from_file(char_cls, class_names, path, from_override=folder is not None)
     except Exception as e:
@@ -692,6 +717,8 @@ def _load_team_char_class_from_file(char_cls, team, path, from_override=False):
     if cached and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
         return cached[2]
     custom_cls = _load_class_from_file(char_cls, path, f"{module_name}_{stat.st_mtime_ns}")
+    custom_cls._echodesk_code_source = "打本变体" if from_override else "队伍代码"
+    custom_cls._echodesk_code_folder = str(path.parent)
     _team_class_cache[cache_key] = (stat.st_mtime_ns, stat.st_size, custom_cls)
     return custom_cls
 
@@ -742,11 +769,24 @@ def export_custom_team(team, destination, name, description, author, version, al
     return archive_path
 
 
-def inspect_team_archive(archive_path):
-    archive_path = Path(archive_path)
-    if not archive_path.is_file() or not zipfile.is_zipfile(archive_path):
+def inspect_team_archive(archive_path, *, archive_name=None):
+    if isinstance(archive_path, (bytes, bytearray, memoryview)):
+        source = io.BytesIO(archive_path)
+        label = archive_name or "team.zip"
+    elif hasattr(archive_path, "read"):
+        source = archive_path
+        label = archive_name or getattr(archive_path, "name", "team.zip")
+    else:
+        archive_path = Path(archive_path)
+        if not archive_path.is_file() or not zipfile.is_zipfile(archive_path):
+            raise ValueError("Please select a valid zip file")
+        source = archive_path
+        label = archive_path.name
+    if not isinstance(source, Path) and not zipfile.is_zipfile(source):
         raise ValueError("Please select a valid zip file")
-    with zipfile.ZipFile(archive_path) as archive:
+    if hasattr(source, "seek"):
+        source.seek(0)
+    with zipfile.ZipFile(source) as archive:
         names = archive.namelist()
         if any(Path(name).name != name or name.startswith(("/", "\\")) for name in names):
             raise ValueError("Archive contains invalid paths")
@@ -776,7 +816,7 @@ def inspect_team_archive(archive_path):
             # 新版导出窗口填的配置; 不对就丢掉(说明里拼的那份文字还在), 不拦导入
             details = read_team_details(manifest, class_names)
             if details is None:
-                logger.warning(f"inspect_team_archive drop bad details in {archive_path.name}")
+                logger.warning(f"inspect_team_archive drop bad details in {label}")
                 manifest.pop(TEAM_DETAILS_KEY, None)
             else:
                 manifest[TEAM_DETAILS_KEY] = details

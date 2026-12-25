@@ -1322,9 +1322,11 @@ class BaseCombatTask(CombatCheck):
                 self.info_set('Chars', ', '.join(translated_names))
                 message = (self.tr('loaded chars success {c} {confidence}') if self._app is not None
                            else 'loaded chars success {c} {confidence}')
+                from src.char.CharFactory import describe_char_code_source
                 for c in self.chars:
                     if c is not None:
-                        self.log_info(message.format(c=c, confidence=c.confidence))
+                        source = describe_char_code_source(c)
+                        self.log_info(f'{message.format(c=c, confidence=c.confidence)} [{source}]')
             return True
 
     def _drop_doubted_chars(self, old_chars):

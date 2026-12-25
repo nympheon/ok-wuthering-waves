@@ -88,12 +88,26 @@ def code_tag(entry):
         return ''
     try:
         from src.char.CharFactory import char_dict
-        from src.char.CustomCharLoader import read_builtin_char_code, read_folder_char_code
+        from src.char.CustomCharLoader import _runs_builtin_code, normalize_team, read_builtin_char_code
+        from src.coco.characters.defaults import resolve_default_class, source_preferences
         classes = {info['cls'].__name__: info['cls'] for info in char_dict.values()}
+        prefs = source_preferences()
+        class_names = normalize_team(entry.members)
         digest = hashlib.md5()
         for name in sorted(entry.members):
-            text = read_builtin_char_code(classes[name]) if status == CODE_BUILTIN \
-                else read_folder_char_code(entry.local_folder, entry.members, classes[name])
+            builtin_cls = classes[name]
+            effective_builtin = resolve_default_class(builtin_cls, prefs)
+            if status == CODE_BUILTIN:
+                text = read_builtin_char_code(effective_builtin)
+            else:
+                folder = Path(entry.local_folder)
+                path = folder / f'{name}.py'
+                if path.is_file():
+                    raw = path.read_text(encoding='utf-8')
+                    text = (read_builtin_char_code(effective_builtin)
+                            if _runs_builtin_code(folder, class_names, builtin_cls, raw) else raw)
+                else:
+                    text = read_builtin_char_code(effective_builtin)
             digest.update(f'{name}\n{text.replace(chr(13) + chr(10), chr(10))}\n'.encode('utf-8'))
     except Exception as e:  # noqa: BLE001 算不出来就当不知道
         logger.warning(f'endgame: code tag of {entry.team_key} failed: {e}')
@@ -137,10 +151,14 @@ def use_team_code(task, overrides):
 
 
 def program_f_delay(task):
-    """「F 之后等待(秒)」(自动战斗的设置): 手动按 F 时等这么久才开打, 持宏队伍的启动轴门也按它等怪。读不到当 0。"""
+    """「F 之后等待(秒)」(自动战斗的设置): 手动按 F 时等这么久才开打, 持宏队伍的启动轴门也按它等怪。
+    仅在开启「按 F 开战」时生效，读不到或未开启当 0。"""
     try:
         for card in task.executor.trigger_tasks:
             if type(card).__name__ == 'FStartCombatTask':
+                auto = card._auto_combat() if callable(getattr(card, '_auto_combat', None)) else None
+                if auto is not None and not getattr(auto, 'f_start_enabled', True):
+                    return 0.0
                 return max(0.0, float(card.f_start_delay))
         return 0.0
     except Exception:  # noqa: BLE001 设置读不出来就当不用等, 别让打本停在这

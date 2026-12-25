@@ -24,10 +24,22 @@ log = logging.getLogger(__name__)
 
 
 def recorder_for(executor):
-    for candidate in getattr(executor, 'trigger_tasks', ()):
+    tasks = getattr(executor, 'trigger_tasks', ())
+    key = (id(tasks), len(tasks)) if hasattr(tasks, '__len__') else None
+    cached = getattr(executor, '_axis_recorder_cache', None)
+    if key is not None and isinstance(cached, tuple) and cached[0] == key:
+        return cached[1]
+    found = None
+    for candidate in tasks:
         if type(candidate).__name__ == 'AxisRecorderTask':
-            return candidate.recorder
-    return None
+            found = candidate.recorder
+            break
+    if key is not None:
+        try:
+            executor._axis_recorder_cache = (key, found)
+        except Exception:
+            pass
+    return found
 
 
 def _capture(executor, task=None):

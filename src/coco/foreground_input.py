@@ -94,7 +94,14 @@ class SendInput(BaseInteraction):
         self.hwnd_window = hwnd_window
         self._held = {}
         self._input_lock = RLock()
+        self._last_unfocused_log = 0.0
         _active_backends.add(self)
+
+    def _log_unfocused(self, action):
+        now = time.monotonic()
+        if now - self._last_unfocused_log >= 2.0:
+            self._last_unfocused_log = now
+            logger.debug(f'SendInput 跳过 {action}：游戏窗口未在前台')
 
     def clickable(self):
         return self.hwnd_window.is_foreground()
@@ -143,11 +150,14 @@ class SendInput(BaseInteraction):
         self._release(('key', key))
 
     def send_key(self, key, down_time=0.01):
-        if self.send_key_down(key):
-            try:
-                time.sleep(max(0.0, down_time))
-            finally:
-                self.send_key_up(key)
+        if not self.send_key_down(key):
+            self._log_unfocused(f'send_key({key})')
+            return False
+        try:
+            time.sleep(max(0.0, down_time))
+        finally:
+            self.send_key_up(key)
+        return True
 
     def mouse_down(self, x=-1, y=-1, name=None, key='left'):
         if self.clickable() and x != -1 and y != -1:
@@ -161,13 +171,16 @@ class SendInput(BaseInteraction):
         from pynput.mouse import Controller
 
         if not self.clickable():
-            return
+            self._log_unfocused(f'click({key})')
+            return False
         BaseInteraction.click(self, x, y, name=name)
         if move_back:
             cursor = Controller()
             previous = cursor.position
+        pressed = False
         try:
             if self.mouse_down(x, y, name=name, key=key):
+                pressed = True
                 try:
                     time.sleep(max(0.0, down_time))
                 finally:
@@ -175,6 +188,7 @@ class SendInput(BaseInteraction):
         finally:
             if move_back and self.clickable():
                 cursor.position = previous
+        return pressed
 
     def move(self, x, y):
         from pynput.mouse import Controller
@@ -185,14 +199,18 @@ class SendInput(BaseInteraction):
     def scroll(self, x, y, scroll_amount):
         from pynput.mouse import Controller
 
+        if not self.clickable():
+            self._log_unfocused('scroll')
+            return False
         self.move(x, y)
         mouse = Controller()
         direction = 1 if scroll_amount > 0 else -1
         for _ in range(abs(int(scroll_amount))):
             if not self.clickable():
-                return
+                return False
             mouse.scroll(0, direction)
             time.sleep(0.001)
+        return True
 
     def swipe(self, x1, y1, x2, y2, duration, settle_time=0):
         if not self.mouse_down(x1, y1):

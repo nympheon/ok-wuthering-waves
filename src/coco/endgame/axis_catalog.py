@@ -11,7 +11,9 @@ src/endgame/axis_overrides.json 里按文件名手工校正。
 """
 import hashlib
 import json
+import os
 import re
+import tempfile
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
@@ -731,12 +733,44 @@ def _read_json_list(path):
     return payload if isinstance(payload, list) else []
 
 
+_workshop_details_cache = None
+
+
 def save_workshop_codes(codes, path=None):
+    global _workshop_details_cache
     path = Path(path) if path is not None else _workshop_cache_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(path.name + '.tmp')
-    temp.write_text(json.dumps(list(codes), ensure_ascii=False), encoding='utf-8')
-    temp.replace(path)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode='w', encoding='utf-8', dir=path.parent,
+            prefix=f'.{path.name}-', suffix='.tmp', delete=False,
+        ) as output:
+            temporary = Path(output.name)
+            json.dump(list(codes), output, ensure_ascii=False)
+        os.replace(temporary, path)
+        _workshop_details_cache = None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _cached_workshop_details_index():
+    global _workshop_details_cache
+    path = _workshop_cache_path()
+    try:
+        st = path.stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = (str(path), None, None)
+    if _workshop_details_cache is not None and _workshop_details_cache[0] == key:
+        return _workshop_details_cache[1]
+    index = {}
+    for entry in workshop_entries(load_cached_workshop_codes(path), overrides={}):
+        if entry.details is not None:
+            index.setdefault(entry.identity(), []).append(entry)
+    _workshop_details_cache = (key, index)
+    return index
 
 
 def refresh_workshop_codes(path=None):
@@ -770,9 +804,11 @@ def workshop_details(team, name, author, version, codes=None, description=None):
         key = (get_team_key(normalize_team(team)), name_key(name), name_key(author), version)
     except ValueError:
         return None
-    codes = load_cached_workshop_codes() if codes is None else codes
-    found = [entry for entry in workshop_entries(codes, overrides={})
-             if entry.details is not None and entry.identity() == key]
+    if codes is None:
+        found = list(_cached_workshop_details_index().get(key, ()))
+    else:
+        found = [entry for entry in workshop_entries(codes, overrides={})
+                 if entry.details is not None and entry.identity() == key]
     if description is not None:
         title = name_key(description_title(description, name))
         found.sort(key=lambda entry: name_key(entry.title) != title)  # 标题一样的排前面, 其余照原来的顺序

@@ -140,9 +140,8 @@ class NightmareNestTask(WWOneTimeTask, BaseCombatTask):
             if not captured_early:
                 self.sleep(3)
                 if need_find and not self.walk_find_echo(time_out=5, backward_time=2.5):
-                    dropped = self.yolo_find_echo(turn=True, use_color=False, time_out=30)[0]
-                    logger.info(f'声骸识别模型检测掉落结果 {dropped}')
-                    if not dropped and not is_team:
+                    dropped = False
+                    if not is_team:
                         if pickup_teleports >= self.max_pickup_teleports:
                             self._skip_stalled_nest(nest)
                             return
@@ -158,10 +157,7 @@ class NightmareNestTask(WWOneTimeTask, BaseCombatTask):
                                             raise_if_not_found=False) and self._travel_to_nest_or_skip(nest):
                             self.sleep(2)
                             self.run_until(lambda: False, 'w', time_out=2, running=True)
-                            if not self.walk_find_echo(time_out=5, backward_time=2.5):
-                                dropped = self.yolo_find_echo(turn=True, use_color=False, time_out=30)[0]
-                                logger.info(f'重新传送后，声骸识别模型检测掉落结果 {dropped}')
-                            else:
+                            if self.walk_find_echo(time_out=5, backward_time=2.5):
                                 dropped = True
                                 self.log_info(self.tr('farm echo walk find true after re-teleport'))
                 else:

@@ -108,7 +108,7 @@ class AutoCombatTask(BaseCombatTask, TriggerTask):
     def disable(self):
         # The UI thread only invalidates state; the executor performs the reset.
         self._reset_combat_on_run = True
-        self._f_key_start.reset()
+        self._f_key_start.close()
         super().disable()
 
     def reset_auto_combat(self, reason):

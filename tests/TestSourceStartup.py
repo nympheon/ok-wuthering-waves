@@ -29,7 +29,9 @@ class TestSourceStartup(unittest.TestCase):
             try:
                 self.assertIsInstance(page, SourceAboutTab)
                 self.assertIsNone(page.update_card)
-                self.assertEqual(page.findChildren(QPushButton), [])
+                self.assertIsNone(page.choose_update_source())
+                self.assertIsNotNone(page.export_button)
+                self.assertIsNotNone(page.import_button)
                 self.assertEqual(self.app.applicationName(), 'EchoDesk')
                 self.assertEqual(self.app.applicationDisplayName(), '回声 · EchoDesk')
                 self.assertEqual(self.app.organizationName(), 'Nympheon')

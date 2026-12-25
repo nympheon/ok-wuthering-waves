@@ -194,13 +194,10 @@ class FarmMapTask(BigMap):
                     self.combat_once()
                     duration = time.time() - start
 
-                    while True:
-                        dropped, has_more = self.yolo_find_echo(use_color=False,
-                                                                turn=duration > 15 or self._has_health_bar)
-                        self.incr_drop(dropped)
+                    dropped = bool(self.pick_echo() or self.walk_find_echo())
+                    self.incr_drop(dropped)
+                    if dropped:
                         self.sleep(0.5)
-                        if not dropped or not has_more:
-                            break
 
                 star, distance, angle = self.find_direction_angle()
                 if not star:

@@ -28,7 +28,9 @@ class FKeyStart:
         self.task = task
         self.listener = None
         self.listen_failed = False
+        self.listen_error = None
         self.armed = False
+        self._cached_hwnds = ()
         self.key_down = False
         self.injected_f_down = False
         self.injected_f_until = 0.0
@@ -53,6 +55,7 @@ class FKeyStart:
             except (ImportError, OSError, RuntimeError) as error:
                 self.task.log_warning(f'无法监听物理 F 键：{error}')
                 self.listen_failed = True
+                self.listen_error = str(error)
                 return False
         return self.listener.is_alive()
 
@@ -62,6 +65,8 @@ class FKeyStart:
             self.listener.stop()
             self.listener = None
         self.listen_failed = False
+        self.listen_error = None
+        self._cached_hwnds = ()
         self.key_down = False
         self.injected_f_down = False
         self.injected_f_until = 0.0
@@ -99,7 +104,28 @@ class FKeyStart:
         # property separately. Keep synthetic F invisible to that shortcut too.
         return self.injected_f_down or time.monotonic() < self.injected_f_until
 
+    def _refresh_hwnd_snapshot(self):
+        if self.task.is_browser():
+            hwnd = getattr(getattr(getattr(self.task, 'executor', None), 'device_manager', None),
+                           'capture_method', None)
+            hwnd = getattr(hwnd, 'hwnd', 0)
+            self._cached_hwnds = (hwnd,) if hwnd else ()
+            return
+        window = getattr(self.task, 'hwnd', None)
+        if not window or getattr(window, 'is_child_session', False) is True:
+            self._cached_hwnds = ()
+            return
+        raw_hwnds = getattr(window, 'hwnds', None)
+        hwnds = [h for h in raw_hwnds if isinstance(h, int) and h] if isinstance(raw_hwnds, (list, tuple, set)) else []
+        main_hwnd = getattr(window, 'hwnd', 0)
+        if isinstance(main_hwnd, int) and main_hwnd and main_hwnd not in hwnds:
+            hwnds.insert(0, main_hwnd)
+        self._cached_hwnds = tuple(hwnds)
+
     def _game_in_foreground(self):
+        hwnds = self._cached_hwnds
+        if hwnds:
+            return any(is_foreground_window(hwnd) for hwnd in hwnds)
         if self.task.is_browser():
             hwnd = getattr(self.task.executor.device_manager.capture_method, 'hwnd', 0)
             return bool(hwnd and is_foreground_window(hwnd))
@@ -131,6 +157,7 @@ class FKeyStart:
         if not self.task.in_realm():
             self.reset()
             return False
+        self._refresh_hwnd_snapshot()
         self.armed = True
         now = time.monotonic()
         self._observe_prompt(now)

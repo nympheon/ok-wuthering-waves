@@ -1,29 +1,31 @@
 """Home quick controls adapted from coco-ww cd8c76e (HomeTab.py)."""
 
 from datetime import datetime
+from pathlib import Path
 
 from PySide6.QtCore import QPoint, QTimer, Qt
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QMenu, QVBoxLayout
+from PySide6.QtWidgets import QHBoxLayout, QMenu, QVBoxLayout, QWidget
 
 from ok import og
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.cards import Card
 from ok.ui.qt.kit.labels import Label
+from ok.ui.qt.kit.switch import Switch
 from ok.ui.qt.kit.tabs import TabStrip
-from ok.ui.qt.shell.run_bar import game_display_name
 from ok.ui.qt.tasks.tasks_page import set_trigger_enabled, start_task, stop_task, task_active, task_status
 from ok.ui.qt.widget.CustomTab import CustomTab
 from ok.util.config import Config
 
 from src.coco.endgame.axis_catalog import MODE_MATRIX, MODE_TOWER, MODE_WASTES
-from src.coco.endgame.last_runs import count_done, load_last_runs
+from src.coco.endgame.last_runs import LAST_RUNS_FILE, count_done, load_last_runs
 from src.coco.endgame.planner import COPY_NONE, COPY_TO_2, COPY_TO_3, wastes_level_label
-from src.coco.endgame.settings import load_settings, matrix_stable, tower_copy, wastes_level_picks
-from src.coco.gui.DashboardTab import DashboardTab
+from src.coco.endgame.settings import SETTINGS_FILE, load_settings, matrix_stable, tower_copy, wastes_level_picks
+from src.coco.gui.CombatAnalysisTab import CombatAnalysisTab
 from src.coco.gui.EndgameTab import EndgameTab
 from src.coco.keybar import SHOW as KEY_BAR_SHOW
-from src.coco.recorder.RecorderTab import AxisRecorderTab
 from src.coco.recorder.recording import party_snapshot
+from src.gui.CharacterCodeTab import CharacterCodeTab
+from src.ocr import get_ocr_backend_status
 
 
 FARM_MODE = 'farm'
@@ -33,6 +35,13 @@ QUICK_TASKS = {
     MODE_MATRIX: ('MatrixTask', 'Auto Matrix'),
     MODE_WASTES: ('WastesTask', 'Auto Wastes'),
 }
+
+
+def _file_mtime(path):
+    try:
+        return Path(path).stat().st_mtime_ns
+    except OSError:
+        return None
 
 
 class HomeTab(CustomTab):
@@ -48,32 +57,45 @@ class HomeTab(CustomTab):
 
     def __init__(self):
         super().__init__()
-        connection = QHBoxLayout()
-        text = QVBoxLayout()
-        self.connection = Label('', 'title')
-        self.connection_detail = Label('', 'secondary')
-        text.addWidget(self.connection)
-        text.addWidget(self.connection_detail)
-        connection.addLayout(text, 1)
-        connect = Button(self.tr('Game connection'), 'gamepad')
-        connect.clicked.connect(self._connection)
-        connection.addWidget(connect)
-        self.executor_button = Button(self.tr('Start'), 'power', variant='primary')
-        self.executor_button.clicked.connect(self._toggle_executor)
-        connection.addWidget(self.executor_button)
-        self.addLayout(connection)
+        self._endgame_settings_cache = (None, None)
+        self._last_runs_cache = (None, None)
 
+        # Compact live status card: Party + active code source + OCR backend pill
+        status_body = QWidget()
+        status_layout = QVBoxLayout(status_body)
+        status_layout.setContentsMargins(0, 0, 0, 0)
+        status_layout.setSpacing(6)
+        party_row = QHBoxLayout()
         self.team = Label('', 'body', word_wrap=True)
         self.team.setTextFormat(Qt.TextFormat.PlainText)
-        self.add_card(self.tr('Party'), self.team)
+        party_row.addWidget(self.team, 1)
+        self.ocr_status = Label('', 'caption')
+        self.ocr_status.setTextFormat(Qt.TextFormat.PlainText)
+        party_row.addWidget(self.ocr_status, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        status_layout.addLayout(party_row)
+        self.add_card(self.tr('Party & Runtime Status'), status_body)
 
+        # Quick action cards row: Daily + Auto Combat + Quick Farm/Endgame
         cards = QHBoxLayout()
+        daily_card, self.daily_status, self.daily_details, self.daily_button = self._card(
+            'Daily', self._toggle_daily, lambda: self._settings('DailyTask'))
+        cards.addWidget(daily_card, 1)
+
         combat_card, self.combat_status, self.combat_details, self.combat_button = self._card(
             'Auto Combat', self._toggle_combat, lambda: self._settings('AutoCombatTask'))
-        self.key_bar_toggle = QCheckBox(self.tr(KEY_BAR_SHOW), combat_card)
-        self.key_bar_toggle.setToolTip(self.tr('战斗时在游戏画面上显示当前角色这一段按哪些键'))
+        key_bar_row = QHBoxLayout()
+        key_bar_label = Label(self.tr(KEY_BAR_SHOW), 'secondary')
+        key_bar_tip = self.tr('战斗时在游戏画面上显示当前角色这一段按哪些键（仅支持宿主机原生 PC 窗口）')
+        key_bar_label.setToolTip(key_bar_tip)
+        self.key_bar_toggle = Switch(False, combat_card)
+        self.key_bar_toggle.setToolTip(key_bar_tip)
         self.key_bar_toggle.toggled.connect(self._toggle_key_bar)
-        combat_card.layout().addWidget(self.key_bar_toggle, alignment=Qt.AlignmentFlag.AlignLeft)
+        key_bar_row.addWidget(key_bar_label)
+        key_bar_row.addWidget(self.key_bar_toggle)
+        key_bar_row.addStretch(1)
+        combat_card.layout().addLayout(key_bar_row)
+        cards.addWidget(combat_card, 1)
+
         self.quick_settings = Config('EchoDeskHome', {'quick_mode': FARM_MODE})
         self.active_quick_mode = None
         farm_card, self.farm_status, self.farm_details, self.farm_button = self._card(
@@ -87,25 +109,30 @@ class HomeTab(CustomTab):
         self.farm_target = Button(self.tr('Farm target'), 'chevron-down')
         self.farm_target.clicked.connect(self._open_quick_target)
         farm_card.layout().addWidget(self.farm_target, alignment=Qt.AlignmentFlag.AlignLeft)
-        cards.addWidget(combat_card, 1)
         cards.addWidget(farm_card, 1)
         self.addLayout(cards)
 
         tools = QHBoxLayout()
-        dashboard = Button(self.tr('Combat Dashboard'), 'pulse')
-        dashboard.clicked.connect(lambda: self._open_tab(DashboardTab))
+        code_btn = Button(self.tr('Character Code'), 'code')
+        code_btn.clicked.connect(lambda: self._open_tab(CharacterCodeTab))
+        tools.addWidget(code_btn)
+        dashboard = Button(self.tr('Live Dashboard'), 'pulse')
+        dashboard.clicked.connect(lambda: self._open_analysis(replay=False))
         tools.addWidget(dashboard)
         replay = Button(self.tr('Combat Replay'), 'play')
-        replay.clicked.connect(lambda: self._open_tab(AxisRecorderTab))
+        replay.clicked.connect(lambda: self._open_analysis(replay=True))
         tools.addWidget(replay)
         tools.addStretch()
         self.addLayout(tools)
+
         self.timer = QTimer(self)
         self.timer.setInterval(500)
         self.timer.timeout.connect(self.refresh)
         self.quick_tabs.current_changed.connect(self._on_quick_mode_changed)
-        if ensure := getattr(getattr(og, 'my_app', None), 'ensure_key_bar', None):
-            ensure()
+        basic = self._basic_config()
+        if basic is not None and basic.get(KEY_BAR_SHOW):
+            if ensure := getattr(getattr(og, 'my_app', None), 'ensure_key_bar', None):
+                ensure()
 
     def _card(self, title, trigger, settings):
         card = Card()
@@ -142,35 +169,36 @@ class HomeTab(CustomTab):
         executor = self.executor or getattr(og, 'executor', None)
         return executor.get_task_by_class_name(class_name) if executor is not None else None
 
-    @staticmethod
-    def _run_bar():
-        return getattr(getattr(og, 'main_window', None), 'run_bar', None)
+    def _cached_endgame_settings(self):
+        mtime = _file_mtime(SETTINGS_FILE)
+        if self._endgame_settings_cache[0] != mtime or self._endgame_settings_cache[1] is None:
+            self._endgame_settings_cache = (mtime, load_settings())
+        return self._endgame_settings_cache[1]
+
+    def _cached_last_runs(self):
+        mtime = _file_mtime(LAST_RUNS_FILE)
+        if self._last_runs_cache[0] != mtime or self._last_runs_cache[1] is None:
+            self._last_runs_cache = (mtime, load_last_runs())
+        return self._last_runs_cache[1]
 
     def refresh(self):
         window = getattr(og, 'main_window', None)
-        run_bar = self._run_bar()
-        if run_bar is not None:
-            self.executor_button.setText(run_bar.executor_button.text())
-            self.executor_button.setEnabled(run_bar.executor_button.isEnabled())
-            self.executor_button.set_hint(run_bar.hotkey())
-        else:
-            self.executor_button.setEnabled(False)
-        manager = getattr(og, 'device_manager', None)
-        device = manager.get_preferred_device() if manager else None
-        self.connection.setText(game_display_name(getattr(og, 'config', None) or {}))
-        if not device:
-            self.connection_detail.setText(self.tr('No game selected'))
-        else:
-            details = [self.tr('Connected') if device.get('connected') else self.tr('Disconnected')]
-            if device.get('resolution'):
-                details.append(str(device['resolution']))
-            self.connection_detail.setText('  ·  '.join(details))
         executor = self.executor or getattr(og, 'executor', None)
         current = getattr(executor, 'current_task', None)
         auto, farm = self._task('AutoCombatTask'), self._task('FarmEchoTask')
+        daily = self._task('DailyTask')
         members = party_snapshot(current) or party_snapshot(auto) or party_snapshot(farm)
-        self.team.setText('  ·  '.join(self.tr(member['name']) for member in members)
-                          or self.tr('Party not recognized yet'))
+        if members:
+            parts = []
+            for member in members:
+                name = self.tr(member['name'])
+                source = member.get('code_source')
+                parts.append(f'{name} [{source}]' if source else name)
+            self.team.setText('  ·  '.join(parts))
+        else:
+            self.team.setText(self.tr('Party not recognized yet'))
+        self._show_ocr_status()
+        self._show_daily(daily, window, executor)
         self._show_combat(auto, current)
         quick_tasks = {mode: self._task(name) for mode, (name, _) in QUICK_TASKS.items()}
         active = [mode for mode, task in quick_tasks.items() if task is not None and task_active(task)]
@@ -187,6 +215,38 @@ class HomeTab(CustomTab):
         else:
             self._show_endgame(mode, task)
 
+    def _show_ocr_status(self):
+        info = get_ocr_backend_status()
+        if not info['ready']:
+            self.ocr_status.setText(self.tr('OCR: Initializing'))
+            self.ocr_status.setToolTip('')
+        elif info['is_fallback']:
+            self.ocr_status.setText(self.tr('OCR: CPU (Fallback)'))
+            self.ocr_status.setToolTip(f"{info['device_name']}\n{info['fallback_reason']}")
+        else:
+            self.ocr_status.setText(self.tr('OCR: Intel iGPU'))
+            self.ocr_status.setToolTip(f"{info['device']} · {info['device_name']}")
+
+    def _show_daily(self, task, window, executor):
+        self.daily_button.setEnabled(task is not None and window is not None)
+        active = task is not None and task_active(task)
+        paused = task is not None and task.enabled and task.paused
+        status = task_status(task, executor) if task is not None and executor is not None else None
+        self.daily_status.setText(status[0] if status else self.tr('Ready'))
+        self.daily_button.setText(self.tr('Stop' if active else 'Resume' if paused else 'Start'))
+        self.daily_button.set_icon('stop' if active else 'play')
+        if task is None:
+            self.daily_details.clear()
+            return
+        details = []
+        info = getattr(task, 'info', None) or {}
+        if (stamina := info.get('current_stamina')) is not None:
+            details.append(f"{self.tr('Stamina')}: {stamina}")
+        for key in ('Daily Activity', 'Task Progress'):
+            if info.get(key):
+                details.append(f'{self.tr(key)}: {info[key]}')
+        self.daily_details.setText('  ·  '.join(details))
+
     def _show_combat(self, task, current):
         self.combat_button.setEnabled(task is not None)
         enabled = task is not None and task.enabled
@@ -196,10 +256,19 @@ class HomeTab(CustomTab):
         self.combat_button.set_icon('stop' if enabled else 'play')
         keys = ('Auto Target', 'Use Liberation', 'Start Combat with F')
         options = [self.tr(key) for key in keys if task is not None and task.config.get(key, False)]
+        f_start = getattr(task, '_f_key_start', None)
+        if f_start is not None and getattr(f_start, 'listen_failed', False):
+            options.append(self.tr('F-key hook failed'))
+        key_bar = getattr(getattr(og, 'my_app', None), 'key_bar', None)
+        if key_bar is not None and getattr(getattr(key_bar, '_watch', None), 'last_error', None):
+            options.append(self.tr('Key bar error'))
         self.combat_details.setText('  ·  '.join(options))
         basic = self._basic_config()
         self.key_bar_toggle.setEnabled(basic is not None)
         checked = bool(basic.get(KEY_BAR_SHOW)) if basic is not None else False
+        if checked and key_bar is None:
+            if ensure := getattr(getattr(og, 'my_app', None), 'ensure_key_bar', None):
+                ensure()
         if self.key_bar_toggle.isChecked() != checked:
             self.key_bar_toggle.blockSignals(True)
             self.key_bar_toggle.setChecked(checked)
@@ -246,7 +315,7 @@ class HomeTab(CustomTab):
         if task is None:
             self.farm_details.clear()
             return
-        options = load_settings()
+        options = self._cached_endgame_settings()
         if mode == MODE_TOWER:
             copy_label = {COPY_NONE: '三座塔 12 层', COPY_TO_2: '残响、回音第 3–4 层 + 深境之塔',
                           COPY_TO_3: '残响、回音第 4 层 + 深境之塔'}
@@ -265,7 +334,7 @@ class HomeTab(CustomTab):
             total = getattr(task, 'planned', 0)
             progress = f'{done}/{total}' if total else str(done)
             details.append(self.tr('Progress {count}').format(count=progress))
-        elif record := load_last_runs().get(mode):
+        elif record := self._cached_last_runs().get(mode):
             try:
                 date = datetime.fromtimestamp(float(record['time'])).strftime('%Y-%m-%d')
                 done = record['done']
@@ -308,11 +377,6 @@ class HomeTab(CustomTab):
         task.config[key] = value
         self.refresh()
 
-    def _toggle_executor(self):
-        if (run_bar := self._run_bar()) is not None:
-            run_bar.refresh()
-            run_bar.toggle_executor()
-
     def _basic_config(self):
         executor = self.executor or getattr(og, 'executor', None)
         global_config = getattr(executor, 'global_config', None)
@@ -323,12 +387,26 @@ class HomeTab(CustomTab):
         if basic is None:
             return
         basic[KEY_BAR_SHOW] = bool(checked)
-        settings_page = getattr(getattr(og, 'main_window', None), 'settings_page', None)
+        if checked:
+            if ensure := getattr(getattr(og, 'my_app', None), 'ensure_key_bar', None):
+                ensure()
+        window = getattr(og, 'main_window', None)
+        setting_tab = getattr(window, 'setting_tab', None)
+        settings_page = (setting_tab.page() if setting_tab is not None and callable(getattr(setting_tab, 'is_built', None))
+                         and setting_tab.is_built() else getattr(window, 'settings_page', None))
         if settings_page is not None:
             for section in getattr(settings_page, 'sections', ()):
                 if section.has_key(KEY_BAR_SHOW):
                     for form in getattr(section, 'forms', ()):
                         form.update_config()
+
+    def _toggle_daily(self):
+        if (task := self._task('DailyTask')) is not None:
+            if task_active(task):
+                stop_task(task)
+            else:
+                start_task(task, self)
+            self.refresh()
 
     def _toggle_combat(self):
         if (task := self._task('AutoCombatTask')) is not None:
@@ -358,10 +436,6 @@ class HomeTab(CustomTab):
             tab.show_mode(mode)
             window.switch_to(tab)
 
-    def _connection(self):
-        if (run_bar := self._run_bar()) is not None:
-            run_bar.open_popover()
-
     def _settings(self, class_name):
         if (task := self._task(class_name)) is not None and og.main_window is not None:
             og.main_window.show_task(task)
@@ -370,4 +444,16 @@ class HomeTab(CustomTab):
     def _open_tab(tab_class):
         window = og.main_window
         if window is not None and (tab := window.findChild(tab_class)) is not None:
+            window.switch_to(tab)
+
+    @staticmethod
+    def _open_analysis(*, replay=False):
+        window = og.main_window
+        if window is None:
+            return
+        if (tab := window.findChild(CombatAnalysisTab)) is not None:
+            if replay:
+                tab.show_replay()
+            else:
+                tab.show_dashboard()
             window.switch_to(tab)

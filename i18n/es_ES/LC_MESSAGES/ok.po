@@ -303,9 +303,6 @@ msgstr "Girar y Buscar"
 msgid "Walk"
 msgstr "Caminar"
 
-msgid "Yolo"
-msgstr "Yolo"
-
 msgid "Death Count"
 msgstr "Número de Muertes"
 
@@ -1218,10 +1215,6 @@ msgstr "No se encuentra el aviso F para entrar"
 
 msgid "can not walk to treasure!"
 msgstr "No se puede llegar a la recompensa"
-
-#, python-brace-format
-msgid "yolo found echo {echos}"
-msgstr "YOLO detectó Ecos: {echos}"
 
 msgid "Close the notice!"
 msgstr "Se cierra el aviso"

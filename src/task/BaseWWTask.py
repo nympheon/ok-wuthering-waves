@@ -208,47 +208,6 @@ class BaseWWTask(BaseTask):
     def has_target(self):
         return False
 
-    def walk_to_yolo_echo(self, time_out=8, update_function=None, echo_threshold=0.5):
-        last_direction = None
-        start = time.time()
-        no_echo_start = 0
-        while time.time() - start < time_out:
-            self.next_frame()
-            if self.pick_f():
-                self.log_debug('成功拾取声骸')
-                self._stop_last_direction(last_direction)
-                return True
-            if self.in_combat():
-                self.log_debug('拾取声骸时检测到战斗目标，停止拾取')
-                self._stop_last_direction(last_direction)
-                return False
-            echos = self.find_echos(threshold=echo_threshold)
-            if not echos:
-                if no_echo_start == 0:
-                    no_echo_start = time.time()
-                elif time.time() - no_echo_start > 3:
-                    self.log_debug('向前寻找声骸时未检测到声骸，停止寻找')
-                    break
-                next_direction = 'w'
-            else:
-                no_echo_start = 0
-                echo = echos[0]
-                center_distance = echo.center()[0] - self.width_of_screen(0.5)
-                threshold = 0.05 if not last_direction else 0.15
-                if abs(center_distance) < self.height_of_screen(threshold):
-                    if echo.y + echo.height > self.height_of_screen(0.65):
-                        next_direction = 's'
-                    else:
-                        next_direction = 'w'
-                elif center_distance > 0:
-                    next_direction = 'd'
-                else:
-                    next_direction = 'a'
-            last_direction = self._walk_direction(last_direction, next_direction)
-            if update_function is not None:
-                update_function()
-        self._stop_last_direction(last_direction)
-
     def _walk_direction(self, last_direction, next_direction):
         if next_direction != last_direction:
             self._stop_last_direction(last_direction)
@@ -282,73 +241,75 @@ class BaseWWTask(BaseTask):
         running = False
         last_target = None
         centered = False
-        while time.time() - start < time_out:
-            self.next_frame()
-            if end_condition:
-                ended = end_condition()
-                if ended:
-                    logger.info(f'向目标位置移动结束，结束条件结果 {ended}')
-                    break
-            treasure_icon = find_function()
-            if isinstance(treasure_icon, list):
-                if len(treasure_icon) > 0:
-                    treasure_icon = treasure_icon[0]
+        try:
+            while time.time() - start < time_out:
+                self.next_frame()
+                if end_condition:
+                    ended = end_condition()
+                    if ended:
+                        logger.info(f'向目标位置移动结束，结束条件结果 {ended}')
+                        break
+                treasure_icon = find_function()
+                if isinstance(treasure_icon, list):
+                    if len(treasure_icon) > 0:
+                        treasure_icon = treasure_icon[0]
+                    else:
+                        treasure_icon = None
+                if treasure_icon:
+                    last_target = treasure_icon
+                if last_target is None:
+                    next_direction = self.opposite_direction(last_direction)
+                    self.log_info(self.tr('find_function not found, change to opposite direction'))
                 else:
-                    treasure_icon = None
-            if treasure_icon:
-                last_target = treasure_icon
-            if last_target is None:
-                next_direction = self.opposite_direction(last_direction)
-                self.log_info(self.tr('find_function not found, change to opposite direction'))
-            else:
-                x, y = last_target.center()
-                y = max(0, y - self.height_of_screen(y_offset))
-                x_abs = abs(x - self.width_of_screen(0.5))
-                threshold = 0.04 if not last_direction else x_threshold
-                centered = centered or x_abs <= self.width_of_screen(threshold)
-                if not centered:
-                    if x > self.width_of_screen(0.5):
-                        next_direction = 'd'
+                    x, y = last_target.center()
+                    y = max(0, y - self.height_of_screen(y_offset))
+                    x_abs = abs(x - self.width_of_screen(0.5))
+                    threshold = 0.04 if not last_direction else x_threshold
+                    centered = centered or x_abs <= self.width_of_screen(threshold)
+                    if not centered:
+                        if x > self.width_of_screen(0.5):
+                            next_direction = 'd'
+                        else:
+                            next_direction = 'a'
                     else:
-                        next_direction = 'a'
+                        if last_direction == 's':
+                            center = 0.45
+                        elif last_direction == 'w':
+                            center = 0.6
+                        else:
+                            center = 0.5
+                        if y > self.height_of_screen(center):
+                            next_direction = 's'
+                        else:
+                            next_direction = 'w'
+                if next_direction != last_direction:
+                    if last_direction:
+                        self.send_key_up(last_direction)
+                        self.sleep(0.001)
+                    last_direction = next_direction
+                    if next_direction:
+                        self.send_key_down(next_direction)
+                if running:
+                    if not self.find_one('on_the_wall', threshold=0.7):
+                        self.log_info(self.tr('not on the wall, stop running'))
+                        self.mouse_up(key='right')
+                        running = False
                 else:
-                    if last_direction == 's':
-                        center = 0.45
-                    elif last_direction == 'w':
-                        center = 0.6
-                    else:
-                        center = 0.5
-                    if y > self.height_of_screen(center):
-                        next_direction = 's'
-                    else:
-                        next_direction = 'w'
-            if next_direction != last_direction:
-                if last_direction:
-                    self.send_key_up(last_direction)
-                    self.sleep(0.001)
-                last_direction = next_direction
-                if next_direction:
-                    self.send_key_down(next_direction)
+                    if next_direction == 'w' and self.find_one('on_the_wall', threshold=0.7):
+                        self.log_info(self.tr('on the wall, start running'))
+                        running = True
+                        self.mouse_down(key='right')
+                        self.sleep(0.1)
+                if use_hook and next_direction == 'w':
+                    if self.find_one('tool_teleport', 0.75):
+                        self.send_key(self.key_config['Tool Key'])
+                        self.sleep(3)
+                        continue
+        finally:
+            if last_direction:
+                self.send_key_up(last_direction)
             if running:
-                if not self.find_one('on_the_wall', threshold=0.7):
-                    self.log_info(self.tr('not on the wall, stop running'))
-                    self.mouse_up(key='right')
-            else:
-                if next_direction == 'w' and self.find_one('on_the_wall', threshold=0.7):
-                    self.log_info(self.tr('on the wall, start running'))
-                    running = True
-                    self.mouse_down(key='right')
-                    self.sleep(0.1)
-            if use_hook and next_direction == 'w':
-                if self.find_one('tool_teleport', 0.75):
-                    self.send_key(self.key_config['Tool Key'])
-                    self.sleep(3)
-                    continue
-        if last_direction:
-            self.send_key_up(last_direction)
-            self.sleep(0.001)
-        if running:
-            self.send_key_up(self.key_config.get('Dodge Key'))
+                self.mouse_up(key='right')
         if not end_condition:
             return last_direction is not None
         else:
@@ -522,18 +483,21 @@ class BaseWWTask(BaseTask):
                             check_combat=False):
         if time_out <= 0:
             return
+        right_held = False
         self.send_key_down(direction)
-        if running:
-            self.sleep(0.1)
-            self.mouse_down(key='right')
-        f_found = self.wait_until(
-            lambda: self.find_f_with_text(target_text=target_text) or (check_combat and self.in_combat()),
-            time_out=time_out,
-            raise_if_not_found=False)
-        self.send_key_up(direction)
-        if running:
-            self.sleep(0.1)
-            self.mouse_up(key='right')
+        try:
+            if running:
+                self.sleep(0.1)
+                self.mouse_down(key='right')
+                right_held = True
+            f_found = self.wait_until(
+                lambda: self.find_f_with_text(target_text=target_text) or (check_combat and self.in_combat()),
+                time_out=time_out,
+                raise_if_not_found=False)
+        finally:
+            self.send_key_up(direction)
+            if right_held:
+                self.mouse_up(key='right')
         if not f_found:
             if raise_if_not_found:
                 raise CannotFindException(self.tr('cant find the f to enter'))
@@ -546,25 +510,28 @@ class BaseWWTask(BaseTask):
                   post_walk=0):
         if time_out <= 0:
             return
-        self.send_key_down(direction)
-        if running:
-            self.sleep(0.1)
-            logger.debug(f'奔跑直到满足条件 {condiction}，移动方向 {direction}')
-            self.mouse_down(key='right')
-        start = time.time()
+        right_held = False
         result = None
-        while time.time() - start < time_out:
-            if result := condiction():
-                break
-            if target:
-                self.middle_click(interval=0.5)
-            self.sleep(0.02)
-        if result and post_walk:
-            self.sleep(post_walk)
-        self.send_key_up(direction)
-        if running:
-            self.sleep(0.1)
-            self.mouse_up(key='right')
+        self.send_key_down(direction)
+        try:
+            if running:
+                self.sleep(0.1)
+                logger.debug(f'奔跑直到满足条件 {condiction}，移动方向 {direction}')
+                self.mouse_down(key='right')
+                right_held = True
+            start = time.time()
+            while time.time() - start < time_out:
+                if result := condiction():
+                    break
+                if target:
+                    self.middle_click(interval=0.5)
+                self.sleep(0.02)
+            if result and post_walk:
+                self.sleep(post_walk)
+        finally:
+            self.send_key_up(direction)
+            if right_held:
+                self.mouse_up(key='right')
 
         if raise_if_not_found and not result:
             raise Exception(self.tr('wait condition failed while walking'))
@@ -593,42 +560,6 @@ class BaseWWTask(BaseTask):
         image = cv2.imread('tests/images/absorb.png')
         result = self.executor.ocr_lib(image, use_det=True, use_cls=False, use_rec=True)
         self.logger.info(f'OCR 识别结果：{result}')
-
-    def find_echos(self, threshold=0.3):
-        """
-        Main function to load ONNX model, perform inference, draw bounding boxes, and display the output image.
-
-        Args:
-            onnx_model (str): Path to the ONNX model.
-            input_image (ndarray): Path to the input image.
-
-        Returns:
-            list: List of dictionaries containing detection information such as class_id, class_name, confidence, etc.
-        """
-        # Load the ONNX model
-        ret = og.my_app.yolo_detect(self.frame, threshold=threshold, label=0)
-
-        for box in ret:
-            box.y += box.height * 1 / 3
-            box.height = 1
-        self.draw_boxes("echo", ret)
-        return ret
-
-    def yolo_find_all(self, threshold=0.3):
-        """
-        Main function to load ONNX model, perform inference, draw bounding boxes, and display the output image.
-
-        Args:
-            onnx_model (str): Path to the ONNX model.
-            input_image (ndarray): Path to the input image.
-
-        Returns:
-            list: List of dictionaries containing detection information such as class_id, class_name, confidence, etc.
-        """
-        # Load the ONNX model
-        boxes = og.my_app.yolo_detect(self.frame, threshold=threshold, label=-1)
-        ret = sorted(boxes, key=lambda detection: detection.confidence, reverse=True)
-        return ret
 
     def pick_echo(self):
         if self.find_f_with_text(target_text=self.absorb_echo_text()):
@@ -666,40 +597,6 @@ class BaseWWTask(BaseTask):
         if send_f:
             self.walk_until_f(time_out=2, backward_time=0, raise_if_not_found=raise_if_not_found)
         self.sleep(1)
-
-    def yolo_find_echo(self, use_color=False, turn=True, update_function=None, time_out=8, threshold=0.5):
-        max_echo_count = 0
-        if self.pick_echo():
-            self.sleep(0.5)
-            return True, True
-        front_box = self.box_of_screen(0.35, 0.35, 0.65, 0.53, hcenter=True)
-        color_threshold = 0.02
-        for i in range(4):
-            if turn:
-                self.center_camera()
-            echos = self.find_echos(threshold=threshold)
-            max_echo_count = max(max_echo_count, len(echos))
-            self.log_debug(f'声骸拾取上限 {max_echo_count}')
-            if echos:
-                self.log_info(self.tr('yolo found echo {echos}').format(echos=echos))
-                # return self.walk_to_box(self.find_echos, time_out=15, end_condition=self.pick_echo), max_echo_count > 1
-                return self.walk_to_yolo_echo(update_function=update_function, time_out=time_out), max_echo_count > 1
-            if use_color:
-                color_percent = self.calculate_color_percentage(echo_color, front_box)
-                self.log_debug(f'拾取声骸检测的颜色占比 {color_percent}')
-                if color_percent > color_threshold:
-                    # if self.debug:
-                    #     self.screenshot('echo_color_picked')
-                    self.log_debug(f'颜色占比 {color_percent} 超过阈值 {color_threshold}，开始移动')
-                    # return self.walk_to_box(self.find_echos, time_out=15, end_condition=self.pick_echo), max_echo_count > 1
-                    return self.walk_to_yolo_echo(update_function=update_function), max_echo_count > 1
-            if not turn and i == 0:
-                return False, max_echo_count > 1
-            self.send_key('a', down_time=0.05)
-            self.sleep(0.5)
-
-        self.center_camera()
-        return False, max_echo_count > 1
 
     def center_camera(self):
         # Cloud game: clicking middle at (0.5, 0.5) first moves the CDP mouse to
@@ -1463,12 +1360,6 @@ book_bar_color = {
     "r": (190, 255),
     "g": (190, 255),
     "b": (190, 255),
-}
-
-echo_color = {
-    'r': (200, 255),  # Red range
-    'g': (150, 220),  # Green range
-    'b': (130, 170)  # Blue range
 }
 
 

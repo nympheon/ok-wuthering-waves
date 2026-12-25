@@ -151,14 +151,20 @@ def monitor_cloud_window(exit_event):
 
     def monitor():
         from ok.device.capture_methods.browser import BrowserCaptureMethod
+        from src.coco.thread_priority import set_background_thread_priority
 
+        set_background_thread_priority()
         fitter = CloudWindowFitter()
-        while not exit_event.wait(2):
+        wait_seconds = 2.0
+        while not exit_event.wait(wait_seconds):
             try:
                 manager = og.device_manager
                 capture = getattr(manager, 'capture_method', None)
                 if isinstance(capture, BrowserCaptureMethod):
+                    wait_seconds = 2.0
                     fitter.check(capture)
+                else:
+                    wait_seconds = 5.0
             except Exception as error:
                 logger.debug(f'Could not measure cloud browser window: {error}')
 

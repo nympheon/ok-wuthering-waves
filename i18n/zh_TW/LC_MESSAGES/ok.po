@@ -284,9 +284,6 @@ msgstr "四方向搜尋"
 msgid "Walk"
 msgstr "後退再前進"
 
-msgid "Yolo"
-msgstr "Yolo模型"
-
 msgid "Death Count"
 msgstr "死亡次數"
 
@@ -1406,10 +1403,6 @@ msgstr "找不到進入的 F 互動提示"
 
 msgid "can not walk to treasure!"
 msgstr "無法走到獎勵處！"
-
-#, python-brace-format
-msgid "yolo found echo {echos}"
-msgstr "YOLO 檢測到聲骸：{echos}"
 
 msgid "Close the notice!"
 msgstr "關閉公告!"
@@ -3206,3 +3199,96 @@ msgstr "每次開始日常任務時，檢查並領取簽到等活動贈禮和全
 
 msgid "Claim Version Rewards"
 msgstr "領取版本獎勵"
+
+msgid "Start"
+msgstr "開始"
+
+msgid "Stop"
+msgstr "停止"
+
+msgid "Resume"
+msgstr "繼續"
+
+msgid "Ready"
+msgstr "就緒"
+
+msgid "Settings"
+msgstr "設定"
+
+msgid "Connected"
+msgstr "已連線"
+
+msgid "Disconnected"
+msgstr "未連線"
+
+msgid "In combat"
+msgstr "戰鬥中"
+
+msgid "Enabled"
+msgstr "已啟用"
+
+msgid "Disabled"
+msgstr "已停用"
+
+msgid "Enable"
+msgstr "啟用"
+
+msgid "Disable"
+msgstr "停用"
+
+msgid "Refresh"
+msgstr "重新整理"
+
+msgid "Pause"
+msgstr "暫停"
+
+msgid "Logs"
+msgstr "日誌"
+
+msgid "HUD hidden"
+msgstr "隊伍 HUD 隱藏"
+
+msgid "Value"
+msgstr "值"
+
+msgid "Running"
+msgstr "執行中"
+
+msgid "Time Elapsed"
+msgstr "已用時間"
+
+msgid "Stamina"
+msgstr "體力"
+
+msgid "Combat Analysis"
+msgstr "戰鬥復盤"
+
+msgid "Live Dashboard"
+msgstr "即時面板"
+
+msgid "Party & Runtime Status"
+msgstr "目前隊伍與執行狀態"
+
+msgid "OCR: Initializing"
+msgstr "OCR：初始化中"
+
+msgid "OCR: Intel iGPU"
+msgstr "OCR：Intel 核顯"
+
+msgid "OCR: CPU (Fallback)"
+msgstr "OCR：CPU（回退）"
+
+msgid "Team Code"
+msgstr "隊伍代碼"
+
+msgid "Workshop Settings"
+msgstr "工坊設定"
+
+msgid "Delete"
+msgstr "刪除"
+
+msgid "Recorder"
+msgstr "跑軸記錄"
+
+msgid "Offline Cache"
+msgstr "離線快取"

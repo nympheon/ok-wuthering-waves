@@ -4,8 +4,6 @@ import os
 import time
 from pathlib import Path
 
-import psutil
-
 from ok import Logger, og
 from ok.core.notifications import alert_error
 
@@ -14,12 +12,28 @@ GAME_PACKAGES = ('sd', 'hd', 'uhd')
 GAME_ASSETS_QUALITY_ERROR = 'Failed to read game assets quality config. Starting with HD assets.'
 RESTART_GRACE = 120
 RESTART_TIMEOUT = 600
+_psutil = None
+
+
+def _get_psutil():
+    global _psutil
+    if _psutil is None:
+        import psutil as psutil_mod
+        _psutil = psutil_mod
+    return _psutil
+
+
+def __getattr__(name):
+    if name == 'psutil':
+        return _get_psutil()
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
 
 def _game_pids(paths, session):
     """Include the bootstrap executable while the shipping client has no window."""
     from ok.child_session.win_api import process_session_id
 
+    psutil = _get_psutil()
     names = {os.path.basename(path) for path in paths}
     pids = set()
     for proc in psutil.process_iter(['name']):

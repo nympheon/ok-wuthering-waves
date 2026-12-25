@@ -46,6 +46,7 @@ class AxisRecorderTask(TriggerTask):
             'Record other combat tasks': 'Include battles from on-demand tasks such as farming Echoes.',
             'Record combat recognition': 'Save feature matches, OCR, color ratios, cooldowns and Concerto readings.',
             'Record combat logs': 'Save the automation thread’s logs during each recorded battle.',
+            'Record game events from plaintext Client.log': 'Read local Client.log (plaintext or XOR-obfuscated) from disk to annotate hits and skills without reading game memory.',
             'Combat recording media': 'Images save about four frames per second. Video saves up to twelve.',
             'Combat recording quality': 'Standard uses up to 960 px wide, High uses up to 1600 px, and Original uses the full resolution.',
             'Save recognition crops': 'Save full-resolution crops for recorded recognition results.',
@@ -78,7 +79,12 @@ class AxisRecorderTask(TriggerTask):
         super().on_create()
         self.recorder = Recorder(self)
         self.manual = ManualDriver(self)
+        if self.enabled:
+            install_hooks()
+
+    def enable(self):
         install_hooks()
+        super().enable()
 
     def run(self):
         if self.manual_mode:

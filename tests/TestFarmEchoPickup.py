@@ -2,7 +2,6 @@ import unittest
 from unittest.mock import Mock, call, patch
 
 from src.combat.CombatCheck import CombatCheck
-from src.scene.WWScene import WWScene
 from src.task.FarmEchoTask import FarmEchoTask
 
 
@@ -17,14 +16,12 @@ def make_task(config=None):
     task._has_treasure = False
     task._just_entered_boss_realm = True
     task.is_revived = False
-    task.yolo_time_out = 8
-    task.yolo_threshold = 0.5
     task.logger = Mock()
     for name in (
         'in_realm', 'manage_boss_parameters', 'init_parameters', 'teleport_to_boss_enabled',
         'teleport_to_configured_boss_and_prepare', 'in_realm_check', 'manage_boss_interactions',
         'in_combat', 'check_boss_name', 'combat_once', 'pick_echo', 'middle_click',
-        'yolo_find_echo', 'run_in_circle_to_find_echo', 'walk_find_echo', 'incr_drop',
+        'run_in_circle_to_find_echo', 'walk_find_echo', 'incr_drop',
         'sleep', 'log_info', 'log_debug'
     ):
         setattr(task, name, Mock())
@@ -74,37 +71,26 @@ class TestFarmEchoPickup(unittest.TestCase):
             has_sliver.return_value = True
             self.assertTrue(task.has_target())
 
-    def test_echo_end_needs_confirmation_and_live_health_cancels_it(self):
-        task = FarmEchoTask.__new__(FarmEchoTask)
-        task.combat_end_condition = Mock(return_value=True)
-        task.scene = WWScene()
-        task.reset_to_false = Mock(return_value=False)
-        with patch('src.task.FarmEchoTask.time.monotonic', side_effect=[1.0, 2.0, 2.5]):
-            self.assertTrue(task.check_combat_end(False))
-            self.assertIsNone(task.check_combat_end(True))
-            self.assertTrue(task.check_combat_end(False))
-            self.assertFalse(task.check_combat_end(False))
-
-        task.reset_to_false.assert_called_once_with(reason='end condition reached')
-
-    def test_pick_echo_failure_triggers_middle_click_before_yolo(self):
+    def test_legacy_yolo_pickup_method_falls_back_to_walk(self):
         task = make_task({"Repeat Farm Count": 1, "Echo Pickup Method": "Yolo"})
         task.pick_echo.return_value = False
-        task.yolo_find_echo.return_value = (True, False)
+        task.walk_find_echo.return_value = True
         steps = Mock()
         steps.attach_mock(task.middle_click, 'middle_click')
-        steps.attach_mock(task.yolo_find_echo, 'yolo_find_echo')
+        steps.attach_mock(task.walk_find_echo, 'walk_find_echo')
 
         task.do_run()
 
         self.assertEqual(
-            [
-                call.middle_click(after_sleep=0.2),
-                call.yolo_find_echo(turn=False, use_color=False, time_out=8, threshold=0.5)
-            ],
+            [call.middle_click(after_sleep=0.2), call.walk_find_echo()],
             steps.mock_calls
         )
         task.incr_drop.assert_called_once_with(True)
+
+    def test_farm_echo_has_no_yolo_combat_end_condition(self):
+        task = FarmEchoTask.__new__(FarmEchoTask)
+        self.assertIsNone(getattr(task, 'combat_end_condition', None))
+        self.assertFalse(hasattr(task, 'find_echos'))
 
 
 if __name__ == '__main__':

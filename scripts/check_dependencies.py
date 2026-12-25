@@ -8,6 +8,10 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
 ROOT = Path(__file__).resolve().parents[1]
+FORBIDDEN_BACKENDS = (
+    ('openvino-minimal', 'openvino'),
+    ('opencv-python', 'ok-opencv-minimal'),
+)
 
 
 def read_requirements(path):
@@ -48,6 +52,12 @@ def check_dependencies(distributions, locked, overrides):
         elif not expected.specifier.contains(dist.version):
             errors.append(f'{source}：需要 {expected}，当前已安装版本为 {dist.version}')
 
+    for forbidden, replacement in FORBIDDEN_BACKENDS:
+        if forbidden in installed:
+            errors.append(
+                f'依赖冲突：检测到禁用的精简/冲突包 {forbidden} ({installed[forbidden].version})，'
+                f'请卸载它并保留 {replacement}'
+            )
     for req in locked:
         check(req, '依赖锁定文件', allow_override=False)
     for name, dist in installed.items():
