@@ -66,6 +66,7 @@ CON_GUARD_OUT = (0.44, 0.475)  # 环外那圈
 CON_GUARD_FLOOD = 0.5  # 里外两圈都有这么多属性色 -> 这个角度背景同色
 CON_CORE = (0.36, 0.41)  # 环芯: 透色主要在环带边上, 真环的环芯是实的
 CON_CORE_MIN = 0.65
+CON_ONE_SIDE_CORE_MIN = 0.50  # 仅内圈或外圈单侧被同色特效盖住时, 同样不能凭边上几像素判满
 
 
 class _RingGeometry:
@@ -91,6 +92,8 @@ class _RingGeometry:
         self.ticks = [on_tick_circle & (dy < 0) & near_x, on_tick_circle & (dy > 0) & near_x,
                       on_tick_circle & (dx < 0) & near_y, on_tick_circle & (dx > 0) & near_y]
         self.tick_pixels = max(1, round(2 * (h / 84) ** 2))  # 2K 框高 84 时要 2 个白像素, 按面积缩放
+        self.min_pixels_per_bin = max(CON_MIN_PIXELS_PER_BIN,
+                                      round(CON_MIN_PIXELS_PER_BIN * (h / 84) ** 2))  # 4K 框高 126 时同步按面积缩放
 
     @staticmethod
     def _annulus(distance, h, ratios):
@@ -159,12 +162,17 @@ def measure_con_arc(image, ring_index):
     colored = ((hue_diff <= CON_HUE_TOLERANCE) & (hsv[..., 1] >= CON_MIN_SATURATION)
                & (hsv[..., 2] >= CON_MIN_VALUE))
     counts = np.bincount(geometry.bins[colored & geometry.band], minlength=CON_ANGLE_BINS)
-    covered = counts >= CON_MIN_PIXELS_PER_BIN
-    flooded = ((geometry.share(colored, geometry.guard_in, geometry.guard_in_total, 1) >= CON_GUARD_FLOOD)
-               & (geometry.share(colored, geometry.guard_out, geometry.guard_out_total, 1) >= CON_GUARD_FLOOD))
-    if flooded.any():
+    covered = counts >= geometry.min_pixels_per_bin
+    guard_in = geometry.share(colored, geometry.guard_in, geometry.guard_in_total, 1)
+    guard_out = geometry.share(colored, geometry.guard_out, geometry.guard_out_total, 1)
+    flooded_in = guard_in >= CON_GUARD_FLOOD
+    flooded_out = guard_out >= CON_GUARD_FLOOD
+    flooded_both = flooded_in & flooded_out
+    flooded_any = flooded_in | flooded_out
+    if flooded_any.any():
         core = geometry.share(colored, geometry.core, geometry.core_total, 0)
-        covered = np.where(flooded, core >= CON_CORE_MIN, covered)
+        covered = np.where(flooded_both, core >= CON_CORE_MIN,
+                           np.where(flooded_any, core >= CON_ONE_SIDE_CORE_MIN, covered))
     return _coverage(covered)
 
 

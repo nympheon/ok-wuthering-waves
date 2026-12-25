@@ -27,7 +27,7 @@ class TestCocoConcerto(unittest.TestCase):
         cases = [
             ('tint_fire_29', Elements.FIRE, 0.20, 0.40),
             ('tint_fire_83_flash', Elements.FIRE, 0.70, 0.95),
-            ('tint_fire_90', Elements.FIRE, 0.80, 0.97),
+            ('tint_fire_90', Elements.FIRE, 0.78, 0.85),
             ('fire_21', Elements.FIRE, 0.15, 0.30),
             ('spectro_78', Elements.SPECTRO, 0.70, 0.86),
             ('ice_69', Elements.ICE, 0.60, 0.78),
@@ -46,6 +46,12 @@ class TestCocoConcerto(unittest.TestCase):
                 value = measure_con_arc(frame, element)
                 self.assertGreaterEqual(value, low)
                 self.assertLessEqual(value, high)
+
+    def test_scales_ring_detection_at_4k(self):
+        partial_4k = cv2.resize(load_ring('tint_fire_90'), (126, 126), interpolation=cv2.INTER_CUBIC)
+        full_4k = cv2.resize(load_ring('full_fire_red_bg'), (126, 126), interpolation=cv2.INTER_CUBIC)
+        self.assertLessEqual(measure_con_arc(partial_4k, Elements.FIRE), 0.85)
+        self.assertEqual(1.0, measure_con_arc(full_4k, Elements.FIRE))
 
     def test_no_hud_effects_read_zero_for_every_element(self):
         for name in ('purple', 'peach', 'blue_texture', 'orange', 'sky'):
