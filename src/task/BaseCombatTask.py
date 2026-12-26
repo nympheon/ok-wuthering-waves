@@ -16,7 +16,7 @@ from src.coco.characters.base import switch_priority as coco_switch_priority
 from src.coco.combat_timing import (check_rotation, combat_sleep, forget_held_input, release_paused_input,
                                     remember_held_input, set_direct_mouse_release)
 from src.coco.concerto import con_colors, con_hud_visible, measure_con_arc
-from src.coco.recorder.timing import note_reuse
+from src.coco.recorder.timing import note_reuse, timed_task_method, timing_for
 from src.combat.CombatCheck import CombatCheck
 from src.combat.frame_vote import can_sample_next_frame
 from src.task.BaseWWTask import isolate_white_text_to_black, isolate_dim_text_to_black, binarize_for_matching
@@ -185,6 +185,9 @@ class BaseCombatTask(CombatCheck):
                 and self.scene.cd_frame is not None and self.scene.cd_frame is self.executor.nullable_frame()):
             note_reuse(self, 'cooldown')
             return
+        timing = timing_for(self.executor, self)
+        if timing is not None:
+            started = time.monotonic()
         cds = self.cds.get(index)
         if cds is None:
             cds = {}
@@ -233,6 +236,8 @@ class BaseCombatTask(CombatCheck):
         self.scene.cd_char = current
         self.scene.cd_frame = self.executor.nullable_frame()
         self.scene.cd_refreshed = True
+        if timing is not None:
+            timing.measure('cd_refresh', time.monotonic() - started)
         self.log_debug(f'技能冷却信息已刷新：{cds}，距记录时间 {time.time() - cds["time"]} 秒')
 
     def read_skill_cd(self, name):
@@ -944,6 +949,8 @@ class BaseCombatTask(CombatCheck):
         return self._log_switch_choice(current_char, target, has_intro, reason)
 
     def _apply_intro_flags(self, current_char, switch_to, has_intro):
+        if timing := timing_for(getattr(self, 'executor', None), self):
+            timing.decide(switch_to.index)
         switch_to.has_intro = has_intro
         switch_to.has_sub_dps_intro = has_intro and current_char.is_sub_dps
 
@@ -1498,6 +1505,7 @@ class BaseCombatTask(CombatCheck):
         self.draw_boxes(f'is_con_full_{self}', box)
         return percent
 
+    @timed_task_method('concerto')
     def measure_con_arc(self, image, ring_index):
         """Read the current fill from a BGR crop of the concerto ring."""
         return measure_con_arc(image, ring_index)

@@ -23,7 +23,7 @@ from ok.ui.qt.kit.tabs import TabStrip
 from ok.ui.qt.kit.theme import theme
 from ok.ui.qt.widget.CustomTab import CustomTab
 
-from .diagnostics import analyze_run, comparison_rows, diagnostic_text, team_names, timing_rows
+from .diagnostics import analyze_run, comparison_rows, diagnostic_text, team_names, timing_environment, timing_rows
 from .hooks import recorder_for
 from .gamelog import game_text, load_game_log
 from .recording import recordings, run_directory
@@ -424,7 +424,15 @@ class AxisRecorderTab(CustomTab):
         self.timing_tab = self.page_tabs.add_tab('timing', self.tr('Timing performance'))
         self.timing_tab.hide()
         self.page_tabs.set_current('events')
-        self.add_widget(self.page_tabs)
+        self.timing_summary = Label('', 'caption', word_wrap=True)
+        self.timing_summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.timing_summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.timing_summary.hide()
+        page_header = QVBoxLayout()
+        page_header.setSpacing(6)
+        page_header.addWidget(self.page_tabs)
+        page_header.addWidget(self.timing_summary)
+        self.addLayout(page_header)
 
         self.pages = QStackedWidget()
         event_page = QWidget()
@@ -483,10 +491,13 @@ class AxisRecorderTab(CustomTab):
         compare_layout.addWidget(self.compare_table)
         self.pages.addWidget(compare_page)
         self.timing_table = QTableWidget(0, 7)
+        durations = (self.tr('Mean (ms)'), 'P50 (ms)', 'P95 (ms)', 'P99 (ms)', self.tr('Max (ms)'))
         self.timing_table.setHorizontalHeaderLabels([
-            self.tr('Metric'), self.tr('Samples'), self.tr('Mean (ms)'),
-            'P50 (ms)', 'P95 (ms)', 'P99 (ms)', self.tr('Max (ms)')])
+            self.tr('Metric'), self.tr('Samples'), *(title.replace(' (ms)', '\n(ms)') for title in durations)])
         self.timing_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.timing_table.setToolTip(self.tr(
+            'Timings can overlap. Switch confirmation excludes hidden HUD time and samples over 4 s. '
+            'The full switch includes both.'))
         self.timing_table.verticalHeader().hide()
         self.timing_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.timing_table.horizontalHeader().setStretchLastSection(True)
@@ -518,15 +529,20 @@ class AxisRecorderTab(CustomTab):
 
     def _on_page_index_changed(self, index):
         key = self.page_tabs.keys()[index]
+        self.timing_summary.setVisible(key == 'timing' and bool(self.timing_summary.text()))
         if self.page_tabs.current_key() != key:
             self.page_tabs.set_current(key)
         self._update_comparison()
 
     def _show_timing(self, timing):
         rows = list(timing_rows(timing, self.tr))
-        if not rows and self.page_tabs.current_key() == 'timing':
+        summary = timing_environment(timing, self.tr)
+        self.timing_summary.setText(summary)
+        self.timing_summary.setVisible(bool(summary) and self.page_tabs.current_key() == 'timing')
+        has_timing = bool(rows or summary)
+        if not has_timing and self.page_tabs.current_key() == 'timing':
             self.page_tabs.set_current('events')
-        self.timing_tab.setVisible(bool(rows))
+        self.timing_tab.setVisible(has_timing)
         self.timing_table.setRowCount(len(rows))
         for row, values in enumerate(rows):
             for column, value in enumerate(values):

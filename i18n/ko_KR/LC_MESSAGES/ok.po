@@ -3153,3 +3153,76 @@ msgstr "파티 UI 재사용 횟수"
 
 msgid "Cooldown cache hits"
 msgstr "재사용 대기시간 캐시 적중 횟수"
+
+msgid "Decision → first number key"
+msgstr "교대 결정 → 첫 숫자 키"
+
+msgid "First number key call"
+msgstr "첫 숫자 키 입력 호출"
+
+msgid "Key return → first visible HUD"
+msgstr "입력 호출 완료 → 파티 UI 첫 표시"
+
+msgid "First key → target slot (full)"
+msgstr "첫 숫자 키 → 대상 슬롯 확인 (전체)"
+
+msgid "Party loading"
+msgstr "파티 불러오기"
+
+msgid "Full portrait scan (one slot)"
+msgstr "전체 초상화 대조 (슬롯 1개)"
+
+msgid "Health bar detection"
+msgstr "체력 바 감지"
+
+msgid "Concerto calculation"
+msgstr "협주 에너지 계산"
+
+msgid "Cooldown refresh"
+msgstr "실제 쿨타임 갱신"
+
+msgid "F break action"
+msgstr "F 키로 공진 수치 파괴"
+
+msgid "Target reacquisition"
+msgstr "대상 다시 고정"
+
+msgid "Recording frame copy"
+msgstr "녹화용 프레임 복사"
+
+msgid "Repeated Concerto reads"
+msgstr "같은 프레임 내 협주 에너지 중복 판독 횟수"
+
+msgid "Switch retries"
+msgstr "캐릭터 교대 재시도 횟수"
+
+msgid "Full switches over 4 s"
+msgstr "전체 교대 시간이 4초를 초과한 횟수"
+
+msgid "Unfinished switches"
+msgstr "미완료 캐릭터 교대 횟수"
+
+msgid "Non-contiguous frames"
+msgstr "메모리가 연속되지 않은 프레임 수"
+
+msgid "{count} threads"
+msgstr "스레드 {count}개"
+
+msgid "Strides (bytes)"
+msgstr "스트라이드 (바이트)"
+
+msgid "Contiguous"
+msgstr "연속 메모리"
+
+msgid "Non-contiguous"
+msgstr "비연속 메모리"
+
+msgid ""
+"Timings can overlap. Switch confirmation excludes hidden HUD time and "
+"samples over 4 s. The full switch includes both."
+msgstr ""
+"측정 구간이 겹칠 수 있으므로 값을 더하지 마세요. 캐릭터 교대 확인은 파티 UI가 숨겨진 시간을 빼고도 4초가 넘는 표본을 제외합니다."
+" 전체 시간에는 두 항목을 모두 포함합니다."
+
+msgid "HUD hidden during switch"
+msgstr "캐릭터 교대 중 파티 UI 숨김 시간"

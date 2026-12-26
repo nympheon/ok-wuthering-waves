@@ -3286,3 +3286,77 @@ msgstr "Reutilizaciones del HUD del equipo"
 
 msgid "Cooldown cache hits"
 msgstr "Aciertos de caché de enfriamiento"
+
+msgid "Decision → first number key"
+msgstr "Decisión de cambio → primera tecla numérica"
+
+msgid "First number key call"
+msgstr "Envío de la primera tecla numérica"
+
+msgid "Key return → first visible HUD"
+msgstr "Fin del envío → primera aparición del HUD"
+
+msgid "First key → target slot (full)"
+msgstr "Primera tecla → posición de destino (total)"
+
+msgid "Party loading"
+msgstr "Carga del equipo"
+
+msgid "Full portrait scan (one slot)"
+msgstr "Búsqueda en todos los retratos (una posición)"
+
+msgid "Health bar detection"
+msgstr "Detección de la barra de vida"
+
+msgid "Concerto calculation"
+msgstr "Cálculo de energía de Concierto"
+
+msgid "Cooldown refresh"
+msgstr "Actualización del tiempo de recarga"
+
+msgid "F break action"
+msgstr "Ruptura con F"
+
+msgid "Target reacquisition"
+msgstr "Volver a fijar el objetivo"
+
+msgid "Recording frame copy"
+msgstr "Copia del fotograma para grabación"
+
+msgid "Repeated Concerto reads"
+msgstr "Lecturas repetidas de Concierto en un fotograma"
+
+msgid "Switch retries"
+msgstr "Reintentos de cambio de personaje"
+
+msgid "Full switches over 4 s"
+msgstr "Cambios con duración total superior a 4 s"
+
+msgid "Unfinished switches"
+msgstr "Cambios de personaje sin finalizar"
+
+msgid "Non-contiguous frames"
+msgstr "Fotogramas no contiguos en memoria"
+
+msgid "{count} threads"
+msgstr "{count} hilos"
+
+msgid "Strides (bytes)"
+msgstr "Pasos (bytes)"
+
+msgid "Contiguous"
+msgstr "Memoria contigua"
+
+msgid "Non-contiguous"
+msgstr "Memoria no contigua"
+
+msgid ""
+"Timings can overlap. Switch confirmation excludes hidden HUD time and "
+"samples over 4 s. The full switch includes both."
+msgstr ""
+"Los tiempos pueden solaparse. La confirmación del cambio descuenta el tiempo"
+" con el HUD oculto y omite las muestras que aún superan los 4 s. El tiempo "
+"total incluye ambos."
+
+msgid "HUD hidden during switch"
+msgstr "Tiempo con el HUD oculto durante el cambio"

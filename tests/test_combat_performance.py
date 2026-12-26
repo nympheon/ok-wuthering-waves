@@ -8,6 +8,8 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
+import cv2
+import numpy as np
 from PySide6.QtWidgets import QApplication
 from ok.task.TaskExecutor import TaskExecutor
 
@@ -17,7 +19,7 @@ from src.coco.recorder.diagnostics import analyze_run, comparison_rows
 from src.coco.recorder.recording import Recorder
 from src.coco.recorder.RecorderTab import AxisRecorderTab
 from src.coco.recorder.replay import read_recording
-from src.coco.recorder.timing import CombatTiming, timing_for
+from src.coco.recorder.timing import CombatTiming, timed_task_method, timing_for
 from src.task.AutoCombatTask import AutoCombatTask
 
 
@@ -151,7 +153,7 @@ class TestCombatPerformance(unittest.TestCase):
             send(self.executor.interaction, 'e')
             send(self.executor.interaction, 'x')
             send(self.executor.interaction, 'q')
-        frame = hooks._frame(lambda executor: object())
+        frame = hooks._frame(lambda executor: np.zeros((10, 20, 4), np.uint8)[:, :, :3])
         ocr = hooks._read_call('OCR', lambda task: [])
         frame(self.executor)
         ocr(self.task)
@@ -168,6 +170,138 @@ class TestCombatPerformance(unittest.TestCase):
         for name in ('combat_requested', 'macro_requested'):
             self.assertEqual(ms[name]['mean'], 1)
         self.assertEqual(run.counts['read'] + run.counts['frame'], 0)
+        runtime = run.ending['timing']['runtime']
+        self.assertEqual(runtime['shape'], [10, 20, 3])
+        self.assertEqual(runtime['strides'], [80, 4, 1])
+        self.assertFalse(runtime['contiguous'])
+        self.assertEqual(runtime['opencv_threads'], cv2.getNumThreads())
+        self.assertEqual(run.ending['timing']['counts']['frame_noncontiguous'], 1)
+        self.assertNotIn('media_copy', ms)
+
+    def test_entry_retains_only_the_successful_check(self):
+        owner = self.recorder.owner
+        owner.config = {'Record combat timing': True}
+        owner.accepts_automatic = lambda task: True
+        self.settings['timing'] = True
+
+        @hooks._combat_check
+        @timed_task_method('load_chars')
+        def check(task, success):
+            timing_for(task.executor, task).measure('portrait_scan', .03)
+            return success
+
+        with patch.object(hooks, 'recorder_for', return_value=self.recorder), \
+                patch.object(hooks, '_observe_interaction_class'), \
+                patch.object(hooks._LOCAL, 'input_recorder', None, create=True):
+            self.assertFalse(check(self.task, False))
+            self.assertIsNone(timing_for(self.executor, self.task))
+            self.assertIsNone(self.recorder.run)
+            self.assertTrue(check(self.task, True))
+        self.recorder.shutdown()
+        stats = self.recorder.last.ending['timing']['ms']
+        for key in ('load_chars', 'portrait_scan'):
+            self.assertEqual(stats[key]['count'], 1)
+
+    def test_switch_phases_use_first_key_and_unfiltered_confirmation(self):
+        self.settings['timing'] = True
+        run = self.recorder.start(self.task)
+        t = run.started
+        run.add('field', t, slot=0)
+        with patch('src.coco.recorder.timing.monotonic', return_value=t + .15):
+            self.task._apply_intro_flags(SimpleNamespace(is_sub_dps=False), SimpleNamespace(index=1), True)
+        with patch.object(hooks._LOCAL, 'input_recorder', self.recorder, create=True), \
+                patch.object(hooks, 'monotonic', side_effect=[t + .4, t + .42, t + .5, t + .52]):
+            send = hooks._input_call('send_key', 'key', lambda device, key: True)
+            send(self.executor.interaction, '2')
+            send(self.executor.interaction, '2')
+        with patch('src.coco.recorder.recording.monotonic', return_value=t + .55):
+            run.field(0)  # Same slot, no duplicate field event in the recording.
+        run.add('field', t + .6, slot=None)
+        run.add('field', t + 4.7, slot=1)
+        run.add('input', t + 5, action='key', key='3')
+        self.recorder.shutdown()
+        timing = run.ending['timing']
+        for key, ms in [('switch_prepare', 250), ('switch_send', 20), ('switch_hud', 130),
+                        ('switch_target', 4300), ('switch_hidden', 4100), ('switch', 200)]:
+            self.assertEqual(timing['ms'][key]['mean'], ms, key)
+        self.assertEqual(timing['counts']['switch_slow'], 1)
+        self.assertEqual(timing['counts']['switch_retries'], 1)
+        self.assertEqual(timing['counts']['switch_unfinished'], 1)
+        self.assertFalse(any('returned_at' in event for event in run.events))
+
+    def test_aborted_macro_does_not_assign_its_decision_to_the_next_key(self):
+        self.settings['timing'] = True
+        run = self.recorder.start(self.task)
+
+        @hooks._switch_call
+        def quick_switch(owner, target):
+            raise RuntimeError('interrupted')
+
+        with self.assertRaises(RuntimeError):
+            quick_switch(SimpleNamespace(task=self.task), SimpleNamespace(index=1))
+        run.add('input', action='key', key='2')
+        run.field(1)
+        run.add('input', action='key', key='3')
+        run.add('input', action='key', key='1')
+        self.recorder.stop('done')
+        result = run.ending['timing']
+        self.assertNotIn('switch_prepare', result['ms'])
+        self.assertNotIn('switch_send', result['ms'])
+        self.assertEqual(result['counts']['switch_unfinished'], 2)
+
+    def test_macro_waits_for_handoff_even_after_a_weak_target_hit(self):
+        self.settings['timing'] = True
+        run = self.recorder.start(self.task)
+        owner = SimpleNamespace(task=self.task)
+        target = SimpleNamespace(index=1)
+        t = run.started
+        run.add('field', t, slot=0)
+
+        @hooks._macro_handoff
+        def handoff(owner, from_char, to_char, con_full):
+            return True
+
+        @hooks._switch_call
+        def switch_into_lib(owner, target, succeeds):
+            run.add('input', t + .1, action='key', key='2')
+            run.add('field', t + .2, slot=1)
+            run.add('input', t + .25, action='key', key='2')
+            if succeeds:
+                return handoff(owner, None, target, False)
+            run.add('field', t + .3, slot=0)
+            return False
+
+        with patch.object(hooks, 'monotonic', side_effect=lambda: t + .4), \
+                patch('src.coco.recorder.timing.monotonic', side_effect=lambda: t + .05):
+            self.assertFalse(switch_into_lib(owner, target, False))
+            t += 1
+            self.assertTrue(switch_into_lib(owner, target, True))
+        stats = run.timing.summary()
+        self.assertEqual(stats['counts']['switch_retries'], 2)
+        self.assertEqual(stats['counts']['switch_unfinished'], 1)
+        self.assertEqual(stats['ms']['switch_target']['count'], 1)
+        self.assertEqual(stats['ms']['switch_target']['mean'], 300)
+
+    def test_runtime_lookup_failure_cannot_block_writer_shutdown(self):
+        self.settings['timing'] = True
+        run = self.recorder.start(self.task)
+        run.timing.measure('ocr', .015)
+        with patch('src.coco.recorder.recording.runtime_info', side_effect=RuntimeError('device closed')), \
+                self.assertLogs('src.coco.recorder.recording', level='WARNING'):
+            self.recorder.shutdown()
+        self.assertFalse(run.worker.is_alive())
+        self.assertEqual(read_recording(run.path)[1]['timing']['ms']['ocr']['mean'], 15)
+
+    def test_media_copy_measures_only_frames_queued_for_writing(self):
+        self.settings.update(timing=True, media='Images')
+        run = self.recorder.start(self.task)
+        image = np.zeros((18, 32, 3), dtype=np.uint8)
+        with patch('src.coco.recorder.recording.monotonic', return_value=run.started + 1):
+            run.frame(image)
+            run.frame(image)
+        self.recorder.shutdown()
+        self.assertEqual(run.ending['timing']['ms']['media_copy']['count'], 1)
+        self.assertIsNone(run.error)
 
     def test_full_recording_and_replay_agree_after_deque_eviction(self):
         self.settings['timing'] = True

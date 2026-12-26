@@ -11,7 +11,7 @@ import sys
 import threading
 from time import monotonic
 
-from .timing import timing_for
+from .timing import CombatTiming, entry_timing, timed_task_method, timing_for
 
 
 _LOCAL = threading.local()
@@ -126,10 +126,22 @@ def _recognition(task, kind, params, result):
 def _combat_check(original):
     @functools.wraps(original)
     def observe(task, *args, **kwargs):
-        result = original(task, *args, **kwargs)
-        if result:
-            _safely(_observe_combat, task)
-        return result
+        token = None
+        executor = task.executor
+        if (executor is not None and not getattr(executor, '_axis_recording', None)
+                and entry_timing.get() is None and executor.is_executor_thread()):
+            recorder = recorder_for(executor)
+            if (recorder and recorder.owner.accepts_automatic(task)
+                    and recorder.owner.config.get('Record combat timing')):
+                token = entry_timing.set((task, CombatTiming()))
+        try:
+            result = original(task, *args, **kwargs)
+            if result:
+                _safely(_observe_combat, task)
+            return result
+        finally:
+            if token is not None:
+                entry_timing.reset(token)
 
     return observe
 
@@ -179,6 +191,37 @@ def _field_read(original):
             _safely(recorder.field, run, slot if shown and slot >= 0 else None)
         return result
 
+    return observe
+
+
+def _switch_call(original):
+    """Bound native and shared macro attempts. Standalone team code still records real inputs."""
+    macro = original.__name__ != 'switch_next_char'
+
+    @functools.wraps(original)
+    def observe(owner, *args, **kwargs):
+        task = owner.task if macro else owner
+        timing = timing_for(getattr(task, 'executor', None), task)
+        if timing is None:
+            return original(owner, *args, **kwargs)
+        if macro:
+            target = args[0] if args else kwargs.get('target')
+            if target is not None:
+                timing.decide(target.index, await_handoff=True)
+        try:
+            return original(owner, *args, **kwargs)
+        finally:
+            timing.finish_switch()
+    return observe
+
+
+def _macro_handoff(original):
+    @functools.wraps(original)
+    def observe(owner, from_char, to_char, con_full):
+        timing = timing_for(getattr(owner.task, 'executor', None), owner.task)
+        if timing is not None:
+            timing.observe_hud(to_char.index, monotonic(), confirmed=True)
+        return original(owner, from_char, to_char, con_full)
     return observe
 
 
@@ -273,8 +316,10 @@ def _input_call(method, action, original):
             _LOCAL.input_depth = 0
         if result is not False:
             try:
-                if (timing := getattr(run, 'timing', None)) is not None:
-                    timing.measure('input', monotonic() - sent_at)
+                timing = getattr(run, 'timing', None)
+                if timing is not None:
+                    returned_at = monotonic()
+                    timing.measure('input', returned_at - sent_at)
                 params = signature.bind(interaction, *args, **kwargs)
                 params.apply_defaults()
                 values = params.arguments
@@ -283,6 +328,8 @@ def _input_call(method, action, original):
                 key = button or values.get('key') or extras.get('key') or ('left' if action == 'click' else method)
                 point = (values.get('x'), values.get('y'))
                 details = {'action': action, 'key': str(key), 'source': _source()}
+                if timing is not None:
+                    details['returned_at'] = returned_at
                 if all(isinstance(value, (float, int)) for value in point):
                     details['point'] = point
                 duration = values.get('down_time', extras.get('down_time'))
@@ -318,6 +365,7 @@ def install_hooks():
         from ok.task.TaskExecutor import TaskExecutor
         from ok.task.task import ExecutorOperation, FindFeature, OCR
         from src.char.BaseChar import BaseChar
+        from src.coco.macrokit import MacroKit
         from src.combat.CombatCheck import CombatCheck
         from src.task.BaseCombatTask import BaseCombatTask
         from src.task.BaseWWTask import BaseWWTask
@@ -325,6 +373,14 @@ def install_hooks():
         for owner, name, wrap in (
             (CombatCheck, 'in_combat', _combat_check),
             (CombatCheck, 'reset_to_false', _combat_end),
+            (CombatCheck, 'has_health_bar', timed_task_method('health_bar')),
+            (CombatCheck, 'f_break', timed_task_method('f_break', only_success=True)),
+            (BaseCombatTask, 'load_chars', timed_task_method('load_chars')),
+            (BaseCombatTask, 'switch_next_char', _switch_call),
+            (MacroKit, 'quick_switch', _switch_call),
+            (MacroKit, 'switch_out_while_key', _switch_call),
+            (MacroKit, 'switch_into_lib', _switch_call),
+            (MacroKit, 'handoff', _macro_handoff),
             (BaseCombatTask, 'combat_end', _combat_end),
             (BaseChar, 'perform', _perform),
             (BaseWWTask, 'in_team', _field_read),

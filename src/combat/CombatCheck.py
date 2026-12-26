@@ -11,6 +11,7 @@ from ok import find_color_rectangles, get_mask_in_color_range, is_pure_black
 from src import text_white_color
 from src.Labels import Labels
 from src.char.Roccia import Roccia
+from src.coco.recorder.timing import timed_task_method
 from src.combat.frame_vote import confirm_state, target_and_health
 from src.task.BaseWWTask import BaseWWTask
 
@@ -387,6 +388,10 @@ class CombatCheck(BaseWWTask):
         if self.target_visible():
             return True
         timeout = self.target_enemy_time_out if time_out is None else time_out
+        return self._retry_target(start, timeout, check_health)
+
+    @timed_task_method('relock')
+    def _retry_target(self, start, timeout, check_health):
         logger.info(f'丢失目标，尝试重新锁定，超时设为 {timeout} 秒')
         health_lost_start = None
         is_browser = self.is_browser()

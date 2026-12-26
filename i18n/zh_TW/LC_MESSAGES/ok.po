@@ -3357,3 +3357,74 @@ msgstr "隊伍介面重用次數"
 
 msgid "Cooldown cache hits"
 msgstr "冷卻快取命中次數"
+
+msgid "Decision → first number key"
+msgstr "決定切人 → 首次數字鍵"
+
+msgid "First number key call"
+msgstr "首次數字鍵呼叫"
+
+msgid "Key return → first visible HUD"
+msgstr "按鍵回傳 → 隊伍介面首次可見"
+
+msgid "First key → target slot (full)"
+msgstr "首次數字鍵 → 目標欄位（完整耗時）"
+
+msgid "Party loading"
+msgstr "載入隊伍"
+
+msgid "Full portrait scan (one slot)"
+msgstr "單一欄位頭像全庫比對"
+
+msgid "Health bar detection"
+msgstr "血條偵測"
+
+msgid "Concerto calculation"
+msgstr "協奏計算"
+
+msgid "Cooldown refresh"
+msgstr "實際冷卻更新"
+
+msgid "F break action"
+msgstr "F 破韌執行"
+
+msgid "Target reacquisition"
+msgstr "重新鎖定目標"
+
+msgid "Recording frame copy"
+msgstr "錄製畫面複製"
+
+msgid "Repeated Concerto reads"
+msgstr "同幀協奏重複讀取次數"
+
+msgid "Switch retries"
+msgstr "切人重試次數"
+
+msgid "Full switches over 4 s"
+msgstr "完整切人耗時超過 4 秒的次數"
+
+msgid "Unfinished switches"
+msgstr "未完成切人次數"
+
+msgid "Non-contiguous frames"
+msgstr "記憶體不連續的影格數"
+
+msgid "{count} threads"
+msgstr "{count} 執行緒"
+
+msgid "Strides (bytes)"
+msgstr "步幅（位元組）"
+
+msgid "Contiguous"
+msgstr "記憶體連續"
+
+msgid "Non-contiguous"
+msgstr "記憶體不連續"
+
+msgid ""
+"Timings can overlap. Switch confirmation excludes hidden HUD time and "
+"samples over 4 s. The full switch includes both."
+msgstr "各項耗時可能重疊，請勿相加。「切人確認」扣除隊伍介面隱藏時間，並排除扣除後仍超過 4 秒的樣本。完整耗時保留兩者。"
+
+msgid "HUD hidden during switch"
+msgstr "切人期間隊伍介面隱藏時間"

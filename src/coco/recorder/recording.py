@@ -16,7 +16,7 @@ from time import monotonic
 import cv2
 
 from . import gamelog
-from .timing import CombatTiming
+from .timing import CombatTiming, runtime_info, timing_for
 from .video import VIDEO_FPS, open_writer
 
 
@@ -136,7 +136,9 @@ class Recording:
         self.task = task
         self.scheduled_task = scheduled_task
         self.settings = settings
-        self.timing = CombatTiming() if settings.get('timing') else None
+        self.timing = None
+        if settings.get('timing'):
+            self.timing = timing_for(getattr(task, 'executor', None), task) or CombatTiming()
         self.thread_id = threading.get_ident()
         wall = datetime.now().astimezone()
         self.wall_start = wall.timestamp()
@@ -168,12 +170,12 @@ class Recording:
     def elapsed(self, now=None):
         return round(max(0.0, (monotonic() if now is None else now) - self.started), 3)
 
-    def add(self, kind, when=None, **fields):
+    def add(self, kind, when=None, *, returned_at=None, **fields):
         if when is None:
             when = monotonic()
         event = {'kind': kind, 't': self.elapsed(when), **fields}
         if self.timing is not None and kind in ('input', 'field'):
-            self.timing.event(event, when)
+            self.timing.event(event, when, returned_at)
         self.events.append(event)
         if kind == 'log':
             self.recent_logs.append(event)
@@ -185,6 +187,9 @@ class Recording:
 
     def field(self, slot):
         if self.slot == slot and self.counts['field']:
+            # The first HUD after sending a switch can still show the old character.
+            if self.timing is not None:
+                self.timing.observe_hud(slot, monotonic())
             return
         event = self.add('field', slot=slot)
         self.recent_field.append((event['t'], slot))
@@ -201,6 +206,8 @@ class Recording:
                     self.switch_delays.append(delay)
 
     def frame(self, frame):
+        if self.timing is not None and frame is not None:
+            self.timing.frame_layout(frame)
         media = self.settings['media']
         if media == 'Off' or frame is None or not frame.size:
             return
@@ -212,7 +219,12 @@ class Recording:
             self.counts['dropped frames'] += 1
             return
         self.last_frame_at = now
-        self.messages.put(({'kind': 'frame', 't': self.elapsed(now)}, frame.copy()))
+        if self.timing is not None:
+            started = monotonic()
+        pixels = frame.copy()
+        if self.timing is not None:
+            self.timing.measure('media_copy', monotonic() - started)
+        self.messages.put(({'kind': 'frame', 't': self.elapsed(now)}, pixels))
 
     def read(self, fields, frame):
         name = (fields['reader'], fields['label'], fields.get('source'))
@@ -242,6 +254,11 @@ class Recording:
                        'dropped_frames': self.counts['dropped frames']}
         if self.timing is not None:
             self.ending['timing'] = self.timing.summary()
+            try:
+                self.ending['timing']['runtime'].update(runtime_info(getattr(self.task, 'executor', None)))
+            except Exception:
+                # Device teardown can race the last observation. Always let the writer exit.
+                logging.getLogger(__name__).warning('Could not read combat runtime details', exc_info=True)
         self.messages.put((self.ending, None))
 
     def snapshot(self):

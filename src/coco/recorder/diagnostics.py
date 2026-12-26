@@ -10,21 +10,58 @@ TIMINGS = {
     'combat_overrun': 'Combat wait overrun', 'macro_requested': 'Macro wait requested',
     'macro_elapsed': 'Macro wait elapsed', 'macro_overrun': 'Macro wait overrun',
     'input': 'Input call', 'interval': 'Input interval', 'switch': 'Switch confirmation',
+    'switch_prepare': 'Decision → first number key', 'switch_send': 'First number key call',
+    'switch_hud': 'Key return → first visible HUD', 'switch_target': 'First key → target slot (full)',
+    'switch_hidden': 'HUD hidden during switch',
     'frame': 'Frame capture', 'ocr': 'OCR',
+    'load_chars': 'Party loading', 'portrait_scan': 'Full portrait scan (one slot)',
+    'health_bar': 'Health bar detection', 'concerto': 'Concerto calculation',
+    'cd_refresh': 'Cooldown refresh', 'f_break': 'F break action', 'relock': 'Target reacquisition',
+    'media_copy': 'Recording frame copy',
 }
-REUSES = {'frame': 'Frame reuses', 'hud': 'HUD reuses', 'cooldown': 'Cooldown cache hits'}
+REUSES = {'frame': 'Frame reuses', 'hud': 'HUD reuses', 'cooldown': 'Cooldown cache hits',
+          'concerto': 'Repeated Concerto reads'}
+COUNTS = {'switch_retries': 'Switch retries', 'switch_slow': 'Full switches over 4 s',
+          'switch_unfinished': 'Unfinished switches', 'frame_noncontiguous': 'Non-contiguous frames'}
+COUNTER_GROUPS = (('reuse', REUSES), ('counts', COUNTS))
+
+
+def timing_environment(timing, tr):
+    """Summarize only the settings and frame layout recorded for this battle."""
+    runtime = timing.get('runtime') or {}
+    parts = []
+    for name, backend, threads in (('OpenCV', 'opencv_backend', 'opencv_threads'),
+                                   ('OCR', 'ocr_mode', 'ocr_threads')):
+        values = []
+        if runtime.get(backend):
+            values.append(runtime[backend])
+        if runtime.get(threads) is not None:
+            values.append(tr('{count} threads').format(count=runtime[threads]))
+        if values:
+            parts.append(' '.join([name, *values]))
+    if capture := runtime.get('capture'):
+        parts.append(capture)
+    shape = runtime.get('shape')
+    if shape and len(shape) >= 2:
+        parts.append(' × '.join(map(str, (shape[1], shape[0], *shape[2:]))))
+    if strides := runtime.get('strides'):
+        parts.append(tr('Strides (bytes)') + ' ' + ' / '.join(map(str, strides)))
+    if runtime.get('contiguous') is not None:
+        parts.append(tr('Contiguous' if runtime['contiguous'] else 'Non-contiguous'))
+    return '  ·  '.join(parts)
 
 
 def timing_rows(timing, tr):
     durations = timing.get('ms', {})
-    counts = timing.get('reuse', {})
     for key, label in TIMINGS.items():
         if row := durations.get(key):
             yield (tr(label), str(row['count']),
                    *(f'{row[k]:.2f}' for k in ('mean', 'p50', 'p95', 'p99', 'max')))
-    for key, label in REUSES.items():
-        if key in counts:
-            yield (tr(label), str(counts[key]), *('—',) * 5)
+    for group, names in COUNTER_GROUPS:
+        counts = timing.get(group, {})
+        for key, label in names.items():
+            if key in counts:
+                yield (tr(label), str(counts[key]), *('—',) * 5)
 
 
 @dataclass
@@ -231,8 +268,11 @@ def comparison_rows(base, current, tr):
             if a or b:
                 for field_name, title in (('mean', tr('Mean (ms)')), ('p95', 'P95 (ms)'), ('p99', 'P99 (ms)')):
                     metric(f'{tr(label)} · {title}', a and a[field_name], b and b[field_name], '.2f')
-        for key, label in REUSES.items():
-            metric(tr(label), base.timing.get('reuse', {}).get(key), current.timing.get('reuse', {}).get(key), 'd')
+        for group, names in COUNTER_GROUPS:
+            counts_a, counts_b = base.timing.get(group, {}), current.timing.get(group, {})
+            for key, label in names.items():
+                if key in counts_a or key in counts_b:
+                    metric(tr(label), counts_a.get(key), counts_b.get(key), 'd')
 
     def field_stats(report):
         return {name: (report.on_field[slot], len(report.entries.get(slot, ()))) for slot, name in report.names.items()}

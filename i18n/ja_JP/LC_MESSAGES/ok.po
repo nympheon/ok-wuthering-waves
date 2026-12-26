@@ -3147,3 +3147,75 @@ msgstr "チーム表示の再利用回数"
 
 msgid "Cooldown cache hits"
 msgstr "クールタイムのキャッシュヒット数"
+
+msgid "Decision → first number key"
+msgstr "交代決定 → 最初の数字キー"
+
+msgid "First number key call"
+msgstr "最初の数字キーの入力処理"
+
+msgid "Key return → first visible HUD"
+msgstr "入力処理完了 → 最初のチーム表示"
+
+msgid "First key → target slot (full)"
+msgstr "最初の数字キー → 交代先の確認（全時間）"
+
+msgid "Party loading"
+msgstr "チームの読み込み"
+
+msgid "Full portrait scan (one slot)"
+msgstr "全アイコン照合（1枠）"
+
+msgid "Health bar detection"
+msgstr "HPバー検出"
+
+msgid "Concerto calculation"
+msgstr "協奏エネルギー計算"
+
+msgid "Cooldown refresh"
+msgstr "クールタイムの実更新"
+
+msgid "F break action"
+msgstr "Fキーでの共振度破壊"
+
+msgid "Target reacquisition"
+msgstr "ターゲットの再ロック"
+
+msgid "Recording frame copy"
+msgstr "録画用フレームのコピー"
+
+msgid "Repeated Concerto reads"
+msgstr "同一フレームでの協奏エネルギー再読取回数"
+
+msgid "Switch retries"
+msgstr "キャラ交代の再試行回数"
+
+msgid "Full switches over 4 s"
+msgstr "交代の全時間が4秒を超えた回数"
+
+msgid "Unfinished switches"
+msgstr "未完了のキャラ交代回数"
+
+msgid "Non-contiguous frames"
+msgstr "メモリが非連続のフレーム数"
+
+msgid "{count} threads"
+msgstr "{count} スレッド"
+
+msgid "Strides (bytes)"
+msgstr "ストライド（バイト）"
+
+msgid "Contiguous"
+msgstr "連続メモリ"
+
+msgid "Non-contiguous"
+msgstr "非連続メモリ"
+
+msgid ""
+"Timings can overlap. Switch confirmation excludes hidden HUD time and "
+"samples over 4 s. The full switch includes both."
+msgstr ""
+"計測区間が重なるため、各項目を合算しないでください。「キャラ交代確認」ではチーム表示が隠れた時間を差し引き、残りが4秒を超えるサンプルを除きます。全時間には両方を含みます。"
+
+msgid "HUD hidden during switch"
+msgstr "キャラ交代中のチーム非表示時間"
