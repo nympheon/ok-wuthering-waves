@@ -23,6 +23,7 @@ from src.task.BaseWWTask import LOGIN_TEXTS
 from src.task.DailyTask import DailyTask
 from src.task.MultiAccountConfigTask import MultiAccountConfigTask
 from src.task.MultiAccountDailyTask import MultiAccountDailyTask
+from src.task.resource_review import ResourceStep
 from src.task.WWOneTimeTask import WWOneTimeTask
 from src.task.account.MultiAccountConfigStore import (
     MultiAccountConfigStore, account_key_from_ocr, collect_available_tasks,
@@ -424,6 +425,58 @@ class TestMultiAccountConfig(unittest.TestCase):
         runner.get_task_by_class = executor.get_task_by_class
         runner.run_task_by_class = lambda cls: BaseTask.run_task_by_class(runner, cls)
         return runner
+
+    def test_pending_receipt_holds_account_and_entire_queue_until_verified_or_stopped(self):
+        for stopped in (False, True):
+            with self.subTest(stopped=stopped), tempfile.TemporaryDirectory() as folder:
+                task = ExampleTask()
+                MultiAccountConfigStore(folder).save([account(task=task), account('2342345', task)])
+                executor = executor_for([task], folder)
+                runner = self.make_runner(executor)
+                executor.check_enabled = Mock()
+                owner = SimpleNamespace(executor=executor, enabled=True, paused=False, log_warning=Mock())
+                executor.current_task = owner
+                runner._executor = task._executor = executor
+                task.next_frame = Mock()
+                task.wait_until = lambda read, **kwargs: read()
+                events = []
+
+                def pause():
+                    self.assertEqual(['send'], events)
+                    self.assertEqual('review', owner.resource_status['action'])
+                    self.assertEqual('账号 1', owner.resource_status['account'])
+                    self.assertEqual([], runner.info['已完成'])
+                    self.assertEqual(1, runner._login_target_account.call_count)
+                    self.assertEqual(1, runner._switch_to_login.call_count)
+                    if stopped:
+                        owner.enabled = False
+
+                def run():
+                    if runner._target_account_key == '1231234':
+                        step = ResourceStep(task, '领取')
+                        step.sent('已送出领取')
+                        events.append('send')
+                        step.wait(Mock(side_effect=[False, True]), '未确认到账')
+                        step.confirm('到账')
+                        events.append('count')
+                    else:
+                        events.append('second')
+
+                owner.pause = Mock(side_effect=pause)
+                task.run = run
+                with patch.object(WWOneTimeTask, 'run'), patch('src.task.resource_review._read_uid', return_value='000001'):
+                    if stopped:
+                        with self.assertRaises(TaskDisabledException):
+                            MultiAccountConfigTask.run(runner)
+                        self.assertEqual(['send'], events)
+                        self.assertEqual('已停止', runner.info['状态'])
+                        self.assertEqual(1, runner._switch_to_login.call_count)
+                    else:
+                        MultiAccountConfigTask.run(runner)
+                        self.assertEqual(['send', 'count', 'second'], events)
+                        self.assertEqual('全部完成', runner.info['状态'])
+                        self.assertEqual('confirmed', owner.resource_status['action'])
+                owner.pause.assert_called_once()
 
     def test_runner_account_configs_none_nested_tasks_and_disk_unchanged(self):
         with tempfile.TemporaryDirectory() as folder:

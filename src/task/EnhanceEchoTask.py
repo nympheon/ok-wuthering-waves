@@ -9,9 +9,9 @@ from ok.feature.Box import get_bounding_box
 
 from src.echo_tuning import recognition
 from src.echo_tuning.dialogs import read_dialog
-from src.echo_tuning.locale import localize
 from src.echo_tuning.policy import XP_COST, XP_REFUND, default_rules, solve, validate_rules
 from src.task.BaseWWTask import BaseWWTask
+from src.task.resource_review import ResourceStep, active_task
 from src.task.task_icons import task_icon
 
 
@@ -25,7 +25,7 @@ class EnhanceEchoTask(BaseWWTask, FindFeature):
         self.group_name = 'Echo Management'
         self.group_icon = task_icon('category-echo')
         self.description = '在背包中筛选声骸，按等级升序排列并排除稀有胚子。已锁定的 +0 声骸也会强化，不达标就标记弃置。'
-        self.supported_languages = ['zh_CN', 'zh_TW']
+        self.supported_languages = ['zh_CN']
         # Config verifies keys on load, including after restoring an older backup.
         self.default_config['Echo tuning'] = default_rules()
         self.config_type['Echo tuning'] = {'hidden': True}
@@ -42,7 +42,7 @@ class EnhanceEchoTask(BaseWWTask, FindFeature):
             try:
                 validate_rules(value)
             except ValueError as error:
-                return localize(str(error))
+                return str(error)
         return super().validate_config(key, value)
 
     def tuning_rules(self):
@@ -66,29 +66,30 @@ class EnhanceEchoTask(BaseWWTask, FindFeature):
         )
         self.info_set('成功声骸数量', 0)
         self.info_set('失败声骸数量', 0)
-        self.log_info(localize(self.description))
+        self.log_info(self.description)
 
     def _publish(self, action, reason, **changes):
         # Replace the snapshot as one unit. The UI never reads a live OCR result.
         self.tuning_status = status = dict(self.tuning_status, action=action, reason=reason, **changes)
-        self.info_set('强化进度', localize(f"第 {status['index']} 件 · +{status['stage'] * 5} · "
-                                       f"有效 {status['valid']}/{status['minimum']}"))
-        self.info_set('判断', localize(reason))
+        self.info_set('强化进度', f"第 {status['index']} 件 · +{status['stage'] * 5} · "
+                              f"有效 {status['valid']}/{status['minimum']}")
+        self.info_set('判断', reason)
 
-    def _observe(self, read, message, timeout=5):
-        result = self.wait_until(read, time_out=timeout, settle_time=0)
-        if result:
-            return result
+    def _observe(self, read, message, timeout=5, *, sent=False, on_review=None):
         previous = self.tuning_status
-        self._publish('review', message)
-        self.screenshot(f"{self._folder}/review/{previous['index']}_{previous['stage']}")
-        self.log_warning(localize(message + '。已暂停，请检查画面后继续或停止任务。'), notify=True)
-        self.pause()
-        # Resume only the observation. Never repeat a key or an EXP-consuming action.
-        result = self.wait_until(read, time_out=timeout, settle_time=0)
-        if not result:
-            raise RuntimeError(localize(message + '。复核仍未通过，已停止本批强化。'))
-        self._publish(previous['action'], previous['reason'])
+        step = ResourceStep(self, '批量强化声骸', f"第 {previous['index']} 件", sent=sent,
+                            last=f"已确认 +{5 * previous['stage']}，有效 {previous['valid']} 条",
+                            region=(.07, .08, .96, .93))
+
+        def show_review():
+            self._publish('review', message)
+            if on_review:
+                on_review()
+
+        result = step.wait(read, message, timeout=timeout, on_review=show_review)
+        if self.tuning_status['action'] == 'review':
+            self._publish(previous['action'], previous['reason'])
+        step.confirm('已核对声骸画面')
         return result
 
     def find_echo_enhance(self):
@@ -158,6 +159,11 @@ class EnhanceEchoTask(BaseWWTask, FindFeature):
         handled = set()
         title_since = {}
         last = None
+        reviewing = False
+
+        def after_timeout():
+            nonlocal reviewing, last
+            reviewing, last = True, None
 
         def stable_result():
             nonlocal last
@@ -170,6 +176,8 @@ class EnhanceEchoTask(BaseWWTask, FindFeature):
                 last = rows
                 return None
             last = None
+            if reviewing:
+                return None
             dialog = read_dialog(self)
             if dialog:
                 kind, button = dialog
@@ -188,7 +196,8 @@ class EnhanceEchoTask(BaseWWTask, FindFeature):
                 title_since.clear()
             return None
 
-        return self._observe(stable_result, f'未确认 +{expected * 5} 的第 {expected} 条词条或前后读数不一致', 8)
+        return self._observe(stable_result, f'未确认 +{expected * 5} 的第 {expected} 条词条或前后读数不一致',
+                             8, sent=True, on_review=after_timeout)
 
     def _flag(self, lock):
         names = ('echo_locked', 'echo_not_locked') if lock else ('echo_dropped', 'echo_not_dropped')
@@ -231,7 +240,7 @@ class EnhanceEchoTask(BaseWWTask, FindFeature):
 
         if self._observe(status, f'未确认声骸词条或{label}状态') == 'unmarked':
             self.send_key(key)
-            self._observe(lambda: status() == 'marked', f'尚未确认{label}成功')
+            self._observe(lambda: status() == 'marked', f'尚未确认{label}成功', sent=True)
 
     def _finish_echo(self, decision):
         lock = decision.action == 'lock'
@@ -251,8 +260,8 @@ class EnhanceEchoTask(BaseWWTask, FindFeature):
         outcome = 'success' if lock else 'failed'
         self.screenshot(name=f"{self._folder}/{outcome}/{state['index']}_Lv{stage * 5}", frame=echo.copy())
         if lock and state['rules']['pause']:
-            self.log_info(localize('已锁定达标声骸，任务暂停'), notify=True)
-            self.pause()
+            self.log_info('已锁定达标声骸，任务暂停', notify=True)
+            (active_task(self) or self).pause()
             # The user may already have returned to the bag while inspecting the result.
             self.next_frame()
             if self.find_echo_enhance():
@@ -287,11 +296,11 @@ class EnhanceEchoTask(BaseWWTask, FindFeature):
 
         state = self.tuning_status
         message = f"未找到更多 +0 声骸。本批锁定 {state['successes']} 件，标记弃置 {state['failures']} 件。"
-        self.log_info(localize(message), notify=True)
+        self.log_info(message, notify=True)
         if state['successes']:
             folder = os.path.join((og.config or {}).get('screenshots_folder') or 'screenshots', self._folder)
             if os.path.isdir(folder):
                 try:
                     os.startfile(os.path.abspath(folder))
                 except OSError as error:
-                    self.log_warning(localize(f'无法打开本批截图目录 {error}'))
+                    self.log_warning(f'无法打开本批截图目录 {error}')

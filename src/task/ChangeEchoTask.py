@@ -5,6 +5,8 @@ import os
 
 
 from ok import FindFeature, Logger
+from src.echo_tuning.recognition import read_level
+from src.task.resource_review import ResourceStep
 from src.task.BaseWWTask import BaseWWTask
 from src.task.task_icons import task_icon
 
@@ -41,17 +43,24 @@ class ChangeEchoTask(BaseWWTask, FindFeature):
         return self.ocr(0.82, 0.86, 0.97, 0.96, match='培养')
 
     def is_0_level(self):
-        return self.ocr(0.66, 0.48, 0.77, 0.56, match=re.compile('声骸技能'))
+        level = read_level(self, bag=True)
+        return level == 0 if level is not None else None
 
     def run(self):
         self.info_set('成功声骸数量', 0)
+        target_main = self.config.get('目标属性')
         while True:
-            enhance = self.find_echo_enhance()
-            if not enhance:
-                raise Exception(self.tr("Start after filtering Echoes on the bag's Echo screen!"))
-            current_level = self.is_0_level()
-            if not current_level:
-                total = self.info_get('成功声骸数量') + self.info_get('失败声骸数量')
+            step = ResourceStep(self, '主属性重构', target_main, region=(.63, .17, .99, .95))
+
+            def selected():
+                enhance = self.find_echo_enhance()
+                if enhance and (zero := self.is_0_level()) is not None:
+                    return zero, enhance
+
+            zero, enhance = step.wait(selected, '无法确认背包中的声骸等级')
+            if not zero:
+                total = self.info_get('成功声骸数量')
+                step.confirm(f'本批已重构 {total} 件，没有更多 +0 声骸')
                 if self.debug:
                     self.screenshot('无可强化声骸')
                 self.log_info(self.tr('No more Echoes to modify. Finished! Enhanced: {total}, matching: {matching}').format(total=total, matching=self.info_get('成功声骸数量')),
@@ -62,35 +71,30 @@ class ChangeEchoTask(BaseWWTask, FindFeature):
                     except Exception as e:
                         self.log_error(self.tr('Cannot open screenshot folder: {e}').format(e=e))
                 return
-            start = time.time()
-            while time.time() - start < 5:
-                if enhance:
-                    self.click(enhance, after_sleep=0.5)
-                enhance = self.find_echo_enhance()
-                if not enhance:
-                    break
-            target_main = self.config.get('目标属性')
-
-            self.wait_ocr(match='声骸强化', raise_if_not_found=True)
-            self.sleep(0.5)
-            self._check_current_stat(target_main)
+            self.click(enhance, after_sleep=.5)
+            step.wait(lambda: read_level(self) == 0 and self.ocr(match='声骸强化'),
+                      '请确认已进入 +0 声骸强化页')
+            current = step.wait(self._current_stat, '无法确认当前声骸主属性', settle=.3)
+            if current == target_main:
+                raise RuntimeError(self.tr('The target stat matches the current stat. Change the Echo filter!'))
+            # Keep the original name strip for a possible interruption. No
+            # additional capture or OCR on the ordinary selection path.
+            name_strip = self.box_of_screen(.086, .095, .37, .166).crop_frame(self.frame).copy()
             self.click(0.04, 0.41)
-            self.wait_ocr(match='主音属性', raise_if_not_found=True)
+            step.wait(lambda: self.ocr(match='主音属性'), '请回到声骸主音属性页')
             self.sleep(0.8)
             self.click(0.52, 0.71)
-            self._reconstruct(target_main)
+            self._reconstruct(target_main, step, original=(name_strip, current))
             self.esc()
             self.info_incr('成功声骸数量')
 
-    def _check_current_stat(self, target):
-        boxes = self.wait_ocr(0.09, 0.20, 0.21, 0.26, settle_time=0.3)
+    def _current_stat(self):
+        boxes = self.ocr(0.09, 0.20, 0.21, 0.26)
         names = [box.name.strip().removeprefix('主属性') for box in boxes or []
                  if not number_pattern.fullmatch(box.name.strip())]
         options = self.config_type['目标属性']['options']
-        if target not in options or len(names) != 1 or names[0] not in [*options, '治疗效果加成']:
-            raise Exception(self.tr('Cannot find the current main stat!'))
-        if names[0] == target:
-            raise Exception(self.tr('The target stat matches the current stat. Change the Echo filter!'))
+        if len(names) == 1 and names[0] in [*options, '治疗效果加成']:
+            return names[0]
 
     def _unique_label(self, label, *region):
         matches = [box for box in self.ocr(*region) if box.name.strip() == label]
@@ -136,15 +140,37 @@ class ChangeEchoTask(BaseWWTask, FindFeature):
             return None
         return self._active_button('数据重构', 0.37, 0.82, 0.64, 0.99)
 
-    def _reconstruct(self, target):
+    def _same_reconstruction(self, original, target):
+        if original is None:
+            return False
+        name_strip, stat = original
+        names = [b.name.strip() for b in self.ocr(frame=name_strip, threshold=.9)]
+        if len(names) != 1 or not names[0] or not self._unique_label(names[0], .086, .095, .37, .166):
+            return False
+        return (read_level(self) == 0 and self._current_stat() == stat and
+                self._unique_label(target, .35, .38, .84, .82))
+
+    def _reconstruct(self, target, step=None, *, original=None):
+        step = step or ResourceStep(self, '主属性重构', target)
         # Poll only observations. Never repeat a click while waiting for a
         # delayed transition or for the result of a material-consuming action.
-        for condition in (lambda: self._stat_choice(target),
-                          lambda: self._stat_choice(target, selected=True),
-                          self._reconstruction_button):
-            button = self.wait_until(condition, time_out=5, settle_time=0.3, raise_if_not_found=True)
+        for condition, message in ((lambda: self._stat_choice(target), '未找到唯一可选的目标属性'),
+                                   (lambda: self._stat_choice(target, selected=True), '未确认目标属性已选中')):
+            button = step.wait(condition, message, settle=.3)
             self.click(button, after_sleep=0.5)
-        self.wait_ocr(match='获得声骸', raise_if_not_found=True)
+        def ready():
+            button = self._reconstruction_button()
+            if button and (not step.reviewed or self._same_reconstruction(original, target)):
+                return button
+
+        button = step.wait(ready, '请核对原 +0 声骸、目标属性与数据重构按钮，无法还原时请停止', settle=.3)
+        step.sent(f'目标主属性 {target}')
+        self.click(button, after_sleep=.5)
+        step.wait(lambda: self.ocr(match='获得声骸'), '未确认获得声骸，禁止重复重构', timeout=10)
+        self.send_key('esc', after_sleep=.5)
+        step.wait(lambda: read_level(self) == 0 and self._current_stat() == target,
+                  f'请查看刚获得的 +0 声骸，核对主属性是否为{target}', settle=.3)
+        step.confirm(f'已确认主属性为{target}')
 
     def esc(self):
         start = time.time()

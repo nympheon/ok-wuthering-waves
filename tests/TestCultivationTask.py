@@ -44,7 +44,9 @@ class TestCultivationTask(unittest.TestCase):
                                       SimpleNamespace(name='重新挑战')] if results else []
 
     def prepare_dialog(self, text=None):
-        self.task.ocr.return_value = [SimpleNamespace(name=text)] if text else []
+        self.task.ocr.return_value = [SimpleNamespace(name=text)] if text else [
+            SimpleNamespace(name='60', x=1), SimpleNamespace(name='120', x=2)]
+        self.task.find_one = Mock(return_value=True)
         self.task.click_dialog_left_button = Mock()
         self.task.click_dialog_right_button = Mock()
 
@@ -223,6 +225,15 @@ class TestCultivationTask(unittest.TestCase):
 
         self.task.click_dialog_left_button.assert_not_called()
         self.task.click_dialog_right_button.assert_not_called()
+
+    def test_double_offer_requires_expected_prices_and_rejects_conflicting_text(self):
+        for labels in ([], ['40', '80'], ['领取奖励需消耗60点结晶波片', '领取奖励需消耗40点结晶波片']):
+            self.prepare_dialog()
+            self.task.ocr.return_value = [SimpleNamespace(name=text, x=i) for i, text in enumerate(labels)]
+            with self.assertRaises(CultivationError):
+                self.task.confirm_single_claim()
+            self.task.click_dialog_left_button.assert_not_called()
+            self.task.click_dialog_right_button.assert_not_called()
 
     def test_has_claim_stamina_accepts_text_when_feature_is_missing(self):
         self.task.in_team = Mock(return_value=(False, None))

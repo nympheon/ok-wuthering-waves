@@ -58,7 +58,7 @@ class DomainTask(WWOneTimeTask, BaseCombatTask):
         self.realm_entry_at_heal_point = False
         while True:
             current, _, total = self.open_F2_book_and_get_stamina()
-            if total < self.stamina_once or total < must_use or (must_use == 0 and current < self.stamina_once):
+            if total < self.stamina_once or total < must_use or (must_use <= 0 and current < self.stamina_once):
                 self.log_info(self.tr('not enough stamina'), notify=True)
                 self.back()
                 return
@@ -101,9 +101,12 @@ class DomainTask(WWOneTimeTask, BaseCombatTask):
                 self.realm_entry_at_heal_point = True
                 return False, must_use
             can_continue, used = self.use_stamina(once=self.stamina_once, must_use=must_use)
+            if not used:
+                self.back(after_sleep=.5)
+                self.make_sure_in_world()
+                return True, must_use
             self.info_incr('used stamina', used)
             must_use -= used
-            self.sleep(4)
             if not can_continue:
                 self.log_info(self.tr('used all stamina'))
                 break

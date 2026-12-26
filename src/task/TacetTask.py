@@ -74,13 +74,10 @@ class TacetTask(WWOneTimeTask, BaseCombatTask):
             if open_entry is None:
                 self.openF2Book("gray_book_boss")
                 current, back_up, total = self.get_stamina()
-                if current == -1:
-                    self.click_relative(0.04, 0.4, after_sleep=1)
-                    current, back_up, total = self.get_stamina()
             else:
                 open_entry()
                 current, back_up, total = self.get_stamina()
-            if total < self.stamina_once:
+            if total < self.stamina_once or (must_use <= 0 and current < self.stamina_once):
                 self.not_enough_stamina()
                 return stamina_spent
 
@@ -105,15 +102,13 @@ class TacetTask(WWOneTimeTask, BaseCombatTask):
                     self.realm_entry_at_heal_point = True  # 恢复后站在信标上, 从 F2 直接进本
                     break
                 self.pick_f(handle_claim=False)
-                self.sleep(2)
-                if not self.has_claim_stamina():
-                    self.esc_cancel()
-                    self.log_info(self.tr('is not claim treasure, restart challenge'))
-                    continue
                 can_continue, used = self.use_stamina(once=self.stamina_once, must_use=must_use)
+                if not used:
+                    self.back(after_sleep=.5)
+                    self.ensure_main()
+                    return stamina_spent
                 stamina_spent += used
                 self.info_incr('used stamina', used)
-                self.sleep(4)
                 if not can_continue:
                     self.click_relative(0.365, 0.853, hcenter=True)
                     self.wait_in_team_and_world(time_out=120)

@@ -2,6 +2,7 @@ import re
 
 
 from ok import Logger, TaskDisabledException
+from ok.task.exceptions import CaptureBusyException, CaptureException
 from src.Labels import Labels
 from src.task.CultivationTask import CultivationTask
 from src.task.FarmEchoTask import FarmEchoTask
@@ -15,6 +16,7 @@ from src.task.WWOneTimeTask import WWOneTimeTask
 from src.task.BaseCombatTask import BaseCombatTask
 from src.task.BaseWWTask import NOTIFICATION_RED
 from src.task.EchoBoxMixin import EchoBoxMixin
+from src.task.resource_review import ResourceStep, ReviewRequired, remember_account_frame
 from src.task.task_icons import task_icon
 
 logger = Logger.get_logger(__name__)
@@ -108,6 +110,7 @@ class DailyTask(EchoBoxMixin, WWOneTimeTask, BaseCombatTask):
         WWOneTimeTask.run(self)
         self.logged_in = False
         self.ensure_main(time_out=180)
+        remember_account_frame(self)
         self.leave_realm_after_login()
         self.redeem_codes_once()
         version_rewards = self.config.get(CLAIM_VERSION_REWARDS, True)
@@ -143,7 +146,7 @@ class DailyTask(EchoBoxMixin, WWOneTimeTask, BaseCombatTask):
                 try:
                     spent = cultivation_task.farm_cultivation(daily=True, used_stamina=used_stamina)
                     tacet_farmed = spent > 0
-                except TaskDisabledException:
+                except (TaskDisabledException, ReviewRequired):
                     raise
                 except Exception as e:
                     self.log_error(self.tr('CultivationTask Failed'), e)
@@ -200,30 +203,32 @@ class DailyTask(EchoBoxMixin, WWOneTimeTask, BaseCombatTask):
     def complete_daily_with_echo_box(self):
         """原日常领取完成后检查积分，必要时使用一个箱子，成功后复用原领取方法。
 
-        不改变梦魇或体力流程；积分读不清、无箱子或开箱失败时继续后续日常。
+        活跃度或开箱结果不明确时保留现场等待复核，无箱子则正常结束。
         """
         completed = False
         try:
             self._echo_box_step(self.tr('Checking daily activity after claiming rewards'))
             self.open_daily()
             points = self._wait_for_daily_points()
-            if points is None:
-                self.log_info(self.tr('Could not read daily activity. No Echo box was used.'))
-            elif points < 100:
+            while points is None:
+                ResourceStep(self, '日常活跃度', '使用一个声骸箱', region=(.15, .78, .38, .95)).review(
+                    '活跃度未能连续两帧读到同一数值')
+                points = self._wait_for_daily_points()
+            if points < 100:
                 self.ensure_main()
                 if self.use_one_echo_box():
                     self.ensure_main()
                     self.log_info(self.tr('Claiming daily rewards after using one Echo box'))
                     self.claim_daily()
                     completed = True
-        except TaskDisabledException:
+        except (TaskDisabledException, ReviewRequired):
             raise
         except Exception as error:
             self.log_error(self.tr('Echo box daily completion failed; continuing daily tasks: {error}').format(
                 error=error))
             self.screenshot('DailyEcho_box_failed')
 
-        # 满分、读不清和无箱子时也可能停留在清单或背包，结束时恢复主界面。
+        # 满分和无箱子时也可能停留在清单或背包，结束时恢复主界面。
         # 不使用 finally 恢复页面，确保手动停止后不再操作游戏。
         try:
             self.ensure_main()
@@ -313,7 +318,7 @@ class DailyTask(EchoBoxMixin, WWOneTimeTask, BaseCombatTask):
         try:
             merge_echo_task.notify_if_not_enough = False
             self.run_task_by_class(MergeEchoTask)
-        except TaskDisabledException:
+        except (TaskDisabledException, ReviewRequired):
             raise
         except Exception as e:
             self.log_error(self.tr('MergeEchoTask Failed'), e)
@@ -410,22 +415,41 @@ class DailyTask(EchoBoxMixin, WWOneTimeTask, BaseCombatTask):
         self.log_info(self.tr('open_daily'))
         self.openF2Book("gray_book_quest")
         self.click(0.17, 0.12, after_sleep=1)
-        progress = self.ocr(0.1, 0.1, 0.5, 0.75, match=re.compile(r'^(\d+)/180$'))
-        if not progress:
-            self.click(0.974, 0.6, after_sleep=1)
-            progress = self.ocr(0.1, 0.1, 0.5, 0.75, match=re.compile(r'^(\d+)/180$'))
-        if progress:
-            current = int(progress[0].name.split('/')[0])
+        step = ResourceStep(self, '日常进度', '活跃度与已用波片', region=(.09, .1, .52, .91))
+        try:
+            current = self._used_waveplates()
+            if current is None:
+                self.click(0.974, 0.6, after_sleep=1)
+                current = self._used_waveplates()
+            points = self._read_daily_points()
+        except (CaptureException, CaptureBusyException):
+            current = points = None
+        if points is None or (points < 100 and current is None):
+            def reread():
+                used = self._used_waveplates()
+                activity = self._read_daily_points()
+                if activity is not None and (activity >= 100 or used is not None):
+                    return used, activity
+            current, points = step.wait(reread, '无法确认活跃度或已用波片，请检查日常页面')
+        if current is not None:
+            self.info_set('current daily progress', current)
         else:
-            current = 0
-        self.info_set('current daily progress', current)
-        return current, self.get_total_daily_points() >= 100
-        # 请注意：如果任务【累计消耗180点结晶波片】已完成，current 也可能为 0，因为翻页后也有可能识别不到已用体力。
+            getattr(self, 'info', {}).pop('current daily progress', None)
+        self.info_set('total daily points', points)
+        result = f'活跃度 {points}' + (f'，已用 {current}/180' if current is not None else '')
+        step.confirm(result)
+        return current, points >= 100
+
+    def _used_waveplates(self):
+        pattern = re.compile(r'^\s*([0-9]{1,3})\s*/\s*180\s*$')
+        boxes = self.ocr(.1, .1, .5, .75, match=pattern, threshold=.8)
+        if len(boxes) == 1 and (match := pattern.fullmatch(boxes[0].name)):
+            used = int(match[1])
+            if used <= 180:
+                return used
 
     def get_total_daily_points(self):
-        # 保留原有整数接口；开箱判断使用严格接口区分有效的 0 与识别失败。
         points = self._read_daily_points()
-        points = points if points is not None else 0
         self.info_set('total daily points', points)
         return points
 
@@ -439,16 +463,21 @@ class DailyTask(EchoBoxMixin, WWOneTimeTask, BaseCombatTask):
 
     def _wait_for_daily_points(self):
         """等待连续两帧一致，用元组保留有效的 0 点。"""
-        previous = None
+        previous = previous_frame = None
 
         def read_stable():
-            nonlocal previous
+            nonlocal previous, previous_frame
             points = self._read_daily_points()
-            result = (points,) if points is not None and points == previous else None
-            previous = points
+            frame_at = getattr(getattr(self, '_executor', None), '_last_frame_time', None)
+            fresh = frame_at is None or frame_at != previous_frame
+            result = (points,) if fresh and points is not None and points == previous else None
+            previous, previous_frame = points, frame_at
             return result
 
-        result = self.wait_until(read_stable, time_out=5, settle_time=0)
+        try:
+            result = self.wait_until(read_stable, time_out=5, settle_time=0)
+        except (CaptureException, CaptureBusyException):
+            return None
         if result is not None:
             self.info_set('total daily points', result[0])
             return result[0]

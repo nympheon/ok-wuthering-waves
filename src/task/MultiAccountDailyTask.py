@@ -10,6 +10,7 @@ from ok import Box
 from ok.task.exceptions import WaitFailedException
 from src.task.DailyTask import DailyTask
 from src.task.WWOneTimeTask import WWOneTimeTask
+from src.task.resource_review import finish_account, set_account
 from src.task.BaseCombatTask import BaseCombatTask
 from src.task.BaseWWTask import LOGIN_TEXTS
 from src.task.MouseResetTask import MouseResetTask
@@ -128,20 +129,26 @@ class MultiAccountDailyTask(WWOneTimeTask, BaseCombatTask):
         self.done_set.clear()
         self.all_accounts.clear()
 
+        self._target_account_key = None
+        set_account(self, 1)
         self.run_task_by_class(DailyTask)
         self.ensure_main(time_out=100)
         self._switch_to_login()
         detected = self._detect_current_account_from_login()
         self._mark_done(detected)
+        finish_account(self, '首个账号已完成')
 
         self.info_set('Completed', self.done_set)
 
         while next_account := self._select_and_login_account():
+            self._target_account_key = next_account
+            set_account(self, len(self.done_set) + 1, next_account)
             self.info_set('Completed', self.done_set)
             self.run_task_by_class(DailyTask)
             self._mark_done(next_account)
             self.ensure_main(time_out=100)
             self._switch_to_login()
+            finish_account(self, f'已完成 {len(self.done_set)} 个账号')
 
     def configure_accounts(self):
         # Config button callbacks run on the Qt thread; game work stays in run().

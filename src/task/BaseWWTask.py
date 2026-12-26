@@ -19,8 +19,6 @@ from src.game_launcher import wait_for_update_restart
 from src.scene.WWScene import WWScene
 
 logger = Logger.get_logger(__name__)
-number_re = re.compile(r'(\d+)')
-stamina_re = re.compile(r'(\d+)/(\d+)')
 LOGIN_TEXTS = ["登录", re.compile('Log|点击连接|Click to Connect', re.IGNORECASE), '登入']
 # OCR auto_simplify can turn 連線 and 連接 into 联线 and 联接.
 CONNECT_TEXT = re.compile(r'點擊連線|點擊連接|点击连接|点[击撃][联连][线接]|Click\s+to\s+Connect', re.IGNORECASE)
@@ -94,6 +92,11 @@ class BaseWWTask(BaseTask):
         self.next_monthly_card_start = 0
         self.login_screen_visible = False
         self.scene: WWScene | None = None
+
+    def info_clear(self):
+        super().info_clear()
+        self.resource_status = self.farm_status = None
+        self._resource_hud = self._resource_account = None
 
     @property
     def logged_in(self):
@@ -390,17 +393,15 @@ class BaseWWTask(BaseTask):
         return 0
 
     def in_realm(self):
-        return not bool(getattr(self, 'treat_as_not_in_realm', False)) and self.find_one('illusive_realm_exit',
-                                                                                         threshold=0.7,
-                                                                                         frame_processor=convert_bw) and self.in_team() and not self.find_one(
-            'world_earth_icon', threshold=0.55,
-            frame_processor=convert_bw)
+        return (not getattr(self, 'treat_as_not_in_realm', False)
+                and self.find_one('illusive_realm_exit', threshold=0.7, frame_processor=convert_bw)
+                and self.in_team()[0]
+                and not self.find_one('world_earth_icon', threshold=0.55, frame_processor=convert_bw))
 
     def in_world(self):
-        return self.find_one('world_earth_icon', threshold=0.55,
-                             frame_processor=convert_bw) and self.in_team() and not self.find_one('illusive_realm_exit',
-                                                                                                  threshold=0.7,
-                                                                                                  frame_processor=convert_bw)
+        return (self.find_one('world_earth_icon', threshold=0.55, frame_processor=convert_bw)
+                and self.in_team()[0]
+                and not self.find_one('illusive_realm_exit', threshold=0.7, frame_processor=convert_bw))
 
     def in_illusive_realm(self):
         return self.find_one('new_realm_4') and self.in_realm() and self.find_one('illusive_realm_menu', threshold=0.6)
@@ -425,60 +426,12 @@ class BaseWWTask(BaseTask):
             return True
 
     def get_stamina(self):
-        boxes = self.wait_ocr(0.49, 0.0, 0.92, 0.10, raise_if_not_found=False,
-                              match=[number_re, stamina_re])
-        if not boxes:
-            self.screenshot('stamina_error')
-            return -1, -1, -1
-        current = 0
-        back_up = 0
-        for box in boxes:
-            if match := stamina_re.search(box.name):
-                current = int(match.group(1))
-            elif match := number_re.search(box.name):
-                back_up = int(match.group(1))
-        self.info_set('current_stamina', current)
-        self.info_set('back_up_stamina', back_up)
-        return current, back_up, current + back_up
+        from src.task.waveplates import get_stamina
+        return get_stamina(self)
 
     def use_stamina(self, once=60, must_use=0):
-        self.sleep(1)
-        current, back_up, total = self.get_stamina()
-        if current >= once * 2:
-            used = once * 2
-            use_double = True
-            logger.info(f"当前体力大于等于双倍, {current} >= {once * 2}")
-        elif must_use > once and total >= once * 2:
-            used = once * 2
-            use_double = True
-            logger.info(f"当前体力加备用体力超过日常剩余需求，使用双倍体力，{must_use} ≥ {once} 且 {total} ≥ {once * 2}")
-        else:
-            used = once
-            use_double = False
-            logger.info(f"使用单倍体力")
-        if use_double:
-            btn = self.click_dialog_right_button()
-        else:
-            btn = self.click_dialog_left_button()
-        if self.wait_feature('gem_add_stamina', horizontal_variance=0.4, vertical_variance=0.05,
-                             time_out=2, settle_time=0.5):  # 看是否需要使用备用体力
-            self.click_relative(0.70, 0.71, hcenter=True, after_sleep=1)  # 点击确认
-            self.click_relative(0.70, 0.71, hcenter=True, after_sleep=1)
-            self.back(after_sleep=1)
-            self.click(btn, after_sleep=1)
-
-        current -= used
-        must_use -= used
-        total -= used
-        if total < once:
-            logger.info(f"当前体力 {current} 不足，无法继续")
-            can_continue = False
-        elif must_use <= 0 and current < once:
-            can_continue = False
-            logger.info(f"当前体力 {current}，已满足必耗体力要求，无需使用备用体力")
-        else:
-            can_continue = True
-        return can_continue, used
+        from src.task.waveplates import use_stamina
+        return use_stamina(self, once, must_use)
 
     def send_key_and_wait_f(self, direction, raise_if_not_found, time_out, running=False, target_text=None,
                             check_combat=False):
@@ -496,9 +449,11 @@ class BaseWWTask(BaseTask):
                 time_out=time_out,
                 raise_if_not_found=False)
         finally:
-            self.send_key_up(direction)
-            if right_held:
-                self.mouse_up(key='right')
+            try:
+                self.send_key_up(direction)
+            finally:
+                if right_held:
+                    self.mouse_up(key='right')
         if not f_found:
             if raise_if_not_found:
                 raise CannotFindException(self.tr('cant find the f to enter'))
@@ -530,9 +485,11 @@ class BaseWWTask(BaseTask):
             if result and post_walk:
                 self.sleep(post_walk)
         finally:
-            self.send_key_up(direction)
-            if right_held:
-                self.mouse_up(key='right')
+            try:
+                self.send_key_up(direction)
+            finally:
+                if right_held:
+                    self.mouse_up(key='right')
 
         if raise_if_not_found and not result:
             raise Exception(self.tr('wait condition failed while walking'))
@@ -911,8 +868,10 @@ class BaseWWTask(BaseTask):
     def _stop_movement(self, current_direction):
         """Releases keys and mouse to stop character movement."""
         if current_direction is not None:
-            self.mouse_up(key='right')
-            self.send_key_up(current_direction)
+            try:
+                self.mouse_up(key='right')
+            finally:
+                self.send_key_up(current_direction)
 
     def _navigate_based_on_angle(self, angle, current_direction, current_adjust):
         """
@@ -935,9 +894,11 @@ class BaseWWTask(BaseTask):
 
             if minor_adjust:
                 self.send_key_down(minor_adjust)
-                self.sleep(0.1)
-                self.middle_click(down_time=0.1)
-                self.send_key_up(minor_adjust)
+                try:
+                    self.sleep(0.1)
+                    self.middle_click(down_time=0.1)
+                finally:
+                    self.send_key_up(minor_adjust)
                 self.sleep(0.01)
                 # Tell the caller to continue to the next loop iteration
                 return current_direction, current_adjust, True
@@ -966,10 +927,14 @@ class BaseWWTask(BaseTask):
                 self.wait_until(self.in_combat, time_out=0.2)
             self.turn_direction(new_direction)
             self.send_key_down('w')
-            self.wait_until(self.in_combat, time_out=0.2)
-            self.mouse_down(key='right')
-            current_direction = 'w'  # After turning, we always move forward
-            self.wait_until(self.in_combat, time_out=1)
+            try:
+                self.wait_until(self.in_combat, time_out=0.2)
+                self.mouse_down(key='right')
+                current_direction = 'w'
+                self.wait_until(self.in_combat, time_out=1)
+            except Exception:
+                self._stop_movement('w')
+                raise
 
         return current_direction, current_adjust, False
 

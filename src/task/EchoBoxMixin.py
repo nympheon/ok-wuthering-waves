@@ -2,6 +2,7 @@ import re
 
 from ok import Box, PostMessageInteraction, TaskDisabledException
 from ok.device.interaction_methods.pynput import PynputInteraction
+from src.task.resource_review import ResourceStep
 
 
 class EchoBoxResultUncertain(RuntimeError):
@@ -70,9 +71,22 @@ class EchoBoxMixin:
         self.log_debug(f'Echo box before use: {original_name} ({original_count})')
         self.screenshot('DailyEchoBox_before')
 
-        self.use_box_once(original_count)
+        step = ResourceStep(self, '日常开箱', original_name, last=f'使用前 {original_count} 个')
+        try:
+            self.use_box_once(original_count, step)
+        except EchoBoxResultUncertain as error:
+            step.review('未能确认开箱结果，请回到原背包页核对剩余数量', error=error)
         # 等待实际减一，不把连续两帧的旧数量当作本次未消耗的证据。
-        self.read_inventory_item(quantity_box, original_name=original_name, original_count=original_count)
+        while True:
+            try:
+                self.read_inventory_item(quantity_box, original_name=original_name,
+                                         original_count=original_count, original_box=target)
+                break
+            except TaskDisabledException:
+                raise
+            except Exception as error:
+                step.review('未确认库存减少一个，请检查原物品', error=error)
+        step.confirm('已确认消耗 1 个声骸箱')
         self.screenshot('DailyEchoBox_success')
         self.log_info(self.tr('Used one Echo box and verified its consumption.'))
         return True
@@ -175,10 +189,10 @@ class EchoBoxMixin:
         """去除 OCR 文本中的空白，避免同一名称因空格或换行被判为不同物品。"""
         return re.sub(r'\s+', '', text)
 
-    def read_inventory_item(self, quantity_box, original_name=None, original_count=None):
+    def read_inventory_item(self, quantity_box, original_name=None, original_count=None, original_box=None):
         """初始读取要求两帧一致；使用后则等待两帧一致且确实消耗一个。
 
-        原数量为 1 时，以名称稳定变化确认消失，不读取补位物品的数量。
+        原数量为 1 时，核对名称稳定变化和原物品图标消失，不读取补位物品的数量。
         未变化只继续等待，异常变化立即停止，不再发送开箱操作。
         """
         self._echo_box_step(self.tr('Reading the item name and quantity'))
@@ -193,7 +207,10 @@ class EchoBoxMixin:
                 title = ''.join(self.clean_text(b.name) for b in sorted(titles, key=lambda b: (b.y, b.x)))
                 if title and any(c.isalpha() for c in title):
                     if original_count == 1 and title != original_name:
-                        value = (title, None)
+                        if original_box and not any(
+                                b.name.removesuffix('_selected') == original_box.name.removesuffix('_selected')
+                                for b in self.find_visible_boxes()):
+                            value = (title, None)
                     else:
                         counts = self.ocr(box=quantity_box, match=re.compile(r'^\s*[0-9]+\s*$'), threshold=0.8)
                         if len(counts) == 1 and re.fullmatch(r'\s*[0-9]+\s*', counts[0].name):
@@ -209,12 +226,13 @@ class EchoBoxMixin:
                 return None
             return value
 
+        if original_count is None:
+            return ResourceStep(self, '开箱前核对', '背包中的声骸箱').wait(
+                read_stable, '无法确认声骸箱名称或数量', timeout=self.STEP_TIMEOUT)
         value = self.wait_until(read_stable, time_out=self.STEP_TIMEOUT, settle_time=0)
         if value is None:
-            if original_count is not None:
-                raise EchoBoxResultUncertain(self.tr(
-                    'Echo box result is uncertain. Check the Bag before running again; no retry was sent.'))
-            raise RuntimeError(self.tr('Could not reliably read the item name and quantity. No box was used.'))
+            raise EchoBoxResultUncertain(self.tr(
+                'Echo box result is uncertain. Check the Bag before running again; no retry was sent.'))
         self.log_debug(f'Echo box inventory reading: {value}')
         return value
 
@@ -227,7 +245,7 @@ class EchoBoxMixin:
             raise RuntimeError(self.tr('Could not uniquely locate an Echo box button.'))
         self.click_box(boxes[0], down_time=0.15, after_sleep=0.3)
 
-    def use_box_once(self, original_count):
+    def use_box_once(self, original_count, step):
         """校验数目为 1 后仅确认一次；确认后任何识别异常都视为待核实。"""
         self._echo_box_step(self.tr('Using one Echo box'))
         self.click_text('use', (0.76, 0.87, 0.98, 0.96))
@@ -235,10 +253,16 @@ class EchoBoxMixin:
             r'^\s*(?:' + self.GAME_TEXT[self.game_lang]['quantity'] + r')\s*[:：]\s*1\s*$',
             re.IGNORECASE,
         )
-        self.wait_ocr(0.35, 0.53, 0.65, 0.59, match=quantity_pattern,
-                      time_out=self.STEP_TIMEOUT, settle_time=0.2, raise_if_not_found=True)
+        def confirm_one():
+            if len(self.ocr(.35, .53, .65, .59, match=quantity_pattern)) == 1:
+                found = self.ocr(.60, .69, .79, .76, match=self._echo_box_pattern('confirm'))
+                if len(found) == 1:
+                    return found[0]
+
+        button = step.wait(confirm_one, '请确认原声骸箱的使用数量为 1', timeout=self.STEP_TIMEOUT, settle=.2)
+        step.sent(f'使用前 {original_count} 个')
         try:
-            self.click_text('confirm', (0.60, 0.69, 0.79, 0.76))
+            self.click_box(button, down_time=.15, after_sleep=.3)
             self.click_text('reward', (0.22, 0.85, 0.78, 0.93))
             if original_count > 1:
                 self.click_text('cancel', (0.20, 0.69, 0.40, 0.76))

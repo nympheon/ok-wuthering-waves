@@ -1,6 +1,7 @@
 """Exercise the real batch loop against delayed screen changes, with input disabled."""
 import unittest
 from unittest.mock import Mock, call, patch
+from ok import TaskDisabledException
 
 from src.echo_tuning.dialogs import read_dialog
 from src.echo_tuning.policy import default_rules
@@ -15,6 +16,8 @@ MISS = (('暴击', 6.9), ('防御', 50))
 class TestBatch(unittest.TestCase):
     def setUp(self):
         self.task = task = EnhanceEchoTask(Mock(), None)
+        task.executor.current_task = task
+        task._enabled = True
         task.config = {'Echo tuning': default_rules() | {'mode': 'sum', 'minimum': 3}}
         task.pause = Mock()
         task.screenshot = Mock()
@@ -88,8 +91,10 @@ class TestBatch(unittest.TestCase):
         ocr.read_preview.return_value = 25
         task.find_add_mat = Mock(return_value='add')
         task.ocr = Mock(return_value='enhance')
-        with self.assertRaisesRegex(RuntimeError, '预览'):
+        task.pause.side_effect = TaskDisabledException
+        with self.assertRaises(TaskDisabledException):
             task._advance(())
+        self.assertIn('预览', task.resource_status['reason'])
         task.click.assert_called_once_with('add')
         task.send_key.assert_not_called()
         task.pause.assert_called_once()
@@ -116,8 +121,10 @@ class TestBatch(unittest.TestCase):
     def test_unreadable_line_never_discarded(self, ocr, dialog):
         ocr.read_level.return_value = 5
         ocr.read_stats.return_value = None
-        with self.assertRaisesRegex(RuntimeError, '词条'):
+        self.task.pause.side_effect = TaskDisabledException
+        with self.assertRaises(TaskDisabledException):
             self.task._result(())
+        self.assertIn('词条', self.task.resource_status['reason'])
         self.task.pause.assert_called_once()
         self.task.click.assert_not_called()
         self.task.send_key.assert_not_called()
@@ -129,8 +136,10 @@ class TestBatch(unittest.TestCase):
         task._flag = Mock(return_value=False)
         ocr.read_level.return_value = 10
         ocr.read_stats.return_value = MISS
-        with self.assertRaisesRegex(RuntimeError, '弃置成功'):
+        task.pause.side_effect = TaskDisabledException
+        with self.assertRaises(TaskDisabledException):
             task._finish_echo(task.policy.decide(MISS))
+        self.assertIn('弃置成功', task.resource_status['reason'])
         task.send_key.assert_called_once_with('z')
         task.pause.assert_called_once()
         self.assertEqual(task.info_get('失败声骸数量'), 0)

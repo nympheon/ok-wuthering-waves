@@ -15,6 +15,8 @@ from src.task.DailyTask import (
 )
 from src.task.FarmEchoTask import FarmEchoTask
 from src.task.MergeEchoTask import FULL_BATCH_PATTERN, MergeEchoTask
+from src.task.resource_review import ReviewRequired
+from types import SimpleNamespace
 from src.task.NightmareNestTask import NightmareNestTask
 from src.task.TacetTask import TacetTask
 from src.task.WWOneTimeTask import WWOneTimeTask
@@ -60,80 +62,47 @@ class TestMergeEchoTask(unittest.TestCase):
         self.task.log_info = Mock()
         self.task.log_error = Mock()
         self.task.notify_if_not_enough = True
+        self.task.info = {}
+        self.task.logger = Mock()
+        self.task.find_one = Mock(return_value='all')
+        self.task.click = Mock()
+
+    def _results(self, *values):
+        self.task.ocr.side_effect = [[SimpleNamespace(name=item) for item in group] for group in values]
 
     def test_stops_when_selected_echoes_do_not_fill_a_batch(self):
+        self._results(['0/100'], ['已选择融合材料（99/100）'], ['已弃置'])
         self.task.run()
-
         self.assertEqual(self.task.ensure_main.call_count, 2)
-        self.task.send_key.assert_called_once_with("v")
-        predicate = self.task.wait_until.call_args.args[0]
-        self.assertTrue(predicate())
-        self.assertEqual(
-            self.task.wait_until.call_args.kwargs,
-            {"time_out": 5, "raise_if_not_found": False},
-        )
-        self.task.ocr.assert_called_once_with(
-            0.670,
-            0.660,
-            0.895,
-            0.958,
-            match=FULL_BATCH_PATTERN,
-        )
-        self.task.wait_click_feature.assert_called_once_with(
-            Labels.echo_select_all,
-            horizontal_variance=0.3,
-            after_sleep=1,
-        )
-        self.assertEqual(
-            self.task.click_relative.call_args_list,
-            [
-                call(0.034, 0.293, after_sleep=1),
-                call(0.580, 0.911, after_sleep=4),
-                call(0.602, 0.124, after_sleep=0.5, hcenter=True),
-                call(0.520, 0.904, after_sleep=2, hcenter=True),
-                call(0.041, 0.918, after_sleep=1),
-                call(0.826, 0.840, after_sleep=0.5),
-                call(0.717, 0.204, after_sleep=0.5),
-                call(0.041, 0.918, after_sleep=0.5),
-                call(0.310, 0.915, after_sleep=0.5),
-            ],
-        )
+        self.task.send_key.assert_called_once_with('v')
+        self.task.find_one.assert_called_once_with(Labels.echo_select_all, horizontal_variance=.3)
+        self.task.click_relative.assert_any_call(.310, .915, after_sleep=.5)
+        self.assertNotIn(call(.782, .910), self.task.click_relative.call_args_list)
+        self.assertEqual(0, self.task.info['已合成批次'])
 
     def test_merges_full_batches_until_less_than_100_remain(self):
-        self.task.wait_click_skip_dialog_confirm.side_effect = [
-            True,
-            False,
-        ]
-        self.task.ocr.side_effect = [[object()], []]
-
+        self._results(['0/100'], ['已选择融合材料（100/100）'], ['已弃置'], ['获得声骸'], ['0/100'],
+                      ['0/100'], ['12/100'], ['已弃置'])
         self.task.run()
+        self.assertEqual(1, self.task.click_relative.call_args_list.count(call(.782, .910)))
+        self.assertEqual(1, self.task.info['已合成批次'])
 
-        self.assertEqual(
-            self.task.wait_click_skip_dialog_confirm.call_args_list,
-            [call()],
-        )
-        self.assertEqual(
-            self.task.sleep.call_args_list,
-            [call(3), call(2), call(3)],
-        )
-        self.assertEqual(
-            self.task.wait_click_feature.call_args_list,
-            [
-                call(Labels.echo_select_all, horizontal_variance=0.3, after_sleep=1),
-                call(Labels.echo_select_all, horizontal_variance=0.3, after_sleep=1),
-            ],
-        )
-        self.assertEqual(
-            self.task.click_relative.call_args_list[-4:],
-            [
-                call(0.310, 0.915, after_sleep=0.5),
-                call(0.782, 0.910),
-                call(0.496, 0.972, after_sleep=1, hcenter=True),
-                call(0.310, 0.915, after_sleep=0.5),
-            ],
-        )
-        self.assertEqual(self.task.ocr.call_count, 2)
-        self.assertEqual(self.task.ensure_main.call_count, 2)
+    def test_sort_order_numeric_noise_and_wrong_filter_do_not_authorize_merging(self):
+        for label, number in [('已弃置优先', '100/100'), ('未弃置', '100/100'),
+                              ('已弃置', '1100/100'), ('已弃置', '100/1000'), ('已弃置', '')]:
+            with self.subTest(label=label, number=number):
+                self._results(['0/100'], [number], [label])
+                with self.assertRaises(ReviewRequired):
+                    self.task.merge_full_batch()
+                self.assertNotIn(call(.782, .910), self.task.click_relative.call_args_list)
+        self.assertFalse(FULL_BATCH_PATTERN.search('1100/100'))
+
+    def test_missing_result_cannot_be_treated_as_completed(self):
+        self._results(['0/100'], ['100/100'], ['已弃置'], [], [], [])
+        with self.assertRaises(ReviewRequired):
+            self.task.run()
+        self.assertEqual(1, self.task.click_relative.call_args_list.count(call(.782, .910)))
+        self.assertEqual(0, self.task.info['已合成批次'])
 
     def test_alerts_and_stops_when_bag_hotkey_fails(self):
         self.task.wait_until = Mock(return_value=False)

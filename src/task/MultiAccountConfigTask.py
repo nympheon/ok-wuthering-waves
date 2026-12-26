@@ -17,6 +17,7 @@ from src.task.account.MultiAccountConfigStore import (
     resolve_task, validate_accounts,
 )
 from src.task.account.RuntimeTaskConfig import account_task_config, isolated_task_configs
+from src.task.resource_review import finish_account, remember_account_frame, set_account
 from src.task.task_icons import task_icon
 
 
@@ -78,6 +79,7 @@ class MultiAccountConfigTask(MultiAccountDailyTask):
             for index, (account, task) in enumerate(plan):
                 try:
                     self._target_account_key = account['account_key']
+                    set_account(self, index + 1, self._target_account_key)
                     with isolated_task_configs(self.executor.get_all_tasks()):
                         if index == 0:
                             WWOneTimeTask.run(self)
@@ -88,6 +90,7 @@ class MultiAccountConfigTask(MultiAccountDailyTask):
                         self.info_set('当前账号', display_account(account['account_key']))
                         self.info_set('执行任务', self.tr(task.name) if task else '无')
                         self._login_target_account(account['account_key'])
+                        remember_account_frame(self)
                         if not isinstance(task, DailyTask):
                             # The Daily Task does this itself; other tasks skip it, so do it once here.
                             self.redeem_codes_once(claim_mail=True)
@@ -107,6 +110,7 @@ class MultiAccountConfigTask(MultiAccountDailyTask):
                 record_result(account, 'success')
                 completed.append(display_account(account['account_key']))
                 self.info_set('已完成', completed.copy())
+                finish_account(self, f'已完成 {len(completed)}/{len(plan)} 个账号')
             self.info_set('状态', '全部完成')
         except TaskDisabledException:
             self.info_set('状态', '已停止')

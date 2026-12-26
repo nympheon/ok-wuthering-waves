@@ -8,6 +8,8 @@ from src.task.BaseCombatTask import NotInCombatException
 from src.task.DomainTask import DomainTask
 from src.task.NightmareNestTask import NestTarget, NightmareNestTask
 from src.task.TacetTask import TacetTask
+from src.task.resource_review import ResourceStep, ReviewRequired
+from src.task.waveplates import offers_match, read_bar
 from src.task.task_icons import task_icon
 
 
@@ -176,7 +178,12 @@ class CultivationTask(DomainTask):
             current, _, _ = self.get_stamina()
             return current if current >= 0 else None
 
-        stamina = self.read_stable(read, self.tr('Current Waveplates'))
+        while True:
+            try:
+                stamina = self.read_stable(read, self.tr('Current Waveplates'))
+                break
+            except CultivationError as error:
+                ResourceStep(self, '培养材料', '当前波片').review('波片读数不稳定', error=error)
         self.info_set('current_stamina', stamina)
         return stamina
 
@@ -275,8 +282,10 @@ class CultivationTask(DomainTask):
                 try:
                     name, actual = self.read_stable(
                         lambda: self.read_item_detail((row.material_type,)), self.tr('Material details'))
-                finally:
+                except CultivationError:
                     self.close_item_detail()
+                    raise
+                self.close_item_detail()
                 if actual != owned or any(g.name == name for g in goals):
                     raise CultivationError(
                         self.tr('Material inventory does not match the cultivation page. Stopped. Check the cultivation target.'))
@@ -373,16 +382,18 @@ class CultivationTask(DomainTask):
                 self.send_key_up(key)
 
     def result_buttons(self):
-        buttons = {compact_text(b.name): b for b in self.ocr(0.25, 0.78, 0.76, 0.90)}
-        if '退出副本' in buttons and '重新挑战' in buttons:
-            return buttons
+        matches = [b for b in self.ocr(0.25, 0.78, 0.76, 0.90)
+                   if compact_text(b.name) in ('退出副本', '重新挑战')]
+        if len(matches) == 2 and compact_text(matches[0].name) != compact_text(matches[1].name):
+            return {compact_text(b.name): b for b in matches}
         return None
 
     def read_claim_cost(self):
-        for box in self.ocr(0.25, 0.4, 0.75, 0.55, match=self.CLAIM_COST_PATTERN):
-            if match := self.CLAIM_COST_PATTERN.search(box.name):
-                return int(match[1])
-        return None
+        amounts = [int(match[1]) for box in self.ocr(0.25, 0.4, 0.75, 0.55, match=self.CLAIM_COST_PATTERN)
+                   for match in self.CLAIM_COST_PATTERN.finditer(box.name)]
+        if len(amounts) > 1:
+            return -1  # 弹窗存在，但相互冲突的价格不能触发任何领取方式。
+        return amounts[0] if amounts else None
 
     def has_claim_stamina(self):
         # 部分培养目标副本的领奖弹窗没有 claim_stamina_sign，改认弹窗文字。
@@ -392,7 +403,7 @@ class CultivationTask(DomainTask):
     def confirm_single_claim(self):
         self.sleep(1)
         claim_cost = self.read_claim_cost()
-        if claim_cost is None:
+        if claim_cost is None and self.find_one('claim_stamina_sign') and offers_match(self, self.COST):
             # 带双倍选项的弹窗，左键为单倍领取。
             self.click_dialog_left_button()
         elif claim_cost == self.COST:
@@ -415,16 +426,26 @@ class CultivationTask(DomainTask):
             if self.wait_until(self.has_claim_stamina, time_out=3):
                 break
         if not self.has_claim_stamina():
-            raise CultivationError(self.tr('Claim dialog did not open. Stopped. Check the reward chest.'))
+            error = CultivationError(self.tr('Claim dialog did not open. Stopped. Check the reward chest.'))
+            ResourceStep(self, '领取培养材料').wait(self.has_claim_stamina, '请确认培养材料领奖页已打开', error=error)
         before = self.read_current_stamina()
         if before < self.COST:
             self.send_key('esc', after_sleep=0.5)
             raise CultivationError(self.tr('Waveplates below {cost}. Claim cancelled.').format(cost=self.COST))
-        self.confirm_single_claim()
+        step = ResourceStep(self, '领取培养材料', f'{self.COST} 波片', last=f'领取前 {before} 波片')
+        while True:
+            try:
+                self.confirm_single_claim()
+                break
+            except CultivationError as error:
+                step.review('无法确认单倍领取费用', error=error)
+                step.wait(lambda: self.has_claim_stamina() and (bar := read_bar(self))
+                          and bar[0] in (before, before + 1),
+                          '请回到原领奖页并核对波片余额')
+        step.sent(f'领取前 {before} 波片')
         # 确认后只等待领取结果，避免延迟到账时重复扣费。
-        if not self.wait_until(self.result_buttons, time_out=15):
-            raise CultivationError(
-                self.tr('Claim result not confirmed. Stopped. Check the rewards before running again.'))
+        step.wait(self.result_buttons, '未确认领取结果，请检查结算页', timeout=15, error=CultivationError(
+            self.tr('Claim result not confirmed. Stopped. Check the rewards before running again.')))
         return before
 
     def read_reward_slot(self):
@@ -456,9 +477,9 @@ class CultivationTask(DomainTask):
                 lambda: self.read_item_detail((material_type,)), self.tr('Reward material inventory'))
         except CultivationError as error:
             self.screenshot('cultivation_reward_detail')
-            raise UnreadableRewardDetail(amount) from error
-        finally:
             self.close_item_detail()
+            raise UnreadableRewardDetail(amount) from error
+        self.close_item_detail()
         target = targets[0]
         if name != target.name:
             raise CultivationError(
@@ -472,15 +493,27 @@ class CultivationTask(DomainTask):
     def recheck_reward_inventory(self, material_type, amount):
         # The result popup was unreadable. Verify the actual stock independently
         # against both the cultivation row and its item details before re-entry.
-        self.leave_challenge()
-        self.open_cultivation()
-        current = self.read_goals()
-        expected = [replace(g, owned=g.owned + amount) if g.material_type == material_type else g
+        step = ResourceStep(self, '培养库存复核', material_type, sent=True, last=f'本次应增加 {amount}')
+        try:
+            self.leave_challenge()
+            self.open_cultivation()
+        except (CultivationError, CannotFindException, WaitFailedException) as error:
+            step.review('请回到培养目标页核对本次库存变化', error=error)
+            step.wait(self.is_cultivation_page, '未确认培养目标页')
+        expected = [replace(g, owned=g.owned + amount,
+                            weekly_left=g.weekly_left - 1 if g.weekly_left is not None else None)
+                    if g.material_type == material_type else g
                     for g in self.goals]
-        if current != expected:
-            raise CultivationError(
-                self.tr('Material inventory does not match the cultivation page. Stopped. Check the cultivation target.'))
-        return {g.name: g.owned for g in current if g.material_type == material_type}
+        while True:
+            try:
+                current = self.read_goals()
+                if current == expected:
+                    return {g.name: g.owned for g in current if g.material_type == material_type}
+                raise CultivationError(self.tr(
+                    'Material inventory does not match the cultivation page. Stopped. Check the cultivation target.'))
+            except CultivationError as error:
+                step.review('培养库存与领取前后的差额不符', error=error)
+                step.wait(self.is_cultivation_page, '请回到原培养目标页')
 
     def update_goals(self, inventory):
         if not set(inventory) <= {g.name for g in self.goals}:
@@ -514,20 +547,34 @@ class CultivationTask(DomainTask):
             self.make_sure_in_world()
 
     def verify_claim(self, material_type, before):
-        """Return remaining Waveplates and whether we are still on the result screen."""
+        """Keep the receipt pending until both inventory and the charge are verified."""
+        step = ResourceStep(self, '核对培养奖励', material_type, sent=True, last=f'领取前 {before} 波片')
         unreadable_amount = None
-        try:
-            inventory = self.read_reward_inventory(material_type)
-        except UnreadableRewardDetail as error:
-            unreadable_amount = error.amount
-        remaining = self.read_remaining_stamina()
-        if remaining > before - self.COST + 1:
-            raise CultivationError(
-                self.tr('Remaining Waveplates after the claim not confirmed. Stopped. Check the rewards.'))
-        self.consume_weekly(material_type)
+        while True:
+            try:
+                inventory = self.read_reward_inventory(material_type)
+                break
+            except UnreadableRewardDetail as error:
+                unreadable_amount = error.amount
+                break
+            except CultivationError as error:
+                step.review('材料明细未匹配，请回到原结算页', error=error)
+                step.wait(self.result_buttons, '未确认原结算页')
+        while True:
+            try:
+                remaining = self.read_remaining_stamina()
+                if remaining not in (before - self.COST, before - self.COST + 1):
+                    raise CultivationError(
+                        self.tr('Remaining Waveplates after the claim not confirmed. Stopped. Check the rewards.'))
+                break
+            except CultivationError as error:
+                step.review('结算后剩余波片与预计消耗不符', error=error)
+                step.wait(self.result_buttons, '请回到原结算页')
         if unreadable_amount is not None:
             inventory = self.recheck_reward_inventory(material_type, unreadable_amount)
         self.update_goals(inventory)
+        self.consume_weekly(material_type)
+        step.confirm(f'材料已核对，剩余 {remaining} 波片')
         return remaining, unreadable_amount is None
 
     def farm(self, stamina):
@@ -744,7 +791,7 @@ class CultivationTask(DomainTask):
             if self.tacet_enabled() and not self.pending_materials():
                 spent += self.farm_tacet_row(daily=daily, used_stamina=used_stamina + spent)
             return spent
-        except TaskDisabledException:
+        except (TaskDisabledException, ReviewRequired):
             raise
         except Exception as error:
             self._combat_deadline = 0
