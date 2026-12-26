@@ -6,6 +6,7 @@ Run from the project root with .venv\Scripts\python.exe -X utf8 scripts/benchmar
 import argparse
 import logging
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -185,13 +186,14 @@ def main():
     parser.add_argument('--samples', type=int, default=32)
     parser.add_argument('--rounds', type=int, default=2)
     scenarios = ('idle', 'qt', 'ocr', 'recording', 'throttle')
-    parser.add_argument('--scenarios', nargs='+', choices=scenarios, default=scenarios)
+    parser.add_argument('--scenarios', nargs='+', choices=(*scenarios, 'vision'), default=scenarios,
+                        help='Include vision to compare OpenCV settings in isolated processes.')
     args = parser.parse_args()
     if args.samples < 2 or args.rounds < 1:
         parser.error('Use at least 2 samples and 1 round')
     print('All times in ms. CPU is process time as a percentage of one logical CPU, including OCR.')
     print(f'{"scenario":30}     mean      p50      p95      p99      max     CPU%')
-    for _ in range(args.rounds):
+    for index in range(args.rounds):
         if 'idle' in args.scenarios:
             compare('idle', args.samples)
         if 'qt' in args.scenarios:
@@ -214,6 +216,14 @@ def main():
             compare_recording(args.samples)
         if 'throttle' in args.scenarios:
             compare_throttle()
+        if 'vision' in args.scenarios:
+            # A fresh process for each setting avoids modifying an active OpenCV scheduler.
+            settings = ('legacy', 'default')
+            for setting in (settings[::-1] if index % 2 else settings):
+                sys.stdout.flush()
+                subprocess.run([sys.executable, '-B', '-X', 'utf8', '-u',
+                                str(ROOT / 'scripts' / 'benchmark_combat_vision.py'),
+                                setting, str(args.samples)], cwd=ROOT, check=True)
 
 
 if __name__ == '__main__':
