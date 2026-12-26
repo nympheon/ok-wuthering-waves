@@ -3,18 +3,19 @@ import json
 import re
 import threading
 from datetime import datetime
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QSize, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import (
-    QColor, QDesktopServices, QFontMetricsF, QIcon, QKeySequence, QPainter, QShortcut, QTextCursor, QTextFormat,
+    QColor, QDesktopServices, QFont, QFontMetricsF, QIcon, QKeySequence, QPainter, QShortcut, QTextCursor, QTextFormat,
     QTextLayout,
 )
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QAbstractItemView, QGridLayout, QHBoxLayout,
-    QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QSizePolicy, QSplitter,
+    QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QSizePolicy, QSplitter,
     QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableWidget, QTableWidgetItem, QTextEdit,
-    QVBoxLayout, QWidget,
+    QVBoxLayout, QWidget, QWidgetAction,
 )
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.cards import Card
@@ -35,7 +36,8 @@ from src.gui.team_details_i18n import TEAM_DETAILS_TRANSLATIONS
 from src.char.CharFactory import char_dict, request_char_reload
 from src.char.CustomCharLoader import (
     TEAM_CODE_MODE_BUILTIN, TEAM_CODE_MODE_IMPORT, TEAM_CODE_STATE_NONE,
-    changed_import_members, create_custom_team, team_runs_custom_code, delete_custom_team, drifted_team_members,
+    TEAM_IMPORT_SUFFIX, changed_import_members, code_digest, create_custom_team, team_runs_custom_code,
+    delete_custom_team, drifted_team_members, get_custom_team_folder,
     export_custom_team, get_english_char_name, get_team_key,
     inspect_team_archive, keep_drifted_code_as_import, list_custom_teams,
     normalize_custom_teams,
@@ -49,14 +51,17 @@ from src.char.TeamDetails import (
     read_details, rover_form_element, save_export_draft,
 )
 from src.coco.team_variants import (
-    activate_team_variant, delete_team_variant, import_active_team_variant, list_team_variants, store_team_variant,
+    activate_team_variant, delete_team_variant, import_active_team_variant, is_pending_variant, list_team_variants,
+    get_variant_folder, list_variant_teams, store_team_variant,
 )
 from src.char.Workshop import (
     download_workshop_archive, fetch_all_workshop_teams, fetch_workshop_codes, matches_workshop_team,
-    workshop_code_members, workshop_team_members, workshop_team_url,
+    fetch_workshop_source, group_workshop_codes, workshop_code_members, workshop_sources, workshop_team_members,
+    workshop_team_url,
 )
-from src.char.WorkshopSource import load_settings, save_settings, upload_instructions_url
+from src.char.WorkshopSource import load_settings, save_settings, upload_instructions_url, workshop_title
 from src.coco.characters.portraits import character_portrait
+from src.coco.gui.compact import compact_page
 
 BASE_CHAR_URL = "https://raw.githubusercontent.com/ok-oldking/ok-wuthering-waves/refs/heads/master/src/char/BaseChar.py"
 logger = Logger.get_logger(__name__)
@@ -555,6 +560,7 @@ class TranslatedDialog(Dialog):
     def add_field(self, label, value):
         label_widget = QLabel(label, self.panel)
         value_widget = QLabel(str(value), self.panel)
+        value_widget.setTextFormat(Qt.PlainText)
         value_widget.setWordWrap(True)
         self.body.addWidget(label_widget)
         self.body.addWidget(value_widget)
@@ -563,9 +569,10 @@ class TranslatedDialog(Dialog):
 
 class WorkshopSettingsDialog(Dialog):
     def __init__(self, parent):
-        super().__init__(parent, '工坊设置', ok_text='保存', cancel_text='取消')
+        super().__init__(parent, translate_ui('Workshop Settings'), ok_text=translate_ui('Save'),
+                         cancel_text=translate_ui('Cancel'))
         self.settings = load_settings()
-        self.body.addWidget(QLabel('角色代码工坊地址', self.panel))
+        self.body.addWidget(QLabel(translate_ui('coco workshop address'), self.panel))
         self.source_edit = QLineEdit(self.settings['base_url'], self.panel)
         self.source_edit.setMinimumWidth(360)
         self.body.addWidget(self.source_edit)
@@ -574,7 +581,7 @@ class WorkshopSettingsDialog(Dialog):
         try:
             save_settings({**self.settings, 'base_url': self.source_edit.text()})
         except (OSError, ValueError) as error:
-            show_info_bar(self, str(error), title='工坊设置', error=True)
+            show_info_bar(self, str(error), title=translate_ui('Workshop Settings'), error=True)
             return False
         return True
 
@@ -600,13 +607,13 @@ def team_display_order(names):
 
 def team_variant_label(manifest):
     name = str(manifest.get("name") or "").strip()
-    description = str(manifest.get("description") or "").splitlines()
-    title = name if any("\u2e80" <= char <= "\uffff" for char in name) else next(
-        (line.strip() for line in description if line.strip()), name,
-    )
+    title = name if any("\u2e80" <= char <= "\uffff" for char in name) else workshop_title(
+        manifest.get("description"), name)
     version = str(manifest.get("version") or "").strip()
     author = str(manifest.get("author") or "").strip()
-    return " · ".join(part for part in (title or translate_ui("Current code"), version, author) if part)
+    source = str(manifest.get("workshop_source") or "")
+    filename = str(manifest.get("workshop_filename") or "")
+    return " · ".join(part for part in (source, title or translate_ui("Current code"), version, author, filename) if part)
 
 
 def format_workshop_local_time(code, date_only=False):
@@ -673,17 +680,6 @@ def details_member_name(member):
     if member.get("char") == "Rover" and member.get("form") in ROVER_FORMS:
         return translate_ui(ROVER_FORM_TEXT[member["form"]])
     return translate_ui(get_english_char_name(member.get("char")))
-
-
-def fetch_and_cache_workshop_teams():
-    """拉工坊索引(要联网, 放后台线程), 顺手存进自动打本用的那份缓存: 自动打本、队伍说明读的都是缓存, 这样两边不会一新一旧。"""
-    from src.coco.endgame.axis_catalog import save_workshop_codes
-    codes = fetch_all_workshop_teams()
-    try:
-        save_workshop_codes(codes)
-    except OSError as e:  # 存不上不影响打开工坊
-        logger.warning(f"save workshop index cache failed: {e}")
-    return codes
 
 
 def details_card_text(details, notes_limit=None):
@@ -1072,7 +1068,8 @@ class ImportTeamDialog(TranslatedDialog):
     def __init__(self, manifest, translated_team, parent=None):
         super().__init__(parent, width=560)
         self.set_dialog_title(self.tr("Import Team"))
-        self.add_field(self.tr("Name"), manifest["name"])
+        self.add_field(self.tr("Name"), " · ".join(filter(None, (
+            manifest.get("workshop_source"), manifest["name"], manifest.get("workshop_filename")))))
         details = read_details(manifest)
         if details is not None:
             # 新版导出窗口填了配置的: 和工坊悬停一样的卡片
@@ -1143,127 +1140,283 @@ WORKSHOP_UNTAGGED = "untagged"
 
 
 class WorkshopDialog(TranslatedDialog):
+    """A per-opening snapshot of the two catalogues and the team used to query them."""
+
     import_requested = Signal(object)
+    save_requested = Signal(object)
     batch_requested = Signal()
+    source_finished = Signal(object, object, object)
+    SOURCES = ("coco", "wwlibrary")
 
-    def __init__(self, codes, team_name=None, parent=None, team=None):
+    def __init__(self, codes=None, team_name=None, parent=None, team=None):
         super().__init__(parent, width=1100)
-        self.all_codes = list(codes)
-        self.filtered_codes = []
+        self.team = normalize_team(team) if team else None
         self.team_members = workshop_team_members(team) if team else []
-        self.same_team_codes = [
-            code for code in self.all_codes if self.team_members and matches_workshop_team(code, self.team_members)
-        ]
-        self._details = {id(code): read_details(code) for code in self.all_codes if isinstance(code, dict)}
-        self.team_only_check = None
-        self.panel.setMinimumHeight(560)
-        if team_name:
-            title = self.tr("{team_name} - Team Workshop").format(team_name=team_name)
-        else:
-            title = self.tr("Team Workshop")
-        self.set_dialog_title(title)
+        self._requests = {}
+        self._pending = set()
+        self._results = {}
+        self._closed = False
+        self._downloading = False
+        self._narrow = False
+        self._show_details = False
+        self._selection = None
+        self._local = {}
+        self._local_versions = set()
+        self._cells = {}
+        self.filtered_codes = []
+        self.same_team_codes = []
+        self.source_finished.connect(self._received, Qt.QueuedConnection)
+        self.accepted.connect(self._closed_dialog)
+        self.rejected.connect(self._closed_dialog)
+        if self.team and not team_name:
+            team_name = " · ".join(self.tr(get_english_char_name(n)) for n in team_display_order(self.team))
+        self.set_dialog_title(self.tr("{team_name} - Team Workshop").format(team_name=team_name)
+                              if team_name else self.tr("Team Workshop"))
 
-        filter_layout = QHBoxLayout()
+        sources = QHBoxLayout()
+        sources.setSpacing(8)
+        self.source_status = {}
+        self.retry_buttons = {}
+        for source in self.SOURCES:
+            status = Label("", "caption", word_wrap=True)
+            status.setTextFormat(Qt.PlainText)
+            retry = Button(self.tr("Retry"), "refresh", size="small")
+            retry.clicked.connect(lambda _checked=False, key=source: self._request(key))
+            retry.hide()
+            sources.addWidget(status, 1)
+            sources.addWidget(retry)
+            self.source_status[source] = status
+            self.retry_buttons[source] = retry
+        self.body.addLayout(sources)
+
+        search = QHBoxLayout()
+        self.search_edit = QLineEdit(self.panel)
+        self.search_edit.setPlaceholderText(self.tr("Search by team, character, author or description..."))
+        self.search_edit.setClearButtonEnabled(True)
         self._filter_timer = QTimer(self)
         self._filter_timer.setSingleShot(True)
         self._filter_timer.setInterval(120)
         self._filter_timer.timeout.connect(self._apply_filter)
-        self.search_edit = QLineEdit(self.panel)
-        self.search_edit.setPlaceholderText(
-            self.tr("Search by team, character, author or description...")
-        )
-        self.search_edit.setClearButtonEnabled(True)
         self.search_edit.textChanged.connect(
-            lambda _text='': self._filter_timer.start() if self.isVisible() else self._apply_filter()
-        )
-
-        self.char_filter_combo = ComboBox(parent=self.panel)
-        self.char_filter_combo.setMinimumWidth(160)
-        self.char_filter_combo.addItem(self.tr("All Characters"), userData="")
-
-        all_chars = set()
-        for code in self.all_codes:
-            all_chars.update(workshop_code_members(code))
-
-        sorted_chars = sorted(
-            all_chars,
-            key=lambda c: self.tr(get_english_char_name(c)).casefold(),
-        )
-        for char_name in sorted_chars:
-            display_name = self.tr(get_english_char_name(char_name))
-            self.char_filter_combo.addItem(display_name, userData=char_name)
-        self.char_filter_combo.currentIndexChanged.connect(self._apply_filter)
-
-        self.scene_filter_combo = ComboBox(parent=self.panel)
-        self.scene_filter_combo.setMinimumWidth(120)
-        self.scene_filter_combo.addItem(self.tr("All Scenes"), userData="")
-        for scene in SCENES:
-            self.scene_filter_combo.addItem(self.tr(SCENE_TEXT[scene]), userData=scene)
-        self.scene_filter_combo.addItem(self.tr("Untagged"), userData=WORKSHOP_UNTAGGED)
-        self.scene_filter_combo.currentIndexChanged.connect(self._apply_filter)
-
-        self.count_label = QLabel("", self.panel)
-
-        filter_layout.addWidget(self.search_edit, 1)
+            lambda: self._filter_timer.start() if self.isVisible() else self._apply_filter())
+        search.addWidget(self.search_edit, 1)
+        self.team_only_check = None
         if self.team_members:
-            count = len(self.same_team_codes)
-            self.team_only_check = QCheckBox(self.tr("Only selected team ({count})").format(count=count), self.panel)
-            self.team_only_check.setChecked(count > 0)
+            self.team_only_check = QCheckBox(self.panel)
+            self.team_only_check.setChecked(True)
             self.team_only_check.toggled.connect(self._apply_filter)
-            filter_layout.addWidget(self.team_only_check)
-        filter_layout.addWidget(QLabel(self.tr("Character:"), self.panel))
-        filter_layout.addWidget(self.char_filter_combo)
-        filter_layout.addWidget(self.scene_filter_combo)
-        filter_layout.addWidget(self.count_label)
-        self.download_status = QLabel(self.tr("Downloading…"), self.panel)
-        self.download_status.hide()
-        filter_layout.addWidget(self.download_status)
-        self.body.addLayout(filter_layout)
+            search.addWidget(self.team_only_check)
+        self.body.addLayout(search)
 
-        self.table = QTableWidget(self.panel)
-        self.table.setColumnCount(7)
-        self.table.setHorizontalHeaderLabels([
-            self.tr("Team"), self.tr("Scene"), self.tr("Description"), self.tr("Author"),
-            self.tr("Version"), self.tr("Modified"), self.tr("Action"),
-        ])
+        filters = QHBoxLayout()
+        filters.setSpacing(8)
+        self.source_filter_combo = ComboBox(parent=self.panel)
+        self.source_filter_combo.addItem(self.tr("All sources"), "")
+        for source in self.SOURCES:
+            self.source_filter_combo.addItem(source, source)
+        self.char_filter_combo = ComboBox(parent=self.panel)
+        self.scene_filter_combo = ComboBox(parent=self.panel)
+        self.scene_filter_combo.addItem(self.tr("All Scenes"), "")
+        for scene in SCENES:
+            self.scene_filter_combo.addItem(self.tr(SCENE_TEXT[scene]), scene)
+        self.scene_filter_combo.addItem(self.tr("Daily"), "daily")
+        self.scene_filter_combo.addItem(self.tr("Untagged"), WORKSHOP_UNTAGGED)
+        for combo in (self.source_filter_combo, self.char_filter_combo, self.scene_filter_combo):
+            combo.setSizeAdjustPolicy(ComboBox.AdjustToMinimumContentsLengthWithIcon)
+            combo.currentIndexChanged.connect(self._apply_filter)
+            filters.addWidget(combo, 1)
+        self.count_label = Label("", "caption", word_wrap=True)
+        filters.addWidget(self.count_label)
+        self.body.addLayout(filters)
+
+        self.columns = QHBoxLayout()
+        self.columns.setSpacing(14)
+        self.table = QTableWidget(0, 2, self.panel)
+        self.table.setHorizontalHeaderLabels(self.SOURCES)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setWordWrap(False)
-        self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(40)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.table.verticalHeader().hide()
         self.table.setIconSize(QSize(WORKSHOP_HEAD_SIZE * 3 + 4, WORKSHOP_HEAD_SIZE))
-        header = self.table.horizontalHeader()
-        header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        for column, mode in enumerate((QHeaderView.Interactive, QHeaderView.Interactive, QHeaderView.Stretch,
-                                       QHeaderView.Interactive, QHeaderView.Interactive, QHeaderView.Interactive,
-                                       QHeaderView.Fixed)):
-            header.setSectionResizeMode(column, mode)
-        for column, width in ((0, 250), (1, 110), (3, 110), (4, 70), (5, 100), (6, 80)):
-            self.table.setColumnWidth(column, width)
-        self.table.setStyleSheet("QTableView::item { padding-left: 5px; padding-right: 5px; }")
-        self.table.cellDoubleClicked.connect(self._on_row_double_clicked)
-
-        self.body.addWidget(self.table, 1)
-
-        self.empty_label = QLabel(self.tr("No shared code matches the search criteria."), self.panel)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.table.setStyleSheet("QTableView::item {padding: 5px 8px;}")
+        self.table.currentCellChanged.connect(self._select)
+        self.table.cellClicked.connect(self._open_details)
+        self.table.cellActivated.connect(self._open_details)
+        self.columns.addWidget(self.table, 11)
+        self.empty_label = Label("", "secondary", word_wrap=True)
         self.empty_label.setAlignment(Qt.AlignCenter)
-        self.body.addWidget(self.empty_label)
-        self.empty_label.hide()
+        self.columns.addWidget(self.empty_label, 11)
 
+        self.details = Card()
+        detail = QVBoxLayout(self.details)
+        detail.setContentsMargins(16, 14, 16, 14)
+        detail.setSpacing(8)
+        self.back_button = Button(self.tr("Back to results"), "chevron-left", size="small")
+        self.back_button.clicked.connect(self._back)
+        detail.addWidget(self.back_button)
+        self.detail_text = QTextEdit()
+        self.detail_text.setReadOnly(True)
+        self.detail_text.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.detail_text.setStyleSheet("QTextEdit {background: transparent; border: none; padding: 0;}")
+        detail.addWidget(self.detail_text, 1)
+        local_row = QHBoxLayout()
+        self.local_label = Label("", "strong", word_wrap=True)
+        self.local_button = Button(self.tr("Activate saved version"), size="small", variant="tonal")
+        local_row.addWidget(self.local_label, 1)
+        local_row.addWidget(self.local_button)
+        detail.addLayout(local_row)
+        self.policy = Label("", "caption", word_wrap=True)
+        detail.addWidget(self.policy)
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.save_only_button = Button(self.tr("Save only"), "download")
+        self.activate_button = Button(self.tr("Download and activate"), variant="primary")
+        self.save_only_button.clicked.connect(lambda: self.save_requested.emit(self.selected_code()))
+        self.activate_button.clicked.connect(lambda: self.import_requested.emit(self.selected_code()))
+        actions.addWidget(self.save_only_button)
+        actions.addWidget(self.activate_button)
+        actions.addStretch(1)
+        detail.addLayout(actions)
+        self.columns.addWidget(self.details, 10)
+        self.body.addLayout(self.columns, 1)
         self.ok_button.setText(self.tr("Close"))
+        self.ok_button.set_variant("secondary")
         self.set_cancel_visible(False)
-        if self.team_members:
-            self.download_team_button = Button(self.tr("Download Team"), icon="download", parent=self.panel)
-            self.download_team_button.setEnabled(bool(self.same_team_codes))
+        self.download_status = Label(self.tr("Downloading…"), "caption")
+        self.download_status.hide()
+        self._buttons.insertWidget(0, self.download_status)
+        if self.team:
+            self.download_team_button = Button("", "download")
             self.download_team_button.clicked.connect(self.batch_requested.emit)
             self._buttons.insertWidget(0, self.download_team_button)
+        if codes is None:
+            self._requests = {request.source: request for request in workshop_sources(self.team)}
+            self._pending.update(self._requests)
+        self._populate(list(codes or ()))
+        self._started = False
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._requests and not self._started:
+            self._started = True
+            QTimer.singleShot(0, self, self._start)
+
+    def _start(self):
+        if self.isVisible() and not self._closed:
+            for source in self._requests:
+                self._request(source)
+
+    def _request(self, source):
+        request = self._requests[source]
+        self._pending.add(source)
+        self.source_status[source].setToolTip("")
+        self._update_sources()
+        signal = self.source_finished
+
+        def runner():
+            try:
+                result, error = fetch_workshop_source(request), ""
+            except Exception as exc:
+                result, error = None, str(exc)
+            try:
+                signal.emit(source, result, error)
+            except RuntimeError:  # The window was destroyed while a source was still loading.
+                pass
+
+        threading.Thread(target=runner, name="workshop-" + source, daemon=True).start()
+
+    @Slot(object, object, object)
+    def _received(self, source, result, error):
+        if self._closed:
+            return
+        self._pending.discard(source)
+        self._results[source] = result
+        self.source_status[source].setToolTip(result.error if result is not None else error)
+        self._populate([code for key in self.SOURCES if (data := self._results.get(key)) for code in data.codes])
+
+    def _closed_dialog(self):
+        self._closed = True
+        self._filter_timer.stop()
+
+    def closeEvent(self, event):
+        self.reject()
+        super().closeEvent(event)
+
+    def _update_sources(self):
+        for source in self.SOURCES:
+            result = self._results.get(source)
+            state = result.status if result else "error" if source in self._requests else "online"
+            loading = source in self._pending
+            count = sum(c.get("source", "coco") == source for c in self.all_codes)
+            text = self.tr("{count} packages").format(count=count)
+            if loading:
+                text = self.tr("Loading…")
+            elif state == "error":
+                text = self.tr("Unavailable")
+            elif state == "cached":
+                stamp = datetime.fromtimestamp(result.cached_at).strftime("%Y-%m-%d %H:%M") if result.cached_at else "—"
+                text += " · " + self.tr("Cached {time}").format(time=stamp)
+            self.source_status[source].setText(f"{source}  ·  {text}")
+            self.retry_buttons[source].setVisible(not loading and state != "online")
+        if self.team:
+            count = len(self.same_team_codes)
+            self.download_team_button.setText(self.tr("Save all for this team ({count})").format(count=count))
+            self.download_team_button.setEnabled(bool(count) and not self._downloading and not self._pending)
+
+    def _populate(self, codes):
+        self.all_codes = codes
+        self._details = {id(code): read_details(code) for code in codes}
+        self.same_team_codes = [c for c in codes if self.team and matches_workshop_team(c, self.team_members)]
+        if self.team_only_check:
+            self.team_only_check.setText(self.tr("Only selected team ({count})").format(count=len(self.same_team_codes)))
+        selected = self.char_filter_combo.currentData()
+        names = {member for code in codes for member in workshop_code_members(code)}
+        self.char_filter_combo.blockSignals(True)
+        self.char_filter_combo.clear()
+        self.char_filter_combo.addItem(self.tr("All Characters"), "")
+        for label, name in sorted((self.tr(get_english_char_name(n)), n) for n in names):
+            self.char_filter_combo.addItem(label, name)
+        self.char_filter_combo.setCurrentIndex(max(0, self.char_filter_combo.findData(selected)))
+        self.char_filter_combo.blockSignals(False)
+        self._update_sources()
         self._apply_filter()
 
     def set_download_pending(self, pending):
-        self.table.setEnabled(not pending)
+        self._downloading = pending
         self.download_status.setVisible(pending)
-        if self.team_members:
-            self.download_team_button.setEnabled(not pending and bool(self.same_team_codes))
+        self._update_sources()
+        self._actions()
+
+    def _fit(self):
+        super()._fit()
+        self.panel.setFixedHeight(min(720, max(260, self.height() - 48)))
+        self.panel.move((self.width() - self.panel.width()) // 2, (self.height() - self.panel.height()) // 2)
+        needed = self.save_only_button.sizeHint().width() + self.activate_button.sizeHint().width() + 58
+        self._narrow = self.panel.width() < max(980, int(needed * 2.1) + 62)
+        self._layout_results()
+
+    def _layout_results(self):
+        show_detail = self._narrow and self._show_details and bool(self._cells)
+        self.table.setVisible(not show_detail and bool(self._cells))
+        self.empty_label.setVisible(not self._cells)
+        self.details.setVisible(not self._narrow or show_detail)
+        self.back_button.setVisible(show_detail)
+
+    def _back(self):
+        self._show_details = False
+        self._layout_results()
+        self.table.setFocus()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape and self._narrow and not self.details.isHidden():
+            self._back()
+        elif event.key() in (Qt.Key_Return, Qt.Key_Enter) and self.search_edit.hasFocus():
+            self._filter_timer.stop()
+            self._apply_filter()
+            self.table.setFocus()
+        else:
+            super().keyPressEvent(event)
 
     def _code_details(self, code):
         return self._details.get(id(code))
@@ -1300,130 +1453,244 @@ class WorkshopDialog(TranslatedDialog):
         return ", ".join(self.tr(get_english_char_name(name))
                          for name in team_display_order(workshop_code_members(code)))
 
+    def _scenes(self, code):
+        details = self._code_details(code)
+        scenes = code.get("scene_ids") or (details["scenes"] if details else ())
+        if code.get("source") == "wwlibrary" and SCENE_GENERAL in scenes:
+            return ["daily" if s == SCENE_GENERAL else s for s in scenes]
+        return scenes
+
     def _apply_filter(self):
-        query = self.search_edit.text().strip().lower()
+        query = self.search_edit.text().strip().casefold()
         selected_char = self.char_filter_combo.currentData()
         team_only = self.team_only_check is not None and self.team_only_check.isChecked()
-        selected_scene = self.scene_filter_combo.currentData()
-
-        matched = []
+        scene = self.scene_filter_combo.currentData()
+        source = self.source_filter_combo.currentData()
+        self.filtered_codes = []
         for code in self.all_codes:
+            if source and source != code.get("source", "coco"):
+                continue
             members = [name.casefold() for name in workshop_code_members(code)]
             if team_only and sorted(members) != self.team_members:
                 continue
             if selected_char and selected_char.casefold() not in members:
                 continue
-            if selected_scene:
-                details = self._code_details(code)
-                if selected_scene == WORKSHOP_UNTAGGED:
-                    if details is not None:
-                        continue
-                elif details is None or not (selected_scene in details["scenes"]
-                                             or SCENE_GENERAL in details["scenes"]):
+            scenes = self._scenes(code)
+            if scene == WORKSHOP_UNTAGGED:
+                if scenes:
                     continue
-
+            elif scene and scene not in scenes and SCENE_GENERAL not in scenes:
+                continue
             if query:
-                name = str(code.get("name", "")).lower()
-                author = str(code.get("author", "")).lower()
-                description = str(code.get("description", "")).lower()
-                raw_team = str(code.get("team", "")).lower()
-                display_team = self._team_display_text(code).lower()
-                member_names = " ".join(members)
-                
-                search_target = f"{name} {author} {description} {raw_team} {display_team} {member_names}"
-                if query not in search_target:
+                fields = [code.get(key) for key in ("name", "title", "author", "description", "team", "filename")]
+                fields.extend([self._team_display_text(code), *members])
+                if query not in " ".join(str(text or "") for text in fields).casefold():
                     continue
-
-            matched.append(code)
-
-        self.filtered_codes = matched
+            self.filtered_codes.append(code)
         self._update_table()
 
+    @staticmethod
+    def _package_team(code):
+        from src.coco.endgame.characters import class_from_display
+
+        names = tuple(class_from_display(name) for name in workshop_code_members(code))
+        if len(names) == 3 and all(names) and len(set(names)) == 3:
+            return normalize_team(names)
+        return None
+
+    @staticmethod
+    def _version_key(team, source, package, data):
+        # A custom feed may reuse latest.zip across teams or releases.
+        return team, source, package, str(data.get("author") or "").strip(), str(data.get("version") or "").strip()
+
+    def _identity(self, code):
+        team = self._package_team(code)
+        return self._version_key(team, code.get("source", "coco"), code.get("package_id") or id(code), code)
+
     def _update_table(self):
-        codes = self.filtered_codes
-        count_text = self.tr("{count} configurations").format(count=len(codes))
-        self.count_label.setText(count_text)
+        groups = group_workshop_codes(self.filtered_codes)
+        self.count_label.setText(self.tr("{groups} versions · {packages} packages").format(
+            groups=len(groups), packages=len(self.filtered_codes)))
+        if not groups:
+            unavailable = self._requests and all(not r or r.status == "error" for r in self._results.values())
+            text = ("Loading…" if self._pending else "Unavailable" if unavailable else
+                    "No shared code matches the search criteria." if self.all_codes else "No packages available.")
+            self.empty_label.setText(self.tr(text))
+            self._show_details = False
+        table = self.table
+        offset = table.rowViewportPosition(table.currentRow()) if self.selected_code() else None
+        table.blockSignals(True)
+        table.setUpdatesEnabled(False)
+        table.clearSpans()
+        table.setRowCount(0)
+        self._cells.clear()
+        selected = None
+        for group in groups:
+            first = group[0]
+            row = table.rowCount()
+            packages = [[c for c in group if c.get("source", "coco") == key] for key in self.SOURCES]
+            table.setRowCount(row + 1 + max(map(len, packages)))
+            table.setSpan(row, 0, 1, 2)
+            label = "   ·   ".join(filter(None, (self._team_display_text(first), str(first.get("author") or ""),
+                                                   str(first.get("version") or ""))))
+            header = QTableWidgetItem(self._team_icon(first, self._team_classes(first)), label)
+            header.setToolTip(label)
+            header.setFlags(Qt.ItemIsEnabled)
+            header.setBackground(theme.color("surface_alt"))
+            font = header.font()
+            font.setWeight(QFont.Weight.DemiBold)
+            header.setFont(font)
+            table.setItem(row, 0, header)
+            table.setRowHeight(row, 40)
+            for col, variants in enumerate(packages):
+                for i in range(max(map(len, packages))):
+                    pos = (row + 1 + i, col)
+                    if i >= len(variants):
+                        item = QTableWidgetItem("—")
+                        item.setFlags(Qt.NoItemFlags)
+                        table.setItem(*pos, item)
+                        continue
+                    code = variants[i]
+                    title = str(code.get("title") or code.get("name") or code.get("filename") or "—")
+                    if len(variants) > 1 and sum(c.get("title") == code.get("title") for c in variants) > 1:
+                        title = f"{title} · {code.get('filename') or i + 1}"
+                    self._read_local_versions(code)
+                    local = self.local_copy(code)
+                    visible = title
+                    if len(variants) > 1:
+                        chains = re.findall(r"\d+\s*[链鏈]|[Cc]\d+", title)
+                        if chains and not title.startswith(chains[0]):
+                            visible = " / ".join(chains) + " · " + title
+                    if local:
+                        visible = self.tr(local[0]) + " · " + visible
+                    item = QTableWidgetItem(visible)
+                    item.setToolTip(title + "\n" + str(code.get("filename") or ""))
+                    table.setItem(*pos, item)
+                    table.setRowHeight(pos[0], 50)
+                    self._cells[pos] = code
+                    if self._identity(code) == self._selection:
+                        selected = pos
+        if self._cells:
+            table.setCurrentCell(*(selected or next(iter(self._cells))))
+            if selected and offset is not None:
+                table.verticalScrollBar().setValue(table.verticalHeader().sectionPosition(selected[0]) - offset)
+        table.setUpdatesEnabled(True)
+        table.blockSignals(False)
+        self._select()
+        self._layout_results()
 
-        if not codes:
-            self.table.setRowCount(0)
-            self.table.hide()
-            self.empty_label.show()
+    def selected_code(self):
+        return self._cells.get((self.table.currentRow(), self.table.currentColumn()))
+
+    def _open_details(self, row, col):
+        if (row, col) in self._cells and self._narrow:
+            self._show_details = True
+            self._layout_results()
+            self.back_button.setFocus()
+
+    def _select(self):
+        code = self.selected_code()
+        self._actions()
+        if not code:
+            self.detail_text.setPlainText(self.tr("Select a package to view details."))
+            self.policy.hide()
             return
+        unchanged = self._selection == self._identity(code)
+        self._selection = self._identity(code)
+        scroll = self.detail_text.verticalScrollBar()
+        old_position = scroll.value() if unchanged else 0
+        title = code.get("title") or code.get("name") or code.get("filename") or "—"
+        source = code.get("source_label") or code.get("source", "coco")
+        meta = [source, code.get("author"), code.get("version")]
+        if code.get("timestamp") or code.get("modifiedAt"):
+            meta.append(format_workshop_local_time(code))
+        scene = [self.tr("Daily" if s == "daily" else SCENE_TEXT[s]) for s in self._scenes(code)
+                 if s == "daily" or s in SCENE_TEXT]
+        if code.get("difficulty"):
+            scene.append(str(code["difficulty"]))
+        lines = [f"<h3>{escape(str(title))}</h3>",
+                 "<b>" + " · ".join(escape(str(v)) for v in meta if v) + "</b>",
+                 escape(self._team_display_text(code)), escape(" · ".join(scene)),
+                 escape(str(code.get("filename") or ""))]
+        if details := self._code_details(code):
+            lines.append(details_card_text(details))
+        else:
+            raw = str(code.get("description") or "").strip()
+            if raw.partition("\n")[0].strip() == title:
+                raw = raw.partition("\n")[2].lstrip()
+            lines.append(escape(raw).replace("\n", "<br>"))
+        self.detail_text.setHtml("<p>" + "</p><p>".join(line for line in lines if line) + "</p>")
+        scroll.setValue(old_position)
+        local = self.local_copy(code)
+        changed = local and local[0] == "Local changes"
+        self.policy.setVisible(bool(changed or (source == "wwlibrary" and (not local or is_pending_variant(local[2])))))
+        self.policy.setText(self.tr("This package has local edits. Review the team code before replacing it." if changed
+                                    else "This version will be available in automatic endgame only after activation."))
 
-        self.empty_label.hide()
-        self.table.show()
-        self.table.setSortingEnabled(False)
-        self.table.setRowCount(len(codes))
-        for row, code in enumerate(codes):
-            display_team = self._team_display_text(code)
-            details = self._code_details(code)
-            raw_desc = str(code.get("description", "") or "")
-            # Take only the first non-empty line for a crisp single-line preview in table
-            lines = [line.strip() for line in raw_desc.splitlines() if line.strip()]
-            desc = lines[0] if lines else ""
-            scenes = "/".join(self.tr(SCENE_TEXT[scene]) for scene in details["scenes"]) if details else "—"
-            # 悬停: 有配置的是卡片(头像+号位+链数+共效+武器+说明), 旧包照旧是整段原文
-            tooltip = details_card_text(details) if details is not None else raw_desc
-            values = (
-                display_team,
-                scenes,
-                desc,
-                code.get("author", ""),
-                code.get("version", ""),
-                format_workshop_local_time(code, date_only=True),
-            )
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(str(value))
-                item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-                if column == 0:
-                    item.setIcon(self._team_icon(code, self._team_classes(code)))
-                    item.setData(Qt.UserRole, code)
-                if column in (0, 1, 2):
-                    item.setToolTip(tooltip)
-                self.table.setItem(row, column, item)
+    def _read_local_versions(self, code):
+        """Match the local copy only. The URL may serve updated bytes on a later download."""
+        if not code.get("package_id"):
+            return
+        team = self._package_team(code)
+        if not team or team in self._local_versions:
+            return
+        self._local_versions.add(team)
+        try:
+            versions = list_team_variants(team, include_pending=True)
+        except OSError as error:
+            logger.warning(f"Cannot list saved versions for {team}: {error}")
+            return
+        for key, manifest in [("", read_team_manifest(team)), *versions]:
+            package = manifest.get("workshop_package_id")
+            if not package:
+                continue
+            identity = self._version_key(team, manifest.get("workshop_source"), package, manifest)
+            if identity in self._local:
+                continue
+            state = "Pending activation" if is_pending_variant(key) else "Saved"
+            if manifest.get("code_mode") == TEAM_CODE_MODE_IMPORT:
+                folder = get_variant_folder(team, key) if key else get_custom_team_folder(team)
+                try:
+                    changed = self._edited(folder, team, manifest)
+                except (OSError, UnicodeError):
+                    changed = True
+                if changed:
+                    state = "Local changes"
+                elif not key:
+                    state = "Active version"
+            self._local[identity] = (state, team, key, manifest)
 
-            # Cell widget with container and layout to ensure button is neatly centered
-            container = QWidget(self.table)
-            container_layout = QHBoxLayout(container)
-            container_layout.setContentsMargins(0, 2, 0, 2)
-            container_layout.setAlignment(Qt.AlignCenter)
-            button = Button(self.tr("Import"), variant="primary", parent=container)
-            button.setFixedSize(60, 28)
-            button.clicked.connect(lambda _checked=False, item=code: self.import_requested.emit(item))
-            container_layout.addWidget(button)
-            self.table.setCellWidget(row, 6, container)
-        self.table.setSortingEnabled(True)
+    @staticmethod
+    def _edited(folder, team, manifest):
+        for name in team:
+            current = (folder / f"{name}.py").read_text(encoding="utf-8")
+            imported = (folder / f"{name}{TEAM_IMPORT_SUFFIX}").read_text(encoding="utf-8")
+            if current != imported:
+                return True
+            digest = (manifest.get("workshop_digests") or {}).get(name)
+            if digest and digest != code_digest(current):
+                return True
+        return False
 
-    def _on_row_double_clicked(self, row, _col):
-        first = self.table.item(row, 0)
-        code = first.data(Qt.UserRole) if first is not None else None
-        if code is None and 0 <= row < len(self.filtered_codes):
-            code = self.filtered_codes[row]
-        if code is not None:
-            dialog = TranslatedDialog(self.window(), width=560)
-            dialog.set_dialog_title(self.tr("Configuration Details"))
-            dialog.add_field(self.tr("Team"), self._team_display_text(code))
-            dialog.add_field(self.tr("Name"), code.get("name", ""))
-            dialog.add_field(self.tr("Author"), code.get("author", ""))
-            dialog.add_field(self.tr("Version"), code.get("version", ""))
-            dialog.add_field(self.tr("Modified"), format_workshop_local_time(code))
+    def local_copy(self, code):
+        return self._local.get(self._identity(code)) if code else None
 
-            details = self._code_details(code)
-            if details is not None:
-                dialog.body.addWidget(details_card_label(details, dialog.panel))
-            else:
-                desc_label = QLabel(self.tr("Description"), dialog.panel)
-                desc_edit = QTextEdit(dialog.panel)
-                desc_edit.setPlainText(code.get("description", ""))
-                desc_edit.setReadOnly(True)
-                desc_edit.setFixedHeight(180)
-                dialog.body.addWidget(desc_label)
-                dialog.body.addWidget(desc_edit)
+    def _actions(self):
+        code = self.selected_code()
+        local = self.local_copy(code)
+        available = bool(code) and not self._downloading
+        self.local_label.setText(self.tr("Local copy") + " · " + self.tr(local[0] if local else "Not saved"))
+        self.local_label.setVisible(bool(code))
+        self.local_button.setVisible(bool(local and local[2] and local[0] != "Local changes"
+                                          and local[3].get("code_mode") == TEAM_CODE_MODE_IMPORT))
+        self.local_button.setEnabled(available)
+        self.save_only_button.setEnabled(available)
+        self.activate_button.setEnabled(available)
 
-            dialog.ok_button.setText(self.tr("Import"))
-            dialog.cancel_button.setText(self.tr("Close"))
-            if run_dialog(dialog):
-                self.import_requested.emit(code)
+    def refresh_local(self):
+        self._local_versions.clear()
+        self._local.clear()
+        self._update_table()
 
 
 class VariantDeleteDialog(TranslatedDialog):
@@ -1459,6 +1726,7 @@ class CharacterCodeTab(CustomTab):
         self.current_team_loaded.connect(self._on_current_team_loaded)
         self.workshop_job_done.connect(self._finish_workshop_job, Qt.QueuedConnection)
         self.workshop_busy = False
+        self._workshop_job = None
         self.workshop_dialog = None
         self.characters = self._unique_characters()
         self.char_by_name = {char_cls.__name__: char_cls for char_cls in self.characters}
@@ -1493,68 +1761,67 @@ class CharacterCodeTab(CustomTab):
         left = QWidget(splitter)
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 8, 0)
-        left_layout.addWidget(QLabel(self.tr("Teams")))
+        compact_page(self)
+        left_layout.setSpacing(8)
+        heading = QHBoxLayout()
+        heading.addWidget(Label(self.tr("Teams"), "subtitle"), 1)
+        self.create_team_button = Button(self.tr("Create Team"), icon="plus", size="small")
+        self.create_team_button.clicked.connect(self._create_team)
+        heading.addWidget(self.create_team_button)
+        left_layout.addLayout(heading)
         self.team_search = QLineEdit(left)
         self.team_search.setPlaceholderText(self.tr("Search teams…"))
         self.team_search.setClearButtonEnabled(True)
         self.team_search.textChanged.connect(self._filter_team_list)
         left_layout.addWidget(self.team_search)
         self.team_list = QListWidget(left)
+        self.team_list.setMinimumWidth(222)
+        self.team_list.setMaximumWidth(340)
         self.team_list.setItemDelegate(TeamListDelegate(self.team_list))
         self.team_list.currentRowChanged.connect(self._team_selected)
         left_layout.addWidget(self.team_list, 1)
         legend = Label(self.tr("● Blue: imported/custom active  ·  ● Red: built-in active"), "caption", left)
         legend.setWordWrap(True)
         left_layout.addWidget(legend)
-        self.switch_all_button = Button(translate_ui("Switch All to Built In Code"))
-        self.switch_all_button.setToolTip(
-            translate_ui("Switch every team between imported and built in code"))
-        self.switch_all_button.clicked.connect(self._switch_all_code_mode)
-        self.switch_all_button.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        left_layout.addWidget(self.switch_all_button)
-        team_buttons = QGridLayout()
-        team_buttons.setColumnStretch(0, 1)
-        team_buttons.setColumnStretch(1, 1)
-        self.create_team_button = Button(self.tr("Create Team"), icon="plus", variant="primary")
-        self.create_team_button.clicked.connect(self._create_team)
-        self.delete_team_button = Button(self.tr("Delete Team"), icon="trash", variant="danger")
-        self.delete_team_button.clicked.connect(self._delete_team)
-        self.workshop_button = Button(self.tr("Workshop"), icon="layers")
+        self.workshop_button = Button(self.tr("Workshop"), icon="layers", variant="tonal")
         self.workshop_button.clicked.connect(self._open_workshop)
-        self.fetch_variants_button = Button(translate_ui("Download Team"), icon="download")
-        self.fetch_variants_button.clicked.connect(lambda: self._fetch_team_variants())
-        self.import_team_button = Button(self.tr("Import Team"), icon="folder")
-        self.import_team_button.clicked.connect(self._import_team)
-        self.export_team_button = Button(self.tr("Export Selected"), icon="export")
-        self.export_team_button.clicked.connect(self._export_team)
-        self.upload_team_button = Button(self.tr("Upload Team"), icon="github")
-        self.upload_team_button.clicked.connect(self._open_upload_team)
-        self.workshop_settings_button = Button(self.tr('Workshop Settings'), icon='gear')
-        self.workshop_settings_button.clicked.connect(self._configure_workshop)
-        grid_buttons = (
-            self.create_team_button, self.delete_team_button,
-            self.workshop_button, self.fetch_variants_button,
-            self.import_team_button, self.export_team_button,
-            self.upload_team_button, self.workshop_settings_button,
-        )
-        for index, button in enumerate(grid_buttons):
-            button.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-            team_buttons.addWidget(button, index // 2, index % 2)
-        button_width = max(button.sizeHint().width() for button in grid_buttons) + 12
-        sidebar_width = max(240, 2 * button_width + max(team_buttons.horizontalSpacing(), 6))
-        self.team_list.setMinimumWidth(sidebar_width)
-        self.team_list.setMaximumWidth(max(320, sidebar_width))
+        self.manage_button = Button(self.tr("Manage teams"), "chevron-down")
+        self.manage_menu = QMenu(self.manage_button)
+        self.manage_button.clicked.connect(
+            lambda: self.manage_menu.popup(self.manage_button.mapToGlobal(self.manage_button.rect().bottomLeft())))
+        for button in (self.workshop_button, self.manage_button):
+            button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            left_layout.addWidget(button)
+
+        def management(text, action, symbol=None, variant="subtle"):
+            item = QWidgetAction(self.manage_menu)
+            button = Button(text, icon=symbol, variant=variant)
+            button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            button.clicked.connect(self.manage_menu.close)
+            button.clicked.connect(action)
+            item.setDefaultWidget(button)
+            self.manage_menu.addAction(item)
+            return button
+
+        self.import_team_button = management(self.tr("Import Team"), self._import_team, "folder")
+        self.export_team_button = management(self.tr("Export Selected"), self._export_team, "export")
         self.export_current_button = None
         if (getattr(og, "app", None) and getattr(og.app, "config", {}).get("debug", False)
                 and (Path.cwd() / ".git").is_dir()):
-            self.export_current_button = Button(self.tr("Export Current"), icon="export")
-            self.export_current_button.clicked.connect(self._export_current_team)
-            team_buttons.addWidget(self.export_current_button, 4, 0, 1, 2)
-        left_layout.addLayout(team_buttons)
+            self.export_current_button = management(self.tr("Export Current"), self._export_current_team, "export")
+        self.manage_menu.addSeparator()
+        self.upload_team_button = management(self.tr("Upload Team"), self._open_upload_team, "github")
+        self.workshop_settings_button = management(self.tr("Workshop Settings"), self._configure_workshop, "gear")
+        self.manage_menu.addSeparator()
+        self.switch_all_button = management(translate_ui("Switch All to Built In Code"), self._switch_all_code_mode)
+        self.switch_all_button.setToolTip(translate_ui("Switch every team between imported and built in code"))
+        self.delete_variant_button = management(translate_ui("Delete Saved Versions"), self._delete_variants, "trash")
+        self.delete_team_button = management(self.tr("Delete Team"), self._delete_team, "trash", "danger")
 
         right = QWidget(splitter)
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(8, 0, 0, 0)
+        right_layout.setSpacing(8)
         top = QHBoxLayout()
         self.char_image_label = QLabel()
         self.char_image_label.setFixedSize(40, 40)
@@ -1580,14 +1847,9 @@ class CharacterCodeTab(CustomTab):
         self.variant_combo.setSizeAdjustPolicy(ComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.variant_combo.setMinimumWidth(115)
         self.variant_combo.currentIndexChanged.connect(self._variant_selected)
-        self.delete_variant_button = Button(icon="trash", size="small")
-        self.delete_variant_button.setToolTip(translate_ui("Delete Saved Versions"))
-        self.delete_variant_button.setAccessibleName(translate_ui("Delete Saved Versions"))
-        self.delete_variant_button.clicked.connect(self._delete_variants)
         top.addWidget(self.char_image_label)
         top.addWidget(self.member_combo)
         top.addWidget(self.variant_combo, 1)
-        top.addWidget(self.delete_variant_button)
         top.addWidget(self.team_info_button)
         top.addWidget(self.ask_ai_button)
         right_layout.addLayout(top)
@@ -1596,7 +1858,7 @@ class CharacterCodeTab(CustomTab):
         editor_card_layout = QVBoxLayout(editor_card)
         editor_card_layout.setContentsMargins(6, 6, 6, 6)
         self.editor = CodeEditor(editor_card)
-        self.editor.setMinimumHeight(360)
+        self.editor.setMinimumHeight(260)
         self.editor.setLineWrapMode(QPlainTextEdit.NoWrap)
         font = self.editor.font()
         font.setFamily("Consolas")
@@ -1612,6 +1874,7 @@ class CharacterCodeTab(CustomTab):
 
         bottom = QHBoxLayout()
         self.status_label = QLabel("")
+        self.status_label.setWordWrap(True)
         self.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.reset_button = Button(self.tr("Reset to Built In"), icon="refresh")
         self.reset_button.clicked.connect(self._switch_code_mode)
@@ -1636,6 +1899,7 @@ class CharacterCodeTab(CustomTab):
         self.add_widget(self.page_stack, stretch=1)
         self.sub_tabs.current_changed.connect(self._on_sub_tab_changed)
 
+        self._saved_only = set()
         self._set_editor_enabled(False)
         normalize_custom_teams()
         self._refresh_team_list()
@@ -1699,8 +1963,12 @@ class CharacterCodeTab(CustomTab):
             self.team_list.addItem(item)
             if team == selected_team:
                 selected_row = row
+        self._append_saved_teams(teams)
+        if selected_team in self._saved_only:
+            selected_row = next(i for i in range(self.team_list.count())
+                                if tuple(self.team_list.item(i).data(Qt.UserRole)) == selected_team)
         self.team_list.blockSignals(False)
-        if selected_row < 0 and teams:
+        if selected_row < 0 and self.team_list.count():
             selected_row = 0
         if selected_row >= 0:
             self.team_list.setCurrentRow(selected_row)
@@ -1716,6 +1984,18 @@ class CharacterCodeTab(CustomTab):
             self._refresh_variants()
         self._update_switch_all_button(states)
         self._update_code_mode_button()
+
+    def _append_saved_teams(self, live=None):
+        # Append inactive teams without touching the currently edited document or its undo history.
+        present = {tuple(self.team_list.item(i).data(Qt.UserRole)) for i in range(self.team_list.count())}
+        self._saved_only = set(list_variant_teams()) - set(live if live is not None else list_custom_teams())
+        for team in sorted(self._saved_only - present):
+            names = ", ".join(self.tr(get_english_char_name(name)) for name in team_display_order(team))
+            item = QListWidgetItem(f"{names} · {self.tr('Saved')}")
+            item.setData(Qt.UserRole, list(team))
+            item.setToolTip(item.text())
+            self.team_list.addItem(item)
+        self._filter_team_list(self.team_search.text())
 
     @staticmethod
     def _mark_team_state(item, state):
@@ -1755,6 +2035,17 @@ class CharacterCodeTab(CustomTab):
         self.current_team_row = row
         self.member_combo.blockSignals(True)
         self.member_combo.clear()
+        if team in self._saved_only:
+            self.member_combo.blockSignals(False)
+            self.current_char_cls = None
+            self.current_member_index = -1
+            self.clean_code = ""
+            self._set_editor_enabled(False)
+            self.status_label.setText(translate_ui("Team versions"))
+            self.team_info_button.hide()
+            self._update_char_image()
+            self._refresh_variants()
+            return
         for class_name in team_display_order(team):
             self.member_combo.addItem(self.tr(get_english_char_name(class_name)), userData=class_name)
         member_index = max(self.member_combo.findData(selected_member), 0)
@@ -1771,13 +2062,16 @@ class CharacterCodeTab(CustomTab):
         self.variant_combo.clear()
         if team is not None:
             label = team_variant_label(read_team_manifest(team))
-            self.variant_combo.addItem(translate_ui("Active: {version}").format(version=label))
+            self.variant_combo.addItem(translate_ui("Team versions") if team in self._saved_only
+                                       else translate_ui("Active: {version}").format(version=label))
             try:
-                variants = list_team_variants(team)
+                variants = list_team_variants(team, include_pending=True)
             except OSError as error:
                 logger.warning(f"Cannot list saved versions for {team}: {error}")
         for variant_id, manifest in variants:
             label = team_variant_label(manifest)
+            if is_pending_variant(variant_id):
+                label = self.tr("Pending activation") + " · " + label
             self.variant_combo.addItem(label, userData=variant_id)
             self.variant_combo.setItemData(self.variant_combo.count() - 1, label, Qt.ToolTipRole)
         self.variant_combo.setCurrentIndex(0 if team is not None else -1)
@@ -1785,7 +2079,6 @@ class CharacterCodeTab(CustomTab):
         self.variant_combo.setToolTip(self.variant_combo.currentText() or translate_ui("Team versions"))
         self.variant_combo.setEnabled(bool(variants))
         self.delete_variant_button.setEnabled(bool(variants))
-        self.fetch_variants_button.setEnabled(team is not None and not self.workshop_busy)
 
     def _variant_selected(self, index):
         if index <= 0 or self.current_team is None:
@@ -1793,26 +2086,37 @@ class CharacterCodeTab(CustomTab):
         team = self.current_team
         variant_id = self.variant_combo.itemData(index)
         label = self.variant_combo.itemText(index)
-        if not self._settle_unsaved_changes():
+        self._activate_variant(team, variant_id, label, confirm=is_pending_variant(variant_id))
+
+    def _activate_variant(self, team, variant_id, label, *, confirm):
+        if confirm and not run_dialog(confirmation_dialog(
+                self.tr("Activate this saved version?"), label, self.window())):
             self._refresh_variants()
             return
+        if not self._settle_unsaved_changes(defer_discard=True):
+            self._refresh_variants()
+            return
+        first = team in self._saved_only
         try:
             activate_team_variant(team, variant_id)
+            self.clean_code = self.editor.toPlainText()
             self._refresh_team_list(team)
             self._reload_live_team_code(team)
         except Exception as error:
             self._refresh_variants()
             show_info_bar(self.window(), str(error), title=self.tr("Error"), error=True)
             return
-        message = translate_ui("Activated {version}. The previous version was saved.").format(version=label)
+        message = (self.tr("Team imported.") if first else
+                   translate_ui("Activated {version}. The previous version was saved.").format(version=label))
         show_info_bar(self.window(), message, title=self.tr("Success"))
+        return True
 
     def _delete_variants(self):
         team = self.current_team
         if team is None:
             return
         try:
-            variants = list_team_variants(team)
+            variants = list_team_variants(team, include_pending=True)
             if not variants:
                 return
             dialog = VariantDeleteDialog(variants, self.window())
@@ -1829,7 +2133,10 @@ class CharacterCodeTab(CustomTab):
         else:
             show_info_bar(self.window(), translate_ui("{count} versions deleted.").format(count=len(selected)),
                           title=self.tr("Success"))
-        self._refresh_variants()
+        if team in self._saved_only and not list_team_variants(team, include_pending=True):
+            self._refresh_team_list()
+        else:
+            self._refresh_variants()
 
     def _update_team_info_button(self):
         """The author's description belongs to the imported code, so it hides while built in code
@@ -1876,6 +2183,7 @@ class CharacterCodeTab(CustomTab):
         if not enabled:
             self.loading_editor = True
             self.editor.clear()
+            self.clean_code = ""
             self.loading_editor = False
             self.status_label.setText(self.tr("Create or import a team to edit character code."))
             self.reset_button.setText(self.tr("Reset to Built In"))
@@ -2080,7 +2388,7 @@ class CharacterCodeTab(CustomTab):
             enabled = self.editor.toPlainText() != read_builtin_char_code(self.current_char_cls)
         self.reset_button.setEnabled(enabled)
 
-    def _settle_unsaved_changes(self):
+    def _settle_unsaved_changes(self, *, defer_discard=False):
         """Let the user save or drop unsaved editor code before a switch rewrites it.
         Returns whether the switch may go on."""
         if not self._has_unsaved_changes():
@@ -2089,7 +2397,8 @@ class CharacterCodeTab(CustomTab):
         if action == "save":
             return self._save_current()
         if action == "discard":
-            self._load_editor_code()
+            if not defer_discard:
+                self._load_editor_code()
             return True
         return False
 
@@ -2384,10 +2693,9 @@ class CharacterCodeTab(CustomTab):
         self.workshop_button.setEnabled(not busy)
         self.workshop_settings_button.setEnabled(not busy)
         self.workshop_button.setText(translate_ui("Loading Workshop…") if busy else self.tr("Workshop"))
-        self.fetch_variants_button.setEnabled(not busy and self.current_team is not None)
-        self.fetch_variants_button.setText(translate_ui("Downloading…" if busy else "Download Team"))
 
     def _run_workshop_job(self, work, done):
+        self._workshop_job = done
         self._set_workshop_busy(True)
         complete = self.workshop_job_done
 
@@ -2406,41 +2714,46 @@ class CharacterCodeTab(CustomTab):
 
     @Slot(object, object, object)
     def _finish_workshop_job(self, done, result, error):
+        if self._workshop_job is not done:
+            return
+        self._workshop_job = None
         self._set_workshop_busy(False)
         done(result, error)
 
     def _open_workshop(self):
-        if self.workshop_busy or not self._guard_unsaved_changes():
+        self.open_workshop_for_team(self.current_team)
+
+    def open_workshop_for_team(self, team):
+        if self.workshop_dialog is not None or self.workshop_busy:
             return
+        if team is not None and (len(team) != 3 or not all(team) or len(set(team)) != 3):
+            team = None
+        previous_focus = QApplication.focusWidget()
+        dialog = WorkshopDialog(parent=self.window(), team=team)
+        self.workshop_dialog = dialog
+        dialog.import_requested.connect(lambda code: self._import_workshop_code(code, dialog))
+        dialog.save_requested.connect(lambda code: self._import_workshop_code(code, dialog, save_only=True))
+        dialog.batch_requested.connect(lambda: self._fetch_team_variants(dialog))
+        dialog.local_button.clicked.connect(lambda: self._activate_local_copy(dialog))
+        try:
+            dialog.exec()
+        finally:
+            self.workshop_dialog = None
+            self._workshop_job = None
+            self._set_workshop_busy(False)
+            dialog.deleteLater()
+            if previous_focus is not None and previous_focus.isVisible():
+                previous_focus.setFocus()
 
-        def done(codes, error):
-            offline = False
-            if error is not None:
-                from src.coco.endgame.axis_catalog import load_cached_workshop_codes
-                cached = load_cached_workshop_codes()
-                if cached:
-                    codes = cached
-                    offline = True
-                else:
-                    show_info_bar(self.window(), translate_ui(str(error)), title=self.tr("Workshop Error"), error=True)
-                    return
-            team = self.current_team
-            dialog = WorkshopDialog(codes, parent=self.window(), team=team)
-            if offline:
-                show_info_bar(dialog, self.tr("Workshop unreachable; loaded local cached index."), title=self.tr("Offline Cache"))
-            dialog.import_requested.connect(lambda code: self._import_workshop_code(code, dialog))
-            dialog.batch_requested.connect(lambda: self._fetch_team_variants(team=team, dialog=dialog))
-            self.workshop_dialog = dialog
-            try:
-                dialog.exec()
-            finally:
-                self.workshop_dialog = None
-                dialog.deleteLater()
+    def _activate_local_copy(self, dialog):
+        local = dialog.local_copy(dialog.selected_code())
+        if local and local[2] and local[0] != "Local changes":
+            _, team, variant_id, manifest = local
+            if self._activate_variant(team, variant_id, team_variant_label(manifest), confirm=True):
+                dialog.accept()
 
-        self._run_workshop_job(fetch_and_cache_workshop_teams, done)
-
-    def _import_workshop_code(self, code, dialog):
-        if self.workshop_busy:
+    def _import_workshop_code(self, code, dialog, *, save_only=False):
+        if self.workshop_busy or not code:
             return
         dialog.set_download_pending(True)
 
@@ -2451,86 +2764,73 @@ class CharacterCodeTab(CustomTab):
             if error is not None:
                 show_info_bar(dialog, translate_ui(str(error)), title=self.tr("Workshop Error"), error=True)
                 return
-            self._confirm_and_import(info)
+            if save_only:
+                self._store_downloads(dialog, [(code, info)], [])
+            elif self._confirm_and_import(info):
+                dialog.accept()
 
         self._run_workshop_job(lambda: download_workshop_archive(code), done)
 
-    def _fetch_team_variants(self, *, team=None, dialog=None):
-        team = team or self.current_team
-        if self.workshop_busy or team is None:
+    def _fetch_team_variants(self, dialog):
+        if self.workshop_busy or not dialog.team or not dialog.same_team_codes:
             return
-        team = normalize_team(team)
-        members = workshop_team_members(team)
-        codes = dialog.same_team_codes if dialog is not None else None
-        if dialog is not None:
-            dialog.set_download_pending(True)
+        team, candidates = dialog.team, tuple(dialog.same_team_codes)
+        dialog.set_download_pending(True)
 
         def work():
             from concurrent.futures import ThreadPoolExecutor
 
-            candidates = codes
-            if candidates is None:
-                candidates = [code for code in fetch_all_workshop_teams() if matches_workshop_team(code, members)]
-
-            def _fetch_one(code):
-                name = str(code.get("filename") or code.get("name") or "?")
+            def fetch(code):
                 try:
                     info = download_workshop_archive(code)
                     if normalize_team(info["team"]) != team:
                         raise ValueError(translate_ui("The archive is for a different team."))
+                    return code, info
                 except Exception as error:
-                    logger.warning(f"Cannot download workshop version {name}: {error}")
-                    return name, None
-                return name, info
+                    logger.warning(f"Cannot download workshop version {code.get('filename')}: {error}")
+                    return code, None
 
-            if len(candidates) <= 1:
-                fetched = [_fetch_one(code) for code in candidates]
-            else:
-                with ThreadPoolExecutor(max_workers=min(4, len(candidates)), thread_name_prefix="WorkshopFetch") as pool:
-                    fetched = list(pool.map(_fetch_one, candidates))
-            downloaded, failed = [], []
-            for name, info in fetched:
-                if info is None:
-                    failed.append(name)
-                else:
-                    downloaded.append((name, info))
-            return downloaded, failed
+            with ThreadPoolExecutor(max_workers=min(4, len(candidates)), thread_name_prefix="WorkshopFetch") as pool:
+                return list(pool.map(fetch, candidates))
 
         def done(result, error):
-            parent = dialog if dialog is not None and dialog is self.workshop_dialog else self.window()
-            if parent is dialog:
-                dialog.set_download_pending(False)
+            if dialog is not self.workshop_dialog:
+                return
+            dialog.set_download_pending(False)
             if error is not None:
-                show_info_bar(parent, translate_ui(str(error)), title=self.tr("Workshop Error"), error=True)
+                show_info_bar(dialog, str(error), title=self.tr("Workshop Error"), error=True)
                 return
-            downloaded, failed = result
-            if not downloaded and not failed:
-                show_info_bar(parent, translate_ui("The workshop has no code for this team."),
-                              title=translate_ui("Team versions"))
-                return
-            added, existing = 0, 0
-            for name, info in downloaded:
-                try:
-                    if store_team_variant(info):
-                        added += 1
-                    else:
-                        existing += 1
-                except OSError as error:
-                    logger.warning(f"Cannot save workshop version {name}: {error}")
-                    failed.append(name)
-            if team == self.current_team:
-                self._refresh_variants()
-            message = translate_ui("Added {added} versions. {existing} already saved.").format(
-                added=added, existing=existing,
-            )
-            if failed:
-                message += " " + translate_ui("{count} downloads failed: {names}").format(
-                    count=len(failed), names=", ".join(failed[:3]),
-                )
-            show_info_bar(parent, message, title=translate_ui("Team versions"),
-                          error=bool(failed) and not (added or existing))
+            downloaded = [(code, info) for code, info in result if info is not None]
+            failed = [self._package_label(code) for code, info in result if info is None]
+            self._store_downloads(dialog, downloaded, failed)
 
         self._run_workshop_job(work, done)
+
+    @staticmethod
+    def _package_label(code):
+        return f"{code.get('source', 'coco')} · {code.get('filename') or code.get('title') or code.get('name')}"
+
+    def _store_downloads(self, dialog, downloaded, failed):
+        added, saved = 0, []
+        for code, info in downloaded:
+            try:
+                added += int(store_team_variant(info))
+                saved.append(code)
+            except (OSError, ValueError) as error:
+                logger.warning(f"Cannot save workshop version {code.get('filename')}: {error}")
+                failed.append(self._package_label(code))
+        if saved:
+            dialog.refresh_local()
+            self._append_saved_teams()
+            if self.current_team is None and self.team_list.count():
+                self.team_list.setCurrentRow(0)
+            self._refresh_variants()
+        message = translate_ui("Added {added} versions. {existing} already saved.").format(
+            added=added, existing=len(saved)-added)
+        if failed:
+            message += " " + translate_ui("{count} downloads failed: {names}").format(
+                count=len(failed), names=", ".join(failed[:3]))
+        show_info_bar(dialog, message, title=translate_ui("Team versions"), error=bool(failed) and not saved)
 
     def _preview_and_import_archive(self, archive_path, expected_team=None):
         try:
@@ -2554,10 +2854,11 @@ class CharacterCodeTab(CustomTab):
             accepted = dialog.exec()
         finally:
             dialog.deleteLater()
-        if not accepted or not self._settle_unsaved_changes():
+        if not accepted or not self._settle_unsaved_changes(defer_discard=True):
             return False
         try:
             stashed = import_active_team_variant(info)
+            self.clean_code = self.editor.toPlainText()  # Discard only after a successful replacement.
             self._refresh_team_list(info["team"])
             pending = self._reload_live_team_code(info["team"])
             message = self.tr("Team imported.")

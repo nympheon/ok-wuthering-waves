@@ -104,7 +104,7 @@ class TestCharacterCodeTab(unittest.TestCase):
             portraits = row.data(TEAM_PORTRAITS_ROLE)
             self.assertEqual(len(portraits), 3)
             self.assertTrue(all(not pixmap.isNull() for pixmap in portraits))
-            for button in (tab.save_button, tab.fetch_variants_button, tab.ask_ai_button):
+            for button in (tab.save_button, tab.workshop_button, tab.ask_ai_button):
                 self.assertTrue(tab.rect().contains(button.mapTo(tab, button.rect().bottomRight())))
         finally:
             tab.deleteLater()
@@ -154,8 +154,9 @@ class TestCharacterCodeTab(unittest.TestCase):
     def test_export_current_button_requires_debug_and_git_directory(self):
         for debug, git_exists in ((False, False), (False, True), (True, False), (True, True)):
             app = SimpleNamespace(config={"debug": debug}, tr=lambda text: text, locale=None)
+            original = Path.is_dir
             with (patch("src.gui.CharacterCodeTab.og.app", app),
-                  patch("src.gui.CharacterCodeTab.Path.is_dir", return_value=git_exists)):
+                  patch.object(Path, "is_dir", lambda path: git_exists if path.name == ".git" else original(path))):
                 tab = CharacterCodeTab()
                 try:
                     self.assertEqual(tab.export_current_button is not None, debug and git_exists)
@@ -891,7 +892,7 @@ class TestCharacterCodeTab(unittest.TestCase):
         finally:
             tab.deleteLater()
 
-    def test_workshop_import_asks_first_and_selects_the_imported_team(self):
+    def test_workshop_browsing_keeps_drafts_and_import_protects_unsaved_code(self):
         team_a = (Mortefi, Chixia, Verina)
         team_b = (Chisa, Baizhi, Aemeath)
         create_custom_team(team_b)
@@ -906,27 +907,19 @@ class TestCharacterCodeTab(unittest.TestCase):
         try:
             tab.editor.setPlainText(tab.editor.toPlainText() + "\n# unsaved\n")
             with (
-                patch("src.gui.CharacterCodeTab.fetch_all_workshop_teams", return_value=[]) as fetch,
-                patch("src.gui.CharacterCodeTab.WorkshopDialog"),
-                patch.object(CharacterCodeTab, "_confirm_discard_changes", return_value=False),
-            ):
-                tab._open_workshop()
-            fetch.assert_not_called()
-            self.assertTrue(tab._has_unsaved_changes())
-
-            with (
-                patch("src.gui.CharacterCodeTab.fetch_all_workshop_teams", return_value=[]) as fetch,
-                patch("src.gui.CharacterCodeTab.WorkshopDialog"),
-                patch.object(CharacterCodeTab, "_confirm_discard_changes", return_value=True) as discard,
+                patch.object(WorkshopDialog, "exec", return_value=False) as opened,
+                patch.object(CharacterCodeTab, "_confirm_discard_changes") as discard,
+                patch.object(CharacterCodeTab, "_confirm_switch_changes", return_value="discard") as settle,
                 patch.object(ImportTeamDialog, "exec", return_value=True),
                 patch("src.gui.CharacterCodeTab.show_info_bar"),
             ):
                 tab._open_workshop()
-                self._wait_for_workshop(tab)
-                fetch.assert_called_once()
+                opened.assert_called_once()
+                discard.assert_not_called()
+                settle.assert_not_called()
+                self.assertTrue(tab._has_unsaved_changes())
                 tab._preview_and_import_archive(archive, expected_team=None)
-
-            discard.assert_called_once()
+                settle.assert_called_once()
             self.assertEqual(tab.current_team, self._names(team_b))
             self.assertEqual(tuple(tab.team_list.currentItem().data(Qt.UserRole)), self._names(team_b))
             self.assertEqual(team_code_state(team_b), TEAM_CODE_MODE_IMPORT)
@@ -979,25 +972,27 @@ class TestCharacterCodeTab(unittest.TestCase):
             original_code = tab.editor.toPlainText()
             changed_code = original_code + "\n# unsaved\n"
             tab.editor.setPlainText(changed_code)
+            dialog = WorkshopDialog([*matching, other], parent=tab, team=team)
+            tab.workshop_dialog = dialog
+            dialog.batch_requested.connect(lambda: tab._fetch_team_variants(dialog))
             with (
-                patch("src.gui.CharacterCodeTab.fetch_all_workshop_teams", return_value=[*matching, other]),
                 patch("src.gui.CharacterCodeTab.download_workshop_archive", side_effect=download) as get_archive,
                 patch("src.gui.CharacterCodeTab.show_info_bar"),
             ):
-                tab.fetch_variants_button.click()
+                dialog.download_team_button.click()
                 self.assertTrue(started_download.wait(2))
                 self.assertTrue(tab.workshop_busy)
                 self.assertEqual(tab.editor.toPlainText(), changed_code)
                 blocked_download.set()
                 self._wait_for_workshop(tab)
-                self.assertEqual([call.args[0] for call in get_archive.call_args_list], matching)
+                self.assertCountEqual([call.args[0] for call in get_archive.call_args_list], matching)
                 self.assertNotIn(threading.get_ident(), worker_threads)
                 self.assertEqual(tab.variant_combo.count(), 2)
                 self.assertEqual(len(list_team_variants(team)), 1)
                 self.assertEqual(tab.editor.toPlainText(), changed_code)
                 self.assertEqual(team_code_state(team), TEAM_CODE_MODE_BUILTIN)
 
-                tab.fetch_variants_button.click()
+                dialog.download_team_button.click()
                 self._wait_for_workshop(tab)
                 self.assertEqual(len(list_team_variants(team)), 1)
                 with patch.object(tab, "_confirm_switch_changes", return_value="cancel"):
