@@ -18,9 +18,11 @@ from ok import Logger
 
 from src.char.CustomCharLoader import (
     TEAM_CODE_OVERRIDE_BUILTIN, get_custom_team_folder, normalize_team, snapshot_team_code,
-    team_code_sources, team_code_tag,
+    selected_team_sources, team_code_tag,
 )
+from src.char.WorkshopSource import WWLIBRARY
 from src.coco.endgame.characters import team_zh
+from src.coco.team_variants import is_pending_variant
 
 logger = Logger.get_logger(__name__)
 
@@ -47,7 +49,11 @@ CODE_STATUS_LABELS = {
 def code_status(entry):
     if not entry.runs_custom_code:
         return CODE_BUILTIN
+    if entry.code and entry.code.get('source') == WWLIBRARY:
+        return CODE_MISSING
     if entry.local_folder:
+        if is_pending_variant(Path(entry.local_folder).name):
+            return CODE_MISSING
         if not Path(entry.local_folder).is_dir():
             # 目录在配队之后被删了/换了: 工坊有就重新下
             return CODE_DOWNLOAD if entry.code else CODE_MISSING
@@ -89,7 +95,8 @@ def code_tag(entry):
         return ''
     try:
         folder = TEAM_CODE_OVERRIDE_BUILTIN if status == CODE_BUILTIN else entry.local_folder
-        return team_code_tag(team_code_sources(entry.members, folder))
+        sources, _ = selected_team_sources(entry.members, folder, entry.local_workshop_id)
+        return team_code_tag(sources)
     except Exception as e:  # noqa: BLE001 算不出来就当不知道
         logger.warning(f'endgame: code tag of {entry.team_key} failed: {e}')
         return ''
@@ -128,7 +135,8 @@ def prepare_team_code(entries):
         key = entry.team_key
         if key not in snapshots:
             folder = paths.get(key, entry.local_folder)
-            snapshots[key] = snapshot_team_code(entry.members, folder, variant=key in paths)
+            snapshots[key] = snapshot_team_code(entry.members, folder, variant=key in paths,
+                                                expected_workshop_id=entry.local_workshop_id)
     return snapshots
 
 

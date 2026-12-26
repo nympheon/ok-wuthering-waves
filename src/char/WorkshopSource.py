@@ -3,7 +3,9 @@
 import json
 import logging
 import os
+import re
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urljoin, urlparse, urlunparse
 
@@ -11,10 +13,34 @@ from ok.util.config import Config
 
 logger = logging.getLogger(__name__)
 DEFAULT_BASE_URL = 'https://raw.githubusercontent.com/wk321425/coco-ww-char-code/main'
+WWLIBRARY_BASE_URL = 'https://raw.githubusercontent.com/EEEEEEEEdison/wwlibrary/main'
+COCO = 'coco'
+WWLIBRARY = 'wwlibrary'
 SETTINGS_FILE = 'code_fetch.json'
 DEFAULT_ARCHIVE_HOSTS = {'github.com', 'raw.githubusercontent.com'}
 LEGACY_HOSTS = {'okwwcharcode.ok-script.com', 'cfokwwchar.ok-script.com'}
 _settings_cache = None
+
+
+@dataclass(frozen=True)
+class WorkshopRequest:
+    source: str
+    base_url: str
+    team: tuple | None = None
+    extra_archive_hosts: tuple = ()
+
+    @property
+    def settings(self):
+        return {'base_url': self.base_url, 'extra_archive_hosts': self.extra_archive_hosts}
+
+
+def workshop_title(description, name=''):
+    """Skip classification lines without changing the original instructions."""
+    for line in str(description or '').splitlines():
+        line = line.strip()
+        if line and not re.match(r'^(?:【(?:场景|难度)】|【(?:使用)?说明】\s*[:：]?$)', line):
+            return line
+    return name
 
 
 def normalize_base_url(value):

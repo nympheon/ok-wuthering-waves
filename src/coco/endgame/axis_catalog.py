@@ -24,8 +24,9 @@ from src.char.BaseChar import Elements
 from src.char.CharFactory import char_dict
 from src.char.CustomCharLoader import (
     TEAM_MANIFEST_FILE, get_custom_team_folder, get_custom_team_root, get_team_key, list_custom_teams, normalize_team,
-    team_runs_custom_code,
+    local_workshop_id, team_code_sources, team_runs_custom_code,
 )
+from src.char.WorkshopSource import COCO, WWLIBRARY, workshop_title
 from src.coco.endgame.characters import (
     DUAL_MODES, ROVER, ROVER_FORM_BY_TEAMMATE, ROVER_FORM_WORDS, ROVER_FORM_ZH, ROVER_FORMS, char_info,
     class_from_display,
@@ -158,6 +159,8 @@ class AxisEntry:
     variant_id: str | None = None
     note: str = ''
     details: dict | None = None  # 新版导出窗口填的配置(悬停卡片用, 见 TeamDetails); 旧包 None
+    workshop_source: str = ''
+    local_workshop_id: str = ''
 
     @property
     def team_key(self):
@@ -166,6 +169,8 @@ class AxisEntry:
     @property
     def title(self):
         """说明第一行(见 description_title); 说明和包名都是空的拿队伍名。"""
+        if self.workshop_source == WWLIBRARY:
+            return workshop_title(self.description, self.name) or self.team_key
         return description_title(self.description, self.name) or self.team_key
 
     @property
@@ -191,7 +196,8 @@ class AxisEntry:
     def identity(self):
         """同一份代码的身份: 队伍 + 包名 + 作者 + 版本。包名本地是「Buling, Hsin, Suisui」, 导出到工坊变成
         「Buling_Hsin_Suisui」, 比的时候去掉标点空格、不分大小写。"""
-        return self.team_key, name_key(self.name), name_key(self.author), self.version.strip()
+        key = self.team_key, name_key(self.name), name_key(self.author), self.version.strip()
+        return (*key, self.local_workshop_id) if self.local_workshop_id else key
 
 
 def name_key(text):
@@ -557,7 +563,7 @@ def workshop_entries(codes, overrides=None):
     overrides = load_overrides() if overrides is None else overrides
     entries = []
     for code in codes or ():
-        if not isinstance(code, dict):
+        if not isinstance(code, dict) or code.get('source') == WWLIBRARY:
             continue
         raw_members = code.get('members') or str(code.get('team') or '').split(',')
         members = [class_from_display(member) for member in raw_members if str(member).strip()]
@@ -570,7 +576,7 @@ def workshop_entries(codes, overrides=None):
             timestamp = 0
         entry = _entry_from_text(members, SOURCE_WORKSHOP, code.get('name'), code.get('author'),
                                  code.get('version'), code.get('description'), details=code.get('details'),
-                                 filename=filename, timestamp=timestamp, code=code)
+                                 filename=filename, timestamp=timestamp, code=code, workshop_source=COCO)
         entries.append(_apply_override(entry, overrides.get(filename)))
     return entries
 
@@ -588,6 +594,21 @@ def local_entries():
     from src.coco.team_variants import get_variant_folder, list_team_variants
 
     entries = []
+
+    def add_local(team, folder, manifest, **location):
+        origin = manifest.get('workshop_source', '')
+        package_id = ''
+        if origin == WWLIBRARY:
+            try:
+                package_id = local_workshop_id(manifest, team_code_sources(team, folder))
+            except (OSError, ValueError) as error:
+                logger.warning(f'endgame: cannot identify saved version of {team}: {error}')
+                return
+        entries.append(_entry_from_text(team, SOURCE_LOCAL, manifest.get('name'), manifest.get('author'),
+                                        manifest.get('version'), manifest.get('description'),
+                                        details=manifest.get('details'), workshop_source=origin,
+                                        local_workshop_id=package_id, local_folder=str(folder), **location))
+
     for team in list_custom_teams():
         live = get_custom_team_folder(team)
         try:
@@ -597,10 +618,7 @@ def local_entries():
             custom = True
         if custom:
             manifest = _read_json(live / TEAM_MANIFEST_FILE)
-            entries.append(_entry_from_text(team, SOURCE_LOCAL, manifest.get('name'), manifest.get('author'),
-                                            manifest.get('version'), manifest.get('description'),
-                                            details=manifest.get('details'),
-                                            local_folder=str(live), is_live=True))
+            add_local(team, live, manifest, is_live=True)
     for root in _variant_roots():
         try:
             team = normalize_team(root.name.split('__'))
@@ -608,10 +626,7 @@ def local_entries():
             continue
         for variant_id, manifest in list_team_variants(team):
             folder = get_variant_folder(team, variant_id)
-            entries.append(_entry_from_text(team, SOURCE_LOCAL, manifest.get('name'), manifest.get('author'),
-                                            manifest.get('version'), manifest.get('description'),
-                                            details=manifest.get('details'),
-                                            local_folder=str(folder), variant_id=variant_id))
+            add_local(team, folder, manifest, variant_id=variant_id)
     return entries
 
 
@@ -844,7 +859,7 @@ def manifest_details(team, manifest, codes=None):
     if not isinstance(manifest, dict):
         return None
     details = read_details(manifest, list(normalize_team(team)))
-    if details is not None:
+    if details is not None or manifest.get('workshop_source') == WWLIBRARY:
         return details
     return workshop_details(team, manifest.get('name'), manifest.get('author'), manifest.get('version'), codes,
                             description=manifest.get('description') or '')

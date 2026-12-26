@@ -5,18 +5,23 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
-from threading import RLock
 from uuid import uuid4
 
 from ok.util.config import Config
 from src.char.CustomCharLoader import (
     TEAM_BUILTIN_COPIES_KEY, TEAM_CODE_MODE_IMPORT, TEAM_IMPORT_SUFFIX, TEAM_MANIFEST_FILE, clear_team_char_cache,
-    get_custom_team_folder, get_team_key, import_custom_team, normalize_team, read_folder_char_code,
+    WORKSHOP_KEYS, get_custom_team_folder, get_team_key, import_custom_team, normalize_team, read_folder_char_code,
+    team_version_lock,
 )
+from src.char.WorkshopSource import WWLIBRARY
 
 
 VARIANT_FOLDER = "custom_team_variants"
-_variant_lock = RLock()
+_VARIANT_ID = re.compile(r"(?:pending-)?[0-9a-f]{32}")
+
+
+def is_pending_variant(variant_id):
+    return isinstance(variant_id, str) and variant_id.startswith("pending-")
 
 
 def get_variant_root(team):
@@ -24,7 +29,7 @@ def get_variant_root(team):
 
 
 def get_variant_folder(team, variant_id):
-    if not isinstance(variant_id, str) or not re.fullmatch(r"[0-9a-f]{32}", variant_id):
+    if not isinstance(variant_id, str) or not _VARIANT_ID.fullmatch(variant_id):
         raise ValueError("Invalid team version")
     return get_variant_root(team) / variant_id
 
@@ -37,8 +42,26 @@ def _read_manifest(folder):
     return manifest if isinstance(manifest, dict) else {}
 
 
-def list_team_variants(team):
-    """Return IDs and manifests for saved versions. The live directory is the active version."""
+def list_variant_teams():
+    """Include teams saved from the workshop before their first activation."""
+    root = Path(Config.config_folder) / VARIANT_FOLDER
+    if not root.is_dir():
+        return []
+    result = []
+    for folder in root.iterdir():
+        if not folder.is_dir():
+            continue
+        try:
+            team = normalize_team(folder.name.split('__'))
+        except ValueError:
+            continue
+        if list_team_variants(team, include_pending=True):
+            result.append(team)
+    return sorted(result)
+
+
+def list_team_variants(team, *, include_pending=False):
+    """Only manual browsing, activation and matching pending downloads opt into unactivated packages."""
     team = normalize_team(team)
     root = get_variant_root(team)
     if not root.is_dir():
@@ -46,7 +69,8 @@ def list_team_variants(team):
     variants = [
         (folder.name, _read_manifest(folder))
         for folder in root.iterdir()
-        if re.fullmatch(r"[0-9a-f]{32}", folder.name) and folder.is_dir()
+        if _VARIANT_ID.fullmatch(folder.name) and (include_pending or not is_pending_variant(folder.name))
+        and folder.is_dir()
         and all((folder / f"{name}.py").is_file() for name in team)
     ]
     return sorted(variants, key=lambda variant: (
@@ -59,10 +83,19 @@ def list_team_variants(team):
 
 def _matches_archive(folder, info, require_import_mode=False, match_effective_code=False):
     manifest = _read_manifest(folder)
+    incoming = info["manifest"]
+    if (manifest.get("workshop_source") == WWLIBRARY) != (incoming.get("workshop_source") == WWLIBRARY):
+        return False
+    # Unmarked pre-upgrade copies still match the original workshop.
+    if (manifest.get("workshop_package_id") and incoming.get("workshop_package_id")
+            and manifest["workshop_package_id"] != incoming["workshop_package_id"]):
+        return False
+    for key in WORKSHOP_KEYS:
+        manifest.pop(key, None)
     code_mode = manifest.pop("code_mode", None)
     manifest.pop(TEAM_BUILTIN_COPIES_KEY, None)
-    archive_manifest = {key: value for key, value in info["manifest"].items()
-                        if key not in ("code_mode", TEAM_BUILTIN_COPIES_KEY)}
+    archive_manifest = {key: value for key, value in incoming.items()
+                        if key not in ("code_mode", TEAM_BUILTIN_COPIES_KEY, *WORKSHOP_KEYS)}
     if not match_effective_code and manifest != archive_manifest:
         return False
     if require_import_mode and code_mode != TEAM_CODE_MODE_IMPORT:
@@ -88,7 +121,9 @@ def _write_archive_variant(team, info):
     # The archive's manifest and source files have been validated by inspect_team_archive.
     root = get_variant_root(team)
     root.mkdir(parents=True, exist_ok=True)
-    variant_id = uuid4().hex
+    # Activation renames this directory to the live path. Stashing it later assigns a normal UUID.
+    prefix = "pending-" if info["manifest"].get("workshop_source") == WWLIBRARY else ""
+    variant_id = prefix + uuid4().hex
     with tempfile.TemporaryDirectory(prefix=".write-", dir=root) as temp:
         folder = Path(temp) / "team"
         folder.mkdir()
@@ -106,11 +141,14 @@ def _write_archive_variant(team, info):
 
 def _store_team_variant(info, require_import_mode=False, match_effective_code=False):
     team = normalize_team(info["team"])
-    with _variant_lock:
+    secondary = info["manifest"].get("workshop_source") == WWLIBRARY
+    if secondary and match_effective_code:
+        raise ValueError('Activate this workshop version before using it in endgame.')
+    with team_version_lock:
         live = get_custom_team_folder(team)
         if _matches_archive(live, info, require_import_mode, match_effective_code):
             return live, False
-        for variant_id, _manifest in list_team_variants(team):
+        for variant_id, _manifest in list_team_variants(team, include_pending=secondary):
             folder = get_variant_folder(team, variant_id)
             if _matches_archive(folder, info, require_import_mode, match_effective_code):
                 return folder, False
@@ -130,11 +168,23 @@ def prepare_team_variant(info):
 def activate_team_variant(team, variant_id):
     """Exchange the live directory for a saved version, keeping the previous team."""
     team = normalize_team(team)
-    with _variant_lock:
+    with team_version_lock:
         source = get_variant_folder(team, variant_id)
         if not source.is_dir():
             raise ValueError("Team version no longer exists")
+        if is_pending_variant(variant_id):
+            # Partial restores must not turn an incomplete download into a live team.
+            if _read_manifest(source).get("workshop_source") != WWLIBRARY or any(
+                not (source / f"{name}{TEAM_IMPORT_SUFFIX}").is_file()
+                or not (source / f"{name}.py").is_file() for name in team
+            ):
+                raise ValueError("Invalid Team Archive")
         live = get_custom_team_folder(team)
+        live.parent.mkdir(parents=True, exist_ok=True)
+        if not live.exists():
+            source.rename(live)
+            clear_team_char_cache(team)
+            return
         previous = source.with_name(uuid4().hex)
         live.rename(previous)
         try:
@@ -149,18 +199,24 @@ def activate_team_variant(team, variant_id):
 def import_active_team_variant(info):
     """Import an inspected archive and preserve any version it replaces."""
     team = normalize_team(info["team"])
-    with _variant_lock:
+    with team_version_lock:
         live = get_custom_team_folder(team)
-        if not live.is_dir():
+        if not live.is_dir() and info["manifest"].get("workshop_source") != WWLIBRARY:
             import_custom_team(info)
             return False
-        folder, _added = _store_team_variant(info, require_import_mode=True)
+        had_live = live.is_dir()
+        folder, added = _store_team_variant(info, require_import_mode=True)
         if folder == live:
             return False
-        activate_team_variant(team, folder.name)
-        return True
+        try:
+            activate_team_variant(team, folder.name)
+        except OSError:
+            if added and folder.is_dir():
+                shutil.rmtree(folder)
+            raise
+        return had_live
 
 
 def delete_team_variant(team, variant_id):
-    with _variant_lock:
+    with team_version_lock:
         shutil.rmtree(get_variant_folder(team, variant_id))

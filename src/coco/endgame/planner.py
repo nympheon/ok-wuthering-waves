@@ -435,9 +435,10 @@ def _newest_versions(candidates, by_title=False):
         if not entry.runs_custom_code or not entry.name.strip():
             rest.append(candidate)
             continue
-        key = (team_form_key(entry), name_key(entry.name), name_key(entry.author), entry.kind)
+        key = (team_form_key(entry), name_key(entry.name), name_key(entry.author), entry.kind,
+               bool(entry.local_workshop_id))
         if by_title:
-            key += (name_key(entry.title),)
+            key += (name_key(entry.title), entry.local_workshop_id)
         if key not in newest or _local_key(candidate) > _local_key(newest[key]):
             newest[key] = candidate
     return rest + list(newest.values())
@@ -477,7 +478,7 @@ def axis_id(entry):
     """一份轴的身份(记用户指定用): 不带版本号(工坊更新了照样认), 工坊和本地同一份算一个, 漂泊者形态算进去。
     自定义代码还带说明第一行(标题): 同一作者同一队包名一样的几条不同的轴要分得开(见 _newest_versions)。
     12-15 以前存的没有标题这一段, 认的时候按 _legacy_axis_id 认(见 _find_axis)。"""
-    if not entry.runs_custom_code:
+    if not entry.runs_custom_code or entry.local_workshop_id:
         return _legacy_axis_id(entry)
     form = entry.rover_form.name if entry.rover_form is not None else ''
     name = name_key(entry.name) or str(entry.local_folder or '')
@@ -488,6 +489,9 @@ def _legacy_axis_id(entry):
     """不带标题的轴 id(12-15 以前存的就是这样): 同一作者同一队同一类同一个包名算一份。"""
     source = 'code' if entry.runs_custom_code else entry.source
     form = entry.rover_form.name if entry.rover_form is not None else ''
+    if entry.local_workshop_id:
+        # Do not let an older, unqualified manual pick fall back to a different workshop.
+        return '|'.join(('wwlibrary', entry.team_key, entry.local_workshop_id, entry.kind, 'local', form))
     name = name_key(entry.name) or str(entry.local_folder or '')
     return '|'.join((source, entry.team_key, name, name_key(entry.author), entry.kind, form))
 

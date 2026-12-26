@@ -11,9 +11,11 @@ import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from threading import RLock
 
 from ok import Logger
 from ok.util.config import Config
+from src.char.WorkshopSource import WWLIBRARY
 from src.coco.macro_export import inline_macrokit
 from src.char.TeamDetails import DETAILS_KEY as TEAM_DETAILS_KEY, clean_details as clean_team_details, \
     read_details as read_team_details
@@ -33,6 +35,8 @@ TEAM_CODE_OVERRIDE_BUILTIN = "builtin"
 # 内置代码之后更新了(改了 src/char 或者发版), 副本还是旧的; 对得上摘要就是没人动过, 照样跑现在的内置代码,
 # 对不上才是手改过的(见 _is_builtin_copy)。
 TEAM_BUILTIN_COPIES_KEY = "builtin_copies"
+WORKSHOP_KEYS = ("workshop_source", "workshop_package_id", "workshop_filename", "workshop_digests")
+team_version_lock = RLock()
 # 记摘要以前就切到内置的队伍没有摘要, 按内置角色代码以前出过的每一版认。发出去的程序没有 git,
 # 所以从 EchoDesk 的 Git 历史生成清单，跟随源码发布。
 BUILTIN_CODE_HISTORY_FILE = Path(__file__).resolve().parent / "builtin_code_history.json"
@@ -752,14 +756,33 @@ def team_code_tag(sources):
     return digest.hexdigest()[:10]
 
 
-def snapshot_team_code(team, folder, *, variant):
+def local_workshop_id(manifest, sources):
+    """An activated secondary package keeps its identity across live/variant directory exchanges."""
+    if manifest.get('workshop_source') != WWLIBRARY:
+        return ''
+    digest = hashlib.sha256(str(manifest.get('workshop_package_id', '')).encode('utf-8'))
+    for name, code in sorted(sources.items()):
+        digest.update(f'\0{name}\0{_normalize_code(code)}'.encode('utf-8'))
+    return digest.hexdigest()
+
+
+def selected_team_sources(team, folder, expected_workshop_id):
+    """Read the manifest and scripts as a unit, before running any user code."""
+    with team_version_lock:
+        sources = team_code_sources(team, folder)
+        manifest = {} if folder == TEAM_CODE_OVERRIDE_BUILTIN else (_read_manifest_in(folder) or {})
+    if expected_workshop_id is not None and local_workshop_id(manifest, sources) != expected_workshop_id:
+        raise ValueError('Team code has changed. Refresh the team selection.')
+    return sources, manifest
+
+
+def snapshot_team_code(team, folder, *, variant, expected_workshop_id=None):
     """Compile the exact text used for this fight's fingerprint, including the second half."""
-    sources = team_code_sources(team, folder)
+    sources, manifest = selected_team_sources(team, folder, expected_workshop_id)
     classes = _team_char_classes(normalize_team(team))
     name = version = ""
     if folder != TEAM_CODE_OVERRIDE_BUILTIN:
         folder = Path(folder)
-        manifest = _read_manifest_in(folder) or {}
         name = manifest.get("name") or folder.name
         version = manifest.get("version") or ""
         for member, code in sources.items():
@@ -845,6 +868,10 @@ def inspect_team_archive(archive_path, *, archive_name=None):
             manifest = json.loads(archive.read(TEAM_MANIFEST_FILE).decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as e:
             raise ValueError("team.json is not valid JSON") from e
+        if not isinstance(manifest, dict):
+            raise ValueError("Invalid Team Archive")
+        for key in (*WORKSHOP_KEYS, 'code_mode', TEAM_BUILTIN_COPIES_KEY):
+            manifest.pop(key, None)
         for field in ("name", "description", "author", "version", "team"):
             if not isinstance(manifest.get(field), str) or not manifest[field].strip():
                 raise ValueError(f"team.json requires a non-empty {field}")
@@ -869,7 +896,7 @@ def inspect_team_archive(archive_path, *, archive_name=None):
                 manifest[TEAM_DETAILS_KEY] = details
         codes = {}
         expected = {TEAM_MANIFEST_FILE, *(f"{name}.py" for name in class_names)}
-        if set(names) != expected:
+        if len(names) != len(expected) or set(names) != expected:
             raise ValueError("Archive must contain team.json and exactly the team's 3 Python files")
         for class_name in class_names:
             try:
