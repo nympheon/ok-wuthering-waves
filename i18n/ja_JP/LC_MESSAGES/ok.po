@@ -12,14 +12,8 @@ msgstr ""
 msgid "Fleurdelys"
 msgstr "フルールドリス"
 
-msgid "no levitator tool in the tab wheel!"
-msgstr "TABホイールにレビテートツールを追加してください！"
-
 msgid "Check hotkey error! Please check if hotkey settings are correct!"
 msgstr "ホットキーエラー！ホットキーの設定が正しいか確認してください！"
-
-msgid "Can not switch to levitator please ensure you have equipped echos!"
-msgstr "レビテートツールに切り替えられません。音骸を装備していることを確認してください！"
 
 msgid ""
 "(1-6) Important, Choose which level to farm, lower levels might not produce "
@@ -680,9 +674,6 @@ msgstr "マップ上のファストトラベルを自動でクリックします
 msgid "Character Config"
 msgstr "キャラクター設定"
 
-msgid "Check Levitator"
-msgstr ""
-
 msgid "Do not use Liberation in Open World to Save Time"
 msgstr ""
 
@@ -711,9 +702,6 @@ msgid "Hyvatia"
 msgstr "ハイヴェイシャ"
 
 msgid "Other"
-msgstr ""
-
-msgid "Toggle the levitator and verify if the character is floating"
 msgstr ""
 
 msgid "Use Liberation"
@@ -1180,9 +1168,6 @@ msgstr "ロココ 6凸（メインアタッカー）"
 #, python-brace-format
 msgid "could not find char {index} {info} {highest_confidence}"
 msgstr "キャラクターを認識できません: {index} {info} {highest_confidence}"
-
-msgid "can not open wheel"
-msgstr "ツールホイールを開けません"
 
 msgid "on_combat_check failed"
 msgstr "戦闘状態の確認に失敗しました"
@@ -3219,3 +3204,249 @@ msgstr ""
 
 msgid "HUD hidden during switch"
 msgstr "キャラ交代中のチーム非表示時間"
+
+msgid "Open-world Liberation"
+msgstr "フィールドで共鳴解放"
+
+msgid "Applies to the next open-world fight."
+msgstr "次のフィールド戦闘から適用されます。"
+
+msgid "Start with F"
+msgstr "F で戦闘開始"
+
+msgid "Switch to healer"
+msgstr "戦闘前後にヒーラーへ"
+
+msgid "Key overlay"
+msgstr "キー表示"
+
+msgid "Show the current combo over the game on the host PC."
+msgstr "ホスト PC のゲーム画面に現在のキー操作を重ねて表示します。"
+
+msgid "Detailed settings"
+msgstr "詳細設定"
+
+msgid "Current party"
+msgstr "現在の編成"
+
+msgid "Party workshop"
+msgstr "この編成の工房"
+
+msgid "Native"
+msgstr "標準"
+
+msgid "Endgame variant"
+msgstr "高難度用"
+
+msgid "Matrix"
+msgstr "終焉マトリクス"
+
+msgid "Whimpering Wastes"
+msgstr "冥歌海域"
+
+msgid "All 12 floors"
+msgstr "全3塔・12階層"
+
+msgid "Side towers 3–4 + Hazard Tower"
+msgstr "左右の塔 3～4 層・深境の塔"
+
+msgid "Side towers 4 + Hazard Tower"
+msgstr "左右の塔 4 層・深境の塔"
+
+msgid "Singularity Expansion"
+msgstr "特異点拡張"
+
+msgid "Stable Protocol"
+msgstr "安定プロトコル"
+
+msgid "Up to {count} teams"
+msgstr "最大 {count} チーム"
+
+msgid "Floor {level}"
+msgstr "第 {level} 層"
+
+msgid "Endless"
+msgstr "無限"
+
+msgid "Manage teams"
+msgstr "チーム管理"
+
+msgid "All sources"
+msgstr "すべての配布元"
+
+msgid "Retry"
+msgstr "再試行"
+
+msgid "Loading…"
+msgstr "読み込み中…"
+
+msgid "Unavailable"
+msgstr "利用不可"
+
+msgid "Cached {time}"
+msgstr "キャッシュ {time}"
+
+msgid "{count} packages"
+msgstr "{count} 件"
+
+msgid "{groups} versions · {packages} packages"
+msgstr "{groups} バージョン · {packages} 件"
+
+msgid "No packages available."
+msgstr "公開コードはありません。"
+
+msgid "Back to results"
+msgstr "一覧に戻る"
+
+msgid "Save only"
+msgstr "保存のみ"
+
+msgid "Download and activate"
+msgstr "ダウンロードして有効化"
+
+msgid "Save all for this team ({count})"
+msgstr "この編成をすべて保存（{count}）"
+
+msgid "Pending activation"
+msgstr "未有効化"
+
+msgid "Saved"
+msgstr "保存済み"
+
+msgid "This version will be available in automatic endgame only after activation."
+msgstr "一度有効にすると高難度の自動攻略で使用できます。"
+
+msgid "Select a package to view details."
+msgstr "コードを選んで詳細を表示します。"
+
+msgid "Activate this saved version?"
+msgstr "この保存済みコードを有効にしますか？"
+
+msgid "{selected} of {total} enhanced versions enabled"
+msgstr "強化版を有効化済み {selected} / {total}"
+
+msgid "coco workshop address"
+msgstr "coco 工房の URL"
+
+msgid "Workshop Settings"
+msgstr "工房設定"
+
+msgid "Refresh primary workshop"
+msgstr "元の工房を更新"
+
+msgid "Automatic analysis ignores manual choices without deleting them."
+msgstr "全自動分析中は手動指定を使用せず、設定は保持します。"
+
+msgid "Team details"
+msgstr "編成の詳細"
+
+msgid "Suggested"
+msgstr "おすすめ"
+
+msgid "Playback"
+msgstr "再生"
+
+msgid "Recording (B)"
+msgstr "現在の記録（B）"
+
+msgid "Events only"
+msgstr "イベントのみ"
+
+msgid "Recording error"
+msgstr "記録エラー"
+
+msgid "No local recordings. Use recorder settings to enable automatic recording."
+msgstr "記録はありません。録画設定で自動記録を有効にできます。"
+
+msgid "Running"
+msgstr "実行中"
+
+msgid "Queued"
+msgstr "待機中"
+
+msgid "Resume"
+msgstr "再開"
+
+msgid "Stop"
+msgstr "停止"
+
+msgid "Start"
+msgstr "開始"
+
+msgid "Enable"
+msgstr "有効化"
+
+msgid "Disable"
+msgstr "無効化"
+
+msgid "Enabled"
+msgstr "有効"
+
+msgid "Disabled"
+msgstr "無効"
+
+msgid "In combat"
+msgstr "戦闘中"
+
+msgid "F-key hook failed"
+msgstr "F キーの監視に失敗"
+
+msgid "Key bar error"
+msgstr "キー表示エラー"
+
+msgid "Settings"
+msgstr "設定"
+
+msgid "Ready"
+msgstr "準備完了"
+
+msgid "Stamina"
+msgstr "スタミナ"
+
+msgid "Team Code"
+msgstr "チームコード"
+
+msgid "Live Dashboard"
+msgstr "リアルタイム表示"
+
+msgid "Daily Activity"
+msgstr "活躍度"
+
+msgid "Task Progress"
+msgstr "タスク進捗"
+
+msgid "Workshop archive does not match the index."
+msgstr "工房のデータが一覧と一致しません。"
+
+msgid "Activate this workshop version before using it in endgame."
+msgstr "自動攻略に使う前に工房のコードを有効にしてください。"
+
+msgid "Team code has changed. Refresh the team selection."
+msgstr "チームコードが変更されました。編成を更新してください。"
+
+msgid "Time"
+msgstr "時刻"
+
+msgid "Type"
+msgstr "種類"
+
+msgid "Resonance Chains"
+msgstr "共鳴チェーン"
+
+msgid "Active version"
+msgstr "使用中"
+
+msgid "Activate saved version"
+msgstr "保存済みの版を使う"
+
+msgid "Local changes"
+msgstr "ローカル変更あり"
+
+msgid "Not saved"
+msgstr "未保存"
+
+msgid "This package has local edits. Review the team code before replacing it."
+msgstr "このコードにはローカルの変更があります。上書き前にチームコードを確認してください。"
+
+msgid "Local copy"
+msgstr "ローカルのコピー"

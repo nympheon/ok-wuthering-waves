@@ -12,14 +12,8 @@ msgstr ""
 msgid "Fleurdelys"
 msgstr "芙露德莉斯"
 
-msgid "no levitator tool in the tab wheel!"
-msgstr "需要在TAB键轮盘中添加控物"
-
 msgid "Check hotkey error! Please check if hotkey settings are correct!"
 msgstr "自动游戏快捷键与软件设置中不一致! 请检查是否正确设置快捷键!"
-
-msgid "Can not switch to levitator please ensure you have equipped echos!"
-msgstr "无法切换工具栏到控物, 请确保已经装备主声骸, 并工具栏切换为控物!"
 
 msgid ""
 "(1-6) Important, Choose which level to farm, lower levels might not produce "
@@ -708,12 +702,6 @@ msgstr "快速旅行"
 msgid "Auto Click Fast Travel in Map"
 msgstr "地图中自动点击快速旅行"
 
-msgid "Check Levitator"
-msgstr "检查探索工具是否为控物"
-
-msgid "Toggle the levitator and verify if the character is floating"
-msgstr "在秘境中自动战斗时切换控物以判断角色是否处于空中"
-
 msgid "Target enemy failed, please disable Nvidia/AMD Filter or Sharpening!"
 msgstr "选择目标失败!请关闭显卡滤镜和锐化!"
 
@@ -731,9 +719,6 @@ msgstr "跳跃键"
 
 msgid "Dodge Key"
 msgstr "闪避键"
-
-msgid "Wheel Key"
-msgstr "轮盘键"
 
 msgid "Farm Nightmare Nest for Daily Echo"
 msgstr "使用梦魇巢穴获取日常声骸"
@@ -1232,9 +1217,6 @@ msgstr "洛可可6链（主输出）"
 #, python-brace-format
 msgid "could not find char {index} {info} {highest_confidence}"
 msgstr "无法识别角色 {index} {info} {highest_confidence}"
-
-msgid "can not open wheel"
-msgstr "无法打开工具轮盘"
 
 msgid "on_combat_check failed"
 msgstr "战斗状态检查失败"
@@ -3390,3 +3372,198 @@ msgstr "各项耗时可能重叠，请勿相加。“切人确认”扣除队伍
 
 msgid "HUD hidden during switch"
 msgstr "切人期间队伍界面隐藏时长"
+
+msgid "Open-world Liberation"
+msgstr "大世界共鸣解放"
+
+msgid "Applies to the next open-world fight."
+msgstr "下次大世界战斗生效。"
+
+msgid "Start with F"
+msgstr "按 F 开战"
+
+msgid "Switch to healer"
+msgstr "战斗前后切治疗"
+
+msgid "Key overlay"
+msgstr "悬浮按键框"
+
+msgid "Show the current combo over the game on the host PC."
+msgstr "在宿主机原生 PC 游戏画面上显示当前按键序列。"
+
+msgid "Detailed settings"
+msgstr "详细设置"
+
+msgid "Current party"
+msgstr "当前队伍"
+
+msgid "Party workshop"
+msgstr "本队工坊"
+
+msgid "Native"
+msgstr "原生"
+
+msgid "Endgame variant"
+msgstr "打本变体"
+
+msgid "Matrix"
+msgstr "终焉矩阵"
+
+msgid "Whimpering Wastes"
+msgstr "冥歌海墟"
+
+msgid "All 12 floors"
+msgstr "三座塔全部 12 层"
+
+msgid "Side towers 3–4 + Hazard Tower"
+msgstr "残响、回音第 3–4 层及深境之塔"
+
+msgid "Side towers 4 + Hazard Tower"
+msgstr "残响、回音第 4 层及深境之塔"
+
+msgid "Singularity Expansion"
+msgstr "奇点扩张"
+
+msgid "Stable Protocol"
+msgstr "稳态协议"
+
+msgid "Up to {count} teams"
+msgstr "最多 {count} 队"
+
+msgid "Floor {level}"
+msgstr "{level} 层"
+
+msgid "Endless"
+msgstr "无尽湍渊"
+
+msgid "Manage teams"
+msgstr "队伍管理"
+
+msgid "All sources"
+msgstr "全部来源"
+
+msgid "Retry"
+msgstr "重试"
+
+msgid "Loading…"
+msgstr "加载中…"
+
+msgid "Unavailable"
+msgstr "暂不可用"
+
+msgid "Cached {time}"
+msgstr "缓存于 {time}"
+
+msgid "{count} packages"
+msgstr "{count} 份代码"
+
+msgid "{groups} versions · {packages} packages"
+msgstr "{groups} 个版本组 · {packages} 份代码"
+
+msgid "No packages available."
+msgstr "工坊暂无代码。"
+
+msgid "Back to results"
+msgstr "返回列表"
+
+msgid "Save only"
+msgstr "仅存档"
+
+msgid "Download and activate"
+msgstr "下载并启用"
+
+msgid "Save all for this team ({count})"
+msgstr "本队全部存档（{count}）"
+
+msgid "Pending activation"
+msgstr "待启用"
+
+msgid "Saved"
+msgstr "已存档"
+
+msgid "This version will be available in automatic endgame only after activation."
+msgstr "首次启用后，这份代码才能参与自动打本。"
+
+msgid "Select a package to view details."
+msgstr "选择一份代码查看详情。"
+
+msgid "Activate this saved version?"
+msgstr "启用这份存档？"
+
+msgid "{selected} of {total} enhanced versions enabled"
+msgstr "已启用 {selected} / {total} 个加固版角色"
+
+msgid "coco workshop address"
+msgstr "coco 工坊地址"
+
+msgid "Refresh primary workshop"
+msgstr "刷新原工坊索引"
+
+msgid "Automatic analysis ignores manual choices without deleting them."
+msgstr "全自动分析会保留手选记录，本次配队不使用。"
+
+msgid "Team details"
+msgstr "队伍详情"
+
+msgid "Suggested"
+msgstr "推荐"
+
+msgid "Playback"
+msgstr "回放"
+
+msgid "Recording (B)"
+msgstr "当前记录（B）"
+
+msgid "Events only"
+msgstr "仅事件"
+
+msgid "Recording error"
+msgstr "录制出错"
+
+msgid "No local recordings. Use recorder settings to enable automatic recording."
+msgstr "暂无本地记录。可在录制设置中开启自动录制。"
+
+msgid "Queued"
+msgstr "排队中"
+
+msgid "Daily Activity"
+msgstr "日活跃度"
+
+msgid "Task Progress"
+msgstr "任务进度"
+
+msgid "Workshop archive does not match the index."
+msgstr "工坊代码包与索引不匹配。"
+
+msgid "Activate this workshop version before using it in endgame."
+msgstr "请先启用这份工坊代码，再用于自动打本。"
+
+msgid "Team code has changed. Refresh the team selection."
+msgstr "队伍代码已改变，请刷新配队。"
+
+msgid "Time"
+msgstr "时间"
+
+msgid "Type"
+msgstr "类型"
+
+msgid "Resonance Chains"
+msgstr "共鸣链"
+
+msgid "Active version"
+msgstr "当前生效"
+
+msgid "Activate saved version"
+msgstr "启用本地存档"
+
+msgid "Local changes"
+msgstr "本地已修改"
+
+msgid "Not saved"
+msgstr "未存档"
+
+msgid "This package has local edits. Review the team code before replacing it."
+msgstr "这份代码有本地修改，请先在队伍代码中检查。"
+
+msgid "Local copy"
+msgstr "本地副本"

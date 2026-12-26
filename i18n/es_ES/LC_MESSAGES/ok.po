@@ -12,18 +12,10 @@ msgstr ""
 msgid "Fleurdelys"
 msgstr "Fleurdelys"
 
-msgid "no levitator tool in the tab wheel!"
-msgstr "¡No hay herramienta levitadora en la rueda de pestañas!"
-
 msgid "Check hotkey error! Please check if hotkey settings are correct!"
 msgstr ""
 "¡Error de tecla de acceso rápido! ¡Por favor, comprueba si la configuración "
 "de las teclas de acceso rápido es correcta!"
-
-msgid "Can not switch to levitator please ensure you have equipped echos!"
-msgstr ""
-"¡No se puede cambiar al levitador, por favor asegúrate de haber equipado "
-"ecos!"
 
 msgid ""
 "(1-6) Important, Choose which level to farm, lower levels might not produce "
@@ -730,9 +722,6 @@ msgstr "Hace clic automáticamente en Viaje rápido en el mapa."
 msgid "Character Config"
 msgstr ""
 
-msgid "Check Levitator"
-msgstr ""
-
 msgid "Do not use Liberation in Open World to Save Time"
 msgstr ""
 
@@ -761,9 +750,6 @@ msgid "Hyvatia"
 msgstr ""
 
 msgid "Other"
-msgstr ""
-
-msgid "Toggle the levitator and verify if the character is floating"
 msgstr ""
 
 msgid "Use Liberation"
@@ -1117,9 +1103,6 @@ msgstr "Roccia C6 (DPS principal)"
 msgid "could not find char {index} {info} {highest_confidence}"
 msgstr ""
 "No se pudo reconocer el personaje: {index} {info} {highest_confidence}"
-
-msgid "can not open wheel"
-msgstr "No se puede abrir la rueda de herramientas"
 
 msgid "on_combat_check failed"
 msgstr "Error al comprobar el estado de combate"
@@ -3360,3 +3343,249 @@ msgstr ""
 
 msgid "HUD hidden during switch"
 msgstr "Tiempo con el HUD oculto durante el cambio"
+
+msgid "Open-world Liberation"
+msgstr "Liberación en campo"
+
+msgid "Applies to the next open-world fight."
+msgstr "Se aplica al próximo combate en el mundo abierto."
+
+msgid "Start with F"
+msgstr "Iniciar con F"
+
+msgid "Switch to healer"
+msgstr "Cambiar a sanador"
+
+msgid "Key overlay"
+msgstr "Teclas en pantalla"
+
+msgid "Show the current combo over the game on the host PC."
+msgstr "Muestra la secuencia de teclas sobre el juego del PC anfitrión."
+
+msgid "Detailed settings"
+msgstr "Detalles"
+
+msgid "Current party"
+msgstr "Equipo actual"
+
+msgid "Party workshop"
+msgstr "Taller del equipo"
+
+msgid "Native"
+msgstr "Nativo"
+
+msgid "Endgame variant"
+msgstr "Variante de desafío"
+
+msgid "Matrix"
+msgstr "Matriz"
+
+msgid "Whimpering Wastes"
+msgstr "Páramos susurrantes"
+
+msgid "All 12 floors"
+msgstr "Las 12 plantas"
+
+msgid "Side towers 3–4 + Hazard Tower"
+msgstr "Torres laterales 3–4 y torre central"
+
+msgid "Side towers 4 + Hazard Tower"
+msgstr "Torres laterales 4 y torre central"
+
+msgid "Singularity Expansion"
+msgstr "Expansión de singularidad"
+
+msgid "Stable Protocol"
+msgstr "Protocolo estable"
+
+msgid "Up to {count} teams"
+msgstr "Hasta {count} equipos"
+
+msgid "Floor {level}"
+msgstr "Planta {level}"
+
+msgid "Endless"
+msgstr "Infinito"
+
+msgid "Manage teams"
+msgstr "Gestionar equipos"
+
+msgid "All sources"
+msgstr "Todas las fuentes"
+
+msgid "Retry"
+msgstr "Reintentar"
+
+msgid "Loading…"
+msgstr "Cargando…"
+
+msgid "Unavailable"
+msgstr "No disponible"
+
+msgid "Cached {time}"
+msgstr "Caché {time}"
+
+msgid "{count} packages"
+msgstr "{count} paquetes"
+
+msgid "{groups} versions · {packages} packages"
+msgstr "{groups} versiones · {packages} paquetes"
+
+msgid "No packages available."
+msgstr "No hay paquetes disponibles."
+
+msgid "Back to results"
+msgstr "Volver a la lista"
+
+msgid "Save only"
+msgstr "Solo guardar"
+
+msgid "Download and activate"
+msgstr "Descargar y activar"
+
+msgid "Save all for this team ({count})"
+msgstr "Guardar todo el equipo ({count})"
+
+msgid "Pending activation"
+msgstr "Sin activar"
+
+msgid "Saved"
+msgstr "Guardado"
+
+msgid "This version will be available in automatic endgame only after activation."
+msgstr "Este código solo estará disponible en desafíos automáticos tras activarlo."
+
+msgid "Select a package to view details."
+msgstr "Selecciona un paquete para ver los detalles."
+
+msgid "Activate this saved version?"
+msgstr "¿Activar esta versión guardada?"
+
+msgid "{selected} of {total} enhanced versions enabled"
+msgstr "Versiones mejoradas activas {selected} / {total}"
+
+msgid "coco workshop address"
+msgstr "Dirección del taller coco"
+
+msgid "Workshop Settings"
+msgstr "Ajustes del taller"
+
+msgid "Refresh primary workshop"
+msgstr "Actualizar taller principal"
+
+msgid "Automatic analysis ignores manual choices without deleting them."
+msgstr "El análisis automático omite las selecciones manuales y las conserva."
+
+msgid "Team details"
+msgstr "Detalles del equipo"
+
+msgid "Suggested"
+msgstr "Sugerencia"
+
+msgid "Playback"
+msgstr "Reproducción"
+
+msgid "Recording (B)"
+msgstr "Partida actual (B)"
+
+msgid "Events only"
+msgstr "Solo eventos"
+
+msgid "Recording error"
+msgstr "Error de grabación"
+
+msgid "No local recordings. Use recorder settings to enable automatic recording."
+msgstr "Aún no hay grabaciones. Activa la grabación automática en los ajustes."
+
+msgid "Running"
+msgstr "En curso"
+
+msgid "Queued"
+msgstr "En cola"
+
+msgid "Resume"
+msgstr "Reanudar"
+
+msgid "Stop"
+msgstr "Detener"
+
+msgid "Start"
+msgstr "Iniciar"
+
+msgid "Enable"
+msgstr "Activar"
+
+msgid "Disable"
+msgstr "Desactivar"
+
+msgid "Enabled"
+msgstr "Activo"
+
+msgid "Disabled"
+msgstr "Inactivo"
+
+msgid "In combat"
+msgstr "En combate"
+
+msgid "F-key hook failed"
+msgstr "No se pudo detectar F"
+
+msgid "Key bar error"
+msgstr "Error de teclas en pantalla"
+
+msgid "Settings"
+msgstr "Ajustes"
+
+msgid "Ready"
+msgstr "Listo"
+
+msgid "Stamina"
+msgstr "Energía"
+
+msgid "Team Code"
+msgstr "Código del equipo"
+
+msgid "Live Dashboard"
+msgstr "Panel en vivo"
+
+msgid "Daily Activity"
+msgstr "Actividad diaria"
+
+msgid "Task Progress"
+msgstr "Progreso"
+
+msgid "Workshop archive does not match the index."
+msgstr "El paquete no coincide con el índice."
+
+msgid "Activate this workshop version before using it in endgame."
+msgstr "Activa esta versión antes de usarla en desafíos."
+
+msgid "Team code has changed. Refresh the team selection."
+msgstr "El código cambió. Actualiza la selección de equipo."
+
+msgid "Time"
+msgstr "Tiempo"
+
+msgid "Type"
+msgstr "Tipo"
+
+msgid "Resonance Chains"
+msgstr "Cadenas de resonancia"
+
+msgid "Active version"
+msgstr "Versión activa"
+
+msgid "Activate saved version"
+msgstr "Activar versión local"
+
+msgid "Local changes"
+msgstr "Cambios locales"
+
+msgid "Not saved"
+msgstr "Sin guardar"
+
+msgid "This package has local edits. Review the team code before replacing it."
+msgstr "Hay cambios locales. Revisa el código del equipo antes de sustituirlo."
+
+msgid "Local copy"
+msgstr "Copia local"

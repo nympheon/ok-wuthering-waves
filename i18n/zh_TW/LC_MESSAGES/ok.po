@@ -12,14 +12,8 @@ msgstr ""
 msgid "Fleurdelys"
 msgstr "芙露德莉斯"
 
-msgid "no levitator tool in the tab wheel!"
-msgstr "需要在TAB鍵輪盤中新增控物"
-
 msgid "Check hotkey error! Please check if hotkey settings are correct!"
 msgstr "自動遊戲快捷鍵與軟體設定不一致！請檢查快捷鍵設定是否正確！"
-
-msgid "Can not switch to levitator please ensure you have equipped echos!"
-msgstr "無法切換工具欄至控物，請確保已裝備主聲骸，並將工具欄切換為控物！"
 
 msgid ""
 "(1-6) Important, Choose which level to farm, lower levels might not produce "
@@ -708,14 +702,8 @@ msgstr "地圖中自動點擊快速旅行"
 msgid "Target enemy failed, please disable Nvidia/AMD Filter or Sharpening!"
 msgstr "選擇目標失敗!請關閉顯示卡濾鏡和銳化!"
 
-msgid "Check Levitator"
-msgstr "檢查探索工具是否為控物"
-
 msgid "Fast Travel"
 msgstr "快速旅行"
-
-msgid "Toggle the levitator and verify if the character is floating"
-msgstr "在秘境中自動戰鬥時切換控物以判斷角色是否處於空中"
 
 msgid "Daily"
 msgstr "周常日常"
@@ -731,9 +719,6 @@ msgstr "跳躍鍵"
 
 msgid "Dodge Key"
 msgstr "閃避鍵"
-
-msgid "Wheel Key"
-msgstr "輪盤鍵"
 
 msgid "Farm Nightmare Nest for Daily Echo"
 msgstr "使用夢魘巢穴獲取日常聲骸"
@@ -1310,9 +1295,6 @@ msgstr "洛可可6鏈（主輸出）"
 #, python-brace-format
 msgid "could not find char {index} {info} {highest_confidence}"
 msgstr "無法識別角色 {index} {info} {highest_confidence}"
-
-msgid "can not open wheel"
-msgstr "無法開啟工具輪盤"
 
 msgid "on_combat_check failed"
 msgstr "戰鬥狀態檢查失敗"
@@ -3428,3 +3410,204 @@ msgstr "各項耗時可能重疊，請勿相加。「切人確認」扣除隊伍
 
 msgid "HUD hidden during switch"
 msgstr "切人期間隊伍介面隱藏時間"
+
+msgid "Open-world Liberation"
+msgstr "大世界共鳴解放"
+
+msgid "Applies to the next open-world fight."
+msgstr "下次大世界戰鬥生效。"
+
+msgid "Start with F"
+msgstr "按 F 開戰"
+
+msgid "Switch to healer"
+msgstr "戰鬥前後切治療"
+
+msgid "Key overlay"
+msgstr "懸浮按鍵框"
+
+msgid "Show the current combo over the game on the host PC."
+msgstr "在主機原生 PC 遊戲畫面上顯示目前按鍵序列。"
+
+msgid "Detailed settings"
+msgstr "詳細設定"
+
+msgid "Current party"
+msgstr "目前隊伍"
+
+msgid "Party workshop"
+msgstr "本隊工坊"
+
+msgid "Native"
+msgstr "原生"
+
+msgid "Endgame variant"
+msgstr "副本版本"
+
+msgid "Matrix"
+msgstr "終焉矩陣"
+
+msgid "Whimpering Wastes"
+msgstr "冥歌海墟"
+
+msgid "All 12 floors"
+msgstr "三座塔全部 12 層"
+
+msgid "Side towers 3–4 + Hazard Tower"
+msgstr "殘響、回音第 3–4 層及深境之塔"
+
+msgid "Side towers 4 + Hazard Tower"
+msgstr "殘響、回音第 4 層及深境之塔"
+
+msgid "Singularity Expansion"
+msgstr "奇點擴張"
+
+msgid "Stable Protocol"
+msgstr "穩態協議"
+
+msgid "Up to {count} teams"
+msgstr "最多 {count} 隊"
+
+msgid "Floor {level}"
+msgstr "{level} 層"
+
+msgid "Endless"
+msgstr "無盡湍淵"
+
+msgid "Manage teams"
+msgstr "隊伍管理"
+
+msgid "All sources"
+msgstr "全部來源"
+
+msgid "Retry"
+msgstr "重試"
+
+msgid "Loading…"
+msgstr "載入中…"
+
+msgid "Unavailable"
+msgstr "暫時無法使用"
+
+msgid "Cached {time}"
+msgstr "快取於 {time}"
+
+msgid "{count} packages"
+msgstr "{count} 份程式碼"
+
+msgid "{groups} versions · {packages} packages"
+msgstr "{groups} 個版本組 · {packages} 份程式碼"
+
+msgid "No packages available."
+msgstr "工坊暫無程式碼。"
+
+msgid "Back to results"
+msgstr "返回清單"
+
+msgid "Save only"
+msgstr "僅存檔"
+
+msgid "Download and activate"
+msgstr "下載並啟用"
+
+msgid "Save all for this team ({count})"
+msgstr "本隊全部存檔（{count}）"
+
+msgid "Pending activation"
+msgstr "待啟用"
+
+msgid "Saved"
+msgstr "已存檔"
+
+msgid "This version will be available in automatic endgame only after activation."
+msgstr "首次啟用後，這份程式碼才能用於自動副本。"
+
+msgid "Select a package to view details."
+msgstr "選擇一份程式碼查看詳情。"
+
+msgid "Activate this saved version?"
+msgstr "啟用這份存檔？"
+
+msgid "{selected} of {total} enhanced versions enabled"
+msgstr "已啟用 {selected} / {total} 個加固版角色"
+
+msgid "coco workshop address"
+msgstr "coco 工坊網址"
+
+msgid "Refresh primary workshop"
+msgstr "重新整理原工坊索引"
+
+msgid "Automatic analysis ignores manual choices without deleting them."
+msgstr "全自動分析會保留手選紀錄，本次配隊不使用。"
+
+msgid "Team details"
+msgstr "隊伍詳情"
+
+msgid "Suggested"
+msgstr "推薦"
+
+msgid "Playback"
+msgstr "回放"
+
+msgid "Recording (B)"
+msgstr "目前紀錄（B）"
+
+msgid "Events only"
+msgstr "僅事件"
+
+msgid "Recording error"
+msgstr "錄製出錯"
+
+msgid "No local recordings. Use recorder settings to enable automatic recording."
+msgstr "暫無本機紀錄。可在錄製設定中開啟自動錄製。"
+
+msgid "Queued"
+msgstr "排隊中"
+
+msgid "F-key hook failed"
+msgstr "F 鍵監聽失敗"
+
+msgid "Key bar error"
+msgstr "懸浮按鍵框異常"
+
+msgid "Daily Activity"
+msgstr "每日活躍度"
+
+msgid "Task Progress"
+msgstr "任務進度"
+
+msgid "Workshop archive does not match the index."
+msgstr "工坊程式碼包與索引不符。"
+
+msgid "Activate this workshop version before using it in endgame."
+msgstr "請先啟用這份工坊程式碼，再用於自動副本。"
+
+msgid "Team code has changed. Refresh the team selection."
+msgstr "隊伍程式碼已變更，請重新整理配隊。"
+
+msgid "Time"
+msgstr "時間"
+
+msgid "Type"
+msgstr "類型"
+
+msgid "Resonance Chains"
+msgstr "共鳴鏈"
+
+msgid "Active version"
+msgstr "目前生效"
+
+msgid "Activate saved version"
+msgstr "啟用本機存檔"
+
+msgid "Local changes"
+msgstr "本機已修改"
+
+msgid "Not saved"
+msgstr "未存檔"
+
+msgid "This package has local edits. Review the team code before replacing it."
+msgstr "這份程式碼有本機修改，請先在隊伍程式碼中檢查。"
+
+msgid "Local copy"
+msgstr "本機副本"

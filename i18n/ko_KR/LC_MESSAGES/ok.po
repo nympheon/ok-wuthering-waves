@@ -12,14 +12,8 @@ msgstr ""
 msgid "Fleurdelys"
 msgstr "플뢰르 드 리스"
 
-msgid "no levitator tool in the tab wheel!"
-msgstr "TAB 휠에 레비테이터 도구가 없습니다!"
-
 msgid "Check hotkey error! Please check if hotkey settings are correct!"
 msgstr "단축키 오류! 단축키 설정이 올바른지 확인해주세요!"
-
-msgid "Can not switch to levitator please ensure you have equipped echos!"
-msgstr "레비테이터로 전환할 수 없습니다. 에코를 장착했는지 확인하세요!"
 
 msgid ""
 "(1-6) Important, Choose which level to farm, lower levels might not produce "
@@ -680,9 +674,6 @@ msgstr "지도에서 빠른 이동 자동 클릭"
 msgid "Character Config"
 msgstr "캐릭터 설정"
 
-msgid "Check Levitator"
-msgstr "레비테이터 확인"
-
 msgid "Do not use Liberation in Open World to Save Time"
 msgstr "시간 절약을 위해 오픈 월드에서는 공명 해방 사용 안 함"
 
@@ -712,9 +703,6 @@ msgstr "하이와티아"
 
 msgid "Other"
 msgstr "기타"
-
-msgid "Toggle the levitator and verify if the character is floating"
-msgstr "레비테이터를 전환해 캐릭터가 떠 있는지 확인합니다"
 
 msgid "Use Liberation"
 msgstr "공명 해방 사용"
@@ -1184,9 +1172,6 @@ msgstr "로코코 6돌 (메인 딜러)"
 #, python-brace-format
 msgid "could not find char {index} {info} {highest_confidence}"
 msgstr "캐릭터 인식 실패: {index} {info} {highest_confidence}"
-
-msgid "can not open wheel"
-msgstr "도구 휠을 열 수 없습니다"
 
 msgid "on_combat_check failed"
 msgstr "전투 상태 확인 실패"
@@ -3226,3 +3211,249 @@ msgstr ""
 
 msgid "HUD hidden during switch"
 msgstr "캐릭터 교대 중 파티 UI 숨김 시간"
+
+msgid "Open-world Liberation"
+msgstr "필드 공명 해방"
+
+msgid "Applies to the next open-world fight."
+msgstr "다음 필드 전투부터 적용됩니다."
+
+msgid "Start with F"
+msgstr "F로 전투 시작"
+
+msgid "Switch to healer"
+msgstr "전투 전후 힐러로 교체"
+
+msgid "Key overlay"
+msgstr "키 오버레이"
+
+msgid "Show the current combo over the game on the host PC."
+msgstr "호스트 PC의 게임 화면에 현재 키 입력 순서를 표시합니다."
+
+msgid "Detailed settings"
+msgstr "상세 설정"
+
+msgid "Current party"
+msgstr "현재 파티"
+
+msgid "Party workshop"
+msgstr "파티 워크숍"
+
+msgid "Native"
+msgstr "기본"
+
+msgid "Endgame variant"
+msgstr "도전용 버전"
+
+msgid "Matrix"
+msgstr "종말의 매트릭스"
+
+msgid "Whimpering Wastes"
+msgstr "홀로그램 해역"
+
+msgid "All 12 floors"
+msgstr "세 탑 12층 전체"
+
+msgid "Side towers 3–4 + Hazard Tower"
+msgstr "양쪽 탑 3~4층 및 심경의 탑"
+
+msgid "Side towers 4 + Hazard Tower"
+msgstr "양쪽 탑 4층 및 심경의 탑"
+
+msgid "Singularity Expansion"
+msgstr "특이점 확장"
+
+msgid "Stable Protocol"
+msgstr "안정 프로토콜"
+
+msgid "Up to {count} teams"
+msgstr "최대 {count}팀"
+
+msgid "Floor {level}"
+msgstr "{level}층"
+
+msgid "Endless"
+msgstr "무한"
+
+msgid "Manage teams"
+msgstr "파티 관리"
+
+msgid "All sources"
+msgstr "모든 출처"
+
+msgid "Retry"
+msgstr "다시 시도"
+
+msgid "Loading…"
+msgstr "불러오는 중…"
+
+msgid "Unavailable"
+msgstr "사용 불가"
+
+msgid "Cached {time}"
+msgstr "캐시 {time}"
+
+msgid "{count} packages"
+msgstr "코드 {count}개"
+
+msgid "{groups} versions · {packages} packages"
+msgstr "버전 그룹 {groups}개 · 코드 {packages}개"
+
+msgid "No packages available."
+msgstr "등록된 코드가 없습니다."
+
+msgid "Back to results"
+msgstr "목록으로 돌아가기"
+
+msgid "Save only"
+msgstr "저장만"
+
+msgid "Download and activate"
+msgstr "다운로드 후 활성화"
+
+msgid "Save all for this team ({count})"
+msgstr "이 파티 모두 저장 ({count})"
+
+msgid "Pending activation"
+msgstr "활성화 대기"
+
+msgid "Saved"
+msgstr "저장됨"
+
+msgid "This version will be available in automatic endgame only after activation."
+msgstr "처음 활성화한 뒤에만 자동 도전에서 사용할 수 있습니다."
+
+msgid "Select a package to view details."
+msgstr "코드를 선택하면 세부 정보가 표시됩니다."
+
+msgid "Activate this saved version?"
+msgstr "저장한 이 버전을 활성화할까요?"
+
+msgid "{selected} of {total} enhanced versions enabled"
+msgstr "강화 버전 사용 중 {selected} / {total}"
+
+msgid "coco workshop address"
+msgstr "coco 워크숍 주소"
+
+msgid "Workshop Settings"
+msgstr "워크숍 설정"
+
+msgid "Refresh primary workshop"
+msgstr "기본 워크숍 새로고침"
+
+msgid "Automatic analysis ignores manual choices without deleting them."
+msgstr "자동 분석 중에는 수동 선택을 사용하지 않고 그대로 보관합니다."
+
+msgid "Team details"
+msgstr "파티 상세"
+
+msgid "Suggested"
+msgstr "추천"
+
+msgid "Playback"
+msgstr "재생"
+
+msgid "Recording (B)"
+msgstr "현재 기록 (B)"
+
+msgid "Events only"
+msgstr "이벤트만"
+
+msgid "Recording error"
+msgstr "녹화 오류"
+
+msgid "No local recordings. Use recorder settings to enable automatic recording."
+msgstr "저장된 기록이 없습니다. 녹화 설정에서 자동 녹화를 켜세요."
+
+msgid "Running"
+msgstr "실행 중"
+
+msgid "Queued"
+msgstr "대기 중"
+
+msgid "Resume"
+msgstr "재개"
+
+msgid "Stop"
+msgstr "중지"
+
+msgid "Start"
+msgstr "시작"
+
+msgid "Enable"
+msgstr "활성화"
+
+msgid "Disable"
+msgstr "비활성화"
+
+msgid "Enabled"
+msgstr "활성"
+
+msgid "Disabled"
+msgstr "비활성"
+
+msgid "In combat"
+msgstr "전투 중"
+
+msgid "F-key hook failed"
+msgstr "F 키 감지 실패"
+
+msgid "Key bar error"
+msgstr "키 오버레이 오류"
+
+msgid "Settings"
+msgstr "설정"
+
+msgid "Ready"
+msgstr "준비됨"
+
+msgid "Stamina"
+msgstr "스태미나"
+
+msgid "Team Code"
+msgstr "파티 코드"
+
+msgid "Live Dashboard"
+msgstr "실시간 패널"
+
+msgid "Daily Activity"
+msgstr "일일 활동도"
+
+msgid "Task Progress"
+msgstr "작업 진행도"
+
+msgid "Workshop archive does not match the index."
+msgstr "워크숍 코드가 목록과 일치하지 않습니다."
+
+msgid "Activate this workshop version before using it in endgame."
+msgstr "자동 도전에 사용하려면 워크숍 버전을 먼저 활성화하세요."
+
+msgid "Team code has changed. Refresh the team selection."
+msgstr "파티 코드가 변경되었습니다. 파티 목록을 새로 고치세요."
+
+msgid "Time"
+msgstr "시간"
+
+msgid "Type"
+msgstr "유형"
+
+msgid "Resonance Chains"
+msgstr "공명 체인"
+
+msgid "Active version"
+msgstr "현재 사용 중"
+
+msgid "Activate saved version"
+msgstr "저장된 버전 활성화"
+
+msgid "Local changes"
+msgstr "로컬 수정됨"
+
+msgid "Not saved"
+msgstr "저장되지 않음"
+
+msgid "This package has local edits. Review the team code before replacing it."
+msgstr "이 코드에 로컬 수정 사항이 있습니다. 교체하기 전에 파티 코드를 확인하세요."
+
+msgid "Local copy"
+msgstr "로컬 사본"
