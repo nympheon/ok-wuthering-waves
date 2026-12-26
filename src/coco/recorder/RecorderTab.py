@@ -22,6 +22,7 @@ from ok.ui.qt.kit.labels import Label
 from ok.ui.qt.kit.tabs import TabStrip
 from ok.ui.qt.kit.theme import theme
 from ok.ui.qt.widget.CustomTab import CustomTab
+from src.coco.gui.compact import compact_card, compact_page, flow_row
 
 from .diagnostics import analyze_run, comparison_rows, diagnostic_text, team_names, timing_environment, timing_rows
 from .hooks import recorder_for
@@ -146,11 +147,12 @@ class AxisTimeline(QWidget):
         width = max(1, self.width() - margin - 3)
         step = self.height() / len(LANES)
         duration = max(self.duration, 0.001)
-        palette = self.palette()
+        lane = theme.color('surface_alt')
+        text = theme.color('text_secondary')
         for row, (kind, label) in enumerate(LANES):
             y = row * step
-            painter.fillRect(QRectF(margin, y + 1, width, step - 2), palette.alternateBase())
-            painter.setPen(palette.text().color())
+            painter.fillRect(QRectF(margin, y + 1, width, step - 2), lane)
+            painter.setPen(text)
             painter.drawText(QRectF(0, y, margin - 6, step), Qt.AlignmentFlag.AlignVCenter, tr(label))
             events = self.events.get(kind, ())
             if kind == 'field':
@@ -174,7 +176,7 @@ class AxisTimeline(QWidget):
                     painter.drawLine(x, round(y + 4), x, round(y + step - 4))
         if self.duration:
             x = int(margin + width * self.cursor / duration)
-            painter.setPen(QPen(palette.highlight().color(), 2))
+            painter.setPen(QPen(theme.color('accent'), 2))
             painter.drawLine(x, 0, x, self.height())
 
     def mousePressEvent(self, event):
@@ -194,7 +196,7 @@ class AxisTimeline(QWidget):
 class FrameView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumSize(430, 238)
+        self.setMinimumSize(245, 190)
         self.image = QImage()
         self.mark = None
         self.zoom = 1.0
@@ -238,7 +240,8 @@ class FrameView(QWidget):
         painter.fillRect(self.rect(), QColor('#181d26'))
         if self.image.isNull():
             painter.setPen(QColor('#cfdae7'))
-            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.message)
+            painter.drawText(self.rect().adjusted(8, 8, -8, -8),
+                             Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self.message)
             return
         size = self._display_size()
         x = (self.width() - size.width()) / 2 + self.offset.x()
@@ -311,6 +314,7 @@ class AxisRecorderTab(CustomTab):
 
     def __init__(self):
         super().__init__()
+        compact_page(self)
         self.root = run_directory()
         self.folder = None
         self.file_stamp = None
@@ -339,42 +343,63 @@ class AxisRecorderTab(CustomTab):
         self._reader = _FrameReader()
         self._reader.decoded.connect(self._on_frame_decoded, Qt.ConnectionType.QueuedConnection)
 
+        summary = QVBoxLayout()
+        summary.setContentsMargins(0, 0, 0, 0)
+        summary.setSpacing(8)
         controls = QHBoxLayout()
+        controls.setSpacing(8)
+        controls.addWidget(Label(self.tr('Recording (B)'), 'strong'))
         self.run_picker = ComboBox(parent=self)
+        self.run_picker.setAccessibleName(self.tr('Recording (B)'))
+        self.run_picker.setMinimumContentsLength(12)
+        self.run_picker.setSizeAdjustPolicy(ComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.run_picker.currentIndexChanged.connect(self._load)
         controls.addWidget(self.run_picker, 1)
-        refresh = Button(self.tr('Refresh'), 'refresh')
-        refresh.clicked.connect(self.refresh)
-        controls.addWidget(refresh)
-        self.delete_button = Button(self.tr('Delete'), 'trash', variant='danger')
-        self.delete_button.clicked.connect(self._delete_current)
-        controls.addWidget(self.delete_button)
-        folder = Button(self.tr('Local folder'), 'folder')
-        folder.clicked.connect(self._open_folder)
-        controls.addWidget(folder)
-        settings = Button(self.tr('Recorder settings'), 'gear')
-        settings.clicked.connect(self._settings)
-        controls.addWidget(settings)
-        self.addLayout(controls)
-        self.status = Label('', 'secondary', word_wrap=True)
+        for title, icon, action in (('Refresh', 'refresh', self.refresh), ('Local folder', 'folder', self._open_folder),
+                                    ('Recorder settings', 'gear', self._settings), ('Delete', 'trash', self._delete_current)):
+            button = Button('', icon, variant='subtle')
+            button.setAccessibleName(self.tr(title))
+            button.setToolTip(self.tr(title))
+            button.clicked.connect(action)
+            controls.addWidget(button)
+            if icon == 'trash':
+                self.delete_button = button
+        summary.addLayout(controls)
+        self.status = Label('', 'body', word_wrap=True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
-        self.add_widget(self.status)
+        summary.addWidget(self.status)
         self.diagnostics_label = Label('', 'caption', word_wrap=True)
         self.diagnostics_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.diagnostics_label.hide()
-        self.add_widget(self.diagnostics_label)
+        self.diagnostics_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.diagnostics_toggle = Button('', 'chevron-down', size='small', variant='subtle')
+        self.diagnostics_toggle.setAccessibleName(self.tr('Slowest switches'))
+        self.diagnostics_toggle.setToolTip(self.tr('Slowest switches'))
+        self.diagnostics_toggle.setCheckable(True)
+        self.diagnostics_toggle.toggled.connect(self._update_diagnostics)
+        diagnostic_row = QHBoxLayout()
+        diagnostic_row.addWidget(self.diagnostics_label, 1)
+        diagnostic_row.addWidget(self.diagnostics_toggle)
+        summary.addLayout(diagnostic_row)
+        compact_card(self, '', summary)
 
-        frame_row = QHBoxLayout()
+        self.playback_panel = QWidget(self)
+        viewer = QVBoxLayout(self.playback_panel)
+        viewer.setContentsMargins(0, 0, 0, 0)
+        viewer.setSpacing(8)
+        self.viewer = viewer
+        self.frame_row = QHBoxLayout()
         self.frame_view = FrameView(self)
-        frame_row.addWidget(self.frame_view, 3)
-        sidebar = QVBoxLayout()
+        self.frame_row.addWidget(self.frame_view, 3)
+        self.sidebar = QWidget(self)
+        sidebar = QVBoxLayout(self.sidebar)
+        sidebar.setContentsMargins(0, 0, 0, 0)
+        self.sidebar.hide()
         self.zoom = ComboBox(parent=self)
         self.zoom.setAccessibleName(self.tr('Image zoom'))
         self.zoom.addItem(self.tr('Fit to view'), 1.0)
         for value in (1.5, 2.0, 3.0):
             self.zoom.addItem(f'{value:g}×', value)
         self.zoom.currentIndexChanged.connect(lambda _index: self.frame_view.set_zoom(self.zoom.currentData()))
-        sidebar.addWidget(self.zoom, 0, Qt.AlignmentFlag.AlignLeft)
         self.details = Label('', 'secondary', word_wrap=True)
         self.details.setTextFormat(Qt.TextFormat.PlainText)
         self.details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -383,28 +408,27 @@ class AxisRecorderTab(CustomTab):
         self.crop.setAlignment(Qt.AlignmentFlag.AlignCenter)
         sidebar.addWidget(self.crop)
         sidebar.addStretch()
-        frame_row.addLayout(sidebar, 2)
-        self.addLayout(frame_row)
+        viewer.addLayout(self.frame_row)
 
         self.timeline = AxisTimeline(self)
         self.timeline.seek_requested.connect(self._seek_from_user)
-        self.add_widget(self.timeline)
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(0, 0)
         self.slider.setAccessibleName(self.tr('Seek recording'))
         self.slider.valueChanged.connect(lambda value: self._seek_from_user(value / 1000))
-        self.add_widget(self.slider)
+        seek_bar = QHBoxLayout()
+        seek_bar.addWidget(self.slider, 1)
+        self.position_text = Label('', 'mono')
+        seek_bar.addWidget(self.position_text)
+        viewer.addLayout(seek_bar)
 
-        playback = QHBoxLayout()
         self.play = Button(self.tr('Play'), 'play', variant='primary')
         self.play.clicked.connect(self._play_pause)
-        playback.addWidget(self.play)
         self._navigation = []
         for label, direction, callback in (('Previous frame', -1, self._step_frame), ('Next frame', 1, self._step_frame),
                                             ('Previous event', -1, self._step_event), ('Next event', 1, self._step_event)):
             button = Button(self.tr(label))
             button.clicked.connect(lambda checked=False, step=direction, move=callback: move(step))
-            playback.addWidget(button)
             self._navigation.append(button)
         self.speed = ComboBox(parent=self)
         self.speed.setAccessibleName(self.tr('Playback speed'))
@@ -412,14 +436,12 @@ class AxisRecorderTab(CustomTab):
             self.speed.addItem(f'{value:g}×', value)
         self.speed.setCurrentIndex(2)
         self.speed.currentIndexChanged.connect(self._reset_play_clock)
-        playback.addWidget(self.speed)
-        playback.addStretch()
-        self.position_text = Label('', 'mono')
-        playback.addWidget(self.position_text)
-        self.addLayout(playback)
+        viewer.addLayout(flow_row(self.play, self.speed, *self._navigation, self.zoom))
+        viewer.addWidget(self.timeline)
+        viewer.addWidget(self.sidebar)
 
         self.page_tabs = TabStrip('underline')
-        self.page_tabs.add_tab('events', self.tr('Events'))
+        self.page_tabs.add_tab('events', self.tr('Playback'))
         self.page_tabs.add_tab('compare', self.tr('Compare recordings'))
         self.timing_tab = self.page_tabs.add_tab('timing', self.tr('Timing performance'))
         self.timing_tab.hide()
@@ -435,7 +457,7 @@ class AxisRecorderTab(CustomTab):
         self.addLayout(page_header)
 
         self.pages = QStackedWidget()
-        event_page = QWidget()
+        self.event_page = event_page = QWidget()
         event_layout = QVBoxLayout(event_page)
         event_layout.setContentsMargins(0, 4, 0, 0)
         self.event_filter = ComboBox(parent=event_page)
@@ -447,7 +469,7 @@ class AxisRecorderTab(CustomTab):
         event_layout.addWidget(self.event_filter, 0, Qt.AlignmentFlag.AlignLeft)
         self.model = EventModel(self)
         self.table = QTableView()
-        self.table.setMinimumHeight(220)
+        self.table.setMinimumHeight(165)
         self.table.setModel(self.model)
         self.table.verticalHeader().hide()
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -457,7 +479,8 @@ class AxisRecorderTab(CustomTab):
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.selectionModel().currentRowChanged.connect(self._event_row)
         event_layout.addWidget(self.table)
-        self.pages.addWidget(event_page)
+        self.pages.addWidget(self.playback_panel)
+        self._arrange_playback()
 
         compare_page = QWidget()
         compare_layout = QVBoxLayout(compare_page)
@@ -466,16 +489,17 @@ class AxisRecorderTab(CustomTab):
         compare_bar.addWidget(QLabel(self.tr('Baseline (A)')))
         self.baseline = ComboBox(parent=compare_page)
         self.baseline.setAccessibleName(self.tr('Baseline (A)'))
+        self.baseline.setSizeAdjustPolicy(ComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.baseline.setMinimumContentsLength(12)
         self.baseline.currentIndexChanged.connect(self._choose_baseline)
         compare_bar.addWidget(self.baseline, 1)
+        compare_layout.addLayout(compare_bar)
         refresh_compare = Button(self.tr('Refresh comparison'), 'refresh')
         refresh_compare.clicked.connect(self._refresh_comparison)
-        compare_bar.addWidget(refresh_compare)
         self.copy_compare = Button(self.tr('Copy comparison'))
         self.copy_compare.setEnabled(False)
         self.copy_compare.clicked.connect(lambda: QApplication.clipboard().setText(self.comparison_text))
-        compare_bar.addWidget(self.copy_compare)
-        compare_layout.addLayout(compare_bar)
+        compare_layout.addLayout(flow_row(refresh_compare, self.copy_compare))
         self.compare_hint = Label('', 'secondary', word_wrap=True)
         self.compare_hint.setTextFormat(Qt.TextFormat.PlainText)
         compare_layout.addWidget(self.compare_hint)
@@ -504,14 +528,16 @@ class AxisRecorderTab(CustomTab):
         self.pages.addWidget(self.timing_table)
         self.page_tabs.current_changed.connect(self._on_page_tab_changed)
         self.pages.currentChanged.connect(self._on_page_index_changed)
-        self.add_widget(self.pages)
+        self.add_widget(self.pages, stretch=1)
 
+        self.shortcuts = []
         for key, handler in ((Qt.Key.Key_Space, self._play_pause),
                              (Qt.Key.Key_Left, lambda: self._step_frame(-1)),
                              (Qt.Key.Key_Right, lambda: self._step_frame(1))):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(handler)
+            self.shortcuts.append(shortcut)
 
         self.player = QTimer(self)
         self.player.setInterval(33)
@@ -527,8 +553,35 @@ class AxisRecorderTab(CustomTab):
         else:
             self._update_comparison()
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._arrange_playback()
+
+    def _arrange_playback(self):
+        # Keep transport controls directly below the image at both widths.
+        width = self.viewport().width()
+        side_by_side = width >= max(740, self.fontMetrics().horizontalAdvance('M') * 62)
+        if side_by_side != getattr(self, '_side_by_side', None):
+            self._side_by_side = side_by_side
+            if side_by_side:
+                self.frame_row.addWidget(self.event_page, 2)
+            else:
+                self.viewer.addWidget(self.event_page)
+            self.frame_view.setMinimumHeight(206 if side_by_side else 190)
+
+    def _update_diagnostics(self):
+        lines = self.status.toolTip().splitlines()
+        expanded = self.diagnostics_toggle.isChecked()
+        self.diagnostics_toggle.setVisible(len(lines) > 2)
+        self.diagnostics_toggle.set_icon('chevron-up' if expanded else 'chevron-down')
+        concise = f'{lines[0]}  ·  {lines[-1]}' if len(lines) > 1 else ''.join(lines)
+        self.diagnostics_label.setText('\n'.join(lines) if expanded else concise)
+        self.diagnostics_label.setVisible(bool(lines))
+
     def _on_page_index_changed(self, index):
         key = self.page_tabs.keys()[index]
+        self._pause()
+        self._update_buttons()
         self.timing_summary.setVisible(key == 'timing' and bool(self.timing_summary.text()))
         if self.page_tabs.current_key() != key:
             self.page_tabs.set_current(key)
@@ -586,8 +639,8 @@ class AxisRecorderTab(CustomTab):
         if folder is None:
             if self.folder is not None:
                 self._reset()
-            self.status.setText(self.tr('No local recordings. Enable Combat Axis Recorder in Tasks to record a battle.'))
-            self.diagnostics_label.hide()
+            self.status.setText(self.tr('No local recordings. Use recorder settings to enable automatic recording.'))
+            self._update_diagnostics()
             if list_changed:
                 self._fill_baselines()
             self._update_buttons()
@@ -618,8 +671,7 @@ class AxisRecorderTab(CustomTab):
         self._show_timing(self.report.timing)
         diag = diagnostic_text(self.report, self.tr)
         self.status.setToolTip(diag)
-        self.diagnostics_label.setText('  ·  '.join(line.strip() for line in diag.splitlines() if line.strip()))
-        self.diagnostics_label.setVisible(bool(diag.strip()))
+        self._update_diagnostics()
         self.media = ReplayMedia(folder, events, end is not None)
         self.events = [event for event in events if event.get('kind') in KINDS]
         self.team = {slot: self.tr(name) for slot, name in self.report.names.items()}
@@ -633,6 +685,10 @@ class AxisRecorderTab(CustomTab):
             self.events.sort(key=lambda event: event['t'])
         if end and (dropped := end.get('dropped_frames')):
             caption.append(self.tr('{count} dropped frames').format(count=dropped))
+        if self.media.pending:
+            caption.append(self.tr('Video will be available after recording ends'))
+        elif not self.media.frames:
+            caption.append(self.tr('Events only'))
         self.status.setText('  ·  '.join(item for item in caption if item))
         self.timeline.set_data(self.duration, self.team, self.events)
         self.slider.blockSignals(True)
@@ -659,7 +715,7 @@ class AxisRecorderTab(CustomTab):
         self.folder = None
         self.report = self.baseline_override = self.comparison_stamp = None
         self.status.setToolTip('')
-        self.diagnostics_label.hide()
+        self._update_diagnostics()
         if not switching:
             self._show_timing({})
         self.events, self.team = [], {}
@@ -769,10 +825,18 @@ class AxisRecorderTab(CustomTab):
         self.model.set_data([event for event in self.events if kind is None or kind == event['kind']], self.team)
 
     def _update_buttons(self):
-        self.play.setEnabled(self.duration > 0)
+        playback = self.folder is not None and self.pages.currentIndex() == 0
+        self.pages.setVisible(self.folder is not None)
+        self.page_tabs.setVisible(self.folder is not None)
+        self.play.setEnabled(playback and self.duration > 0)
         self.delete_button.setEnabled(self.folder is not None)
+        frames = bool(self.media and self.media.frames)
+        self.frame_view.setVisible(frames)
+        self.zoom.setVisible(frames)
+        for shortcut in self.shortcuts:
+            shortcut.setEnabled(playback)
         for button in self._navigation[:2]:
-            button.setEnabled(bool(self.media and self.media.frames))
+            button.setVisible(frames)
         for button in self._navigation[2:]:
             button.setEnabled(bool(self.events))
 
@@ -886,6 +950,7 @@ class AxisRecorderTab(CustomTab):
 
     def _show_details(self):
         event = self.selected_event
+        self.sidebar.setVisible(bool(event))
         if not event:
             self.details.clear()
             self.crop.clear()

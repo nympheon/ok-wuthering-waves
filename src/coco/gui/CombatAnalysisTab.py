@@ -6,6 +6,7 @@ from ok.ui.qt.kit.tabs import TabStrip
 from ok.ui.qt.widget.CustomTab import CustomTab
 
 from src.coco.gui.DashboardTab import DashboardTab
+from src.coco.gui.compact import compact_page
 
 TAB_LIVE = 'live'
 TAB_REPLAY = 'replay'
@@ -23,6 +24,7 @@ class CombatAnalysisTab(CustomTab):
         self.dashboard = None
         self.replay = None
         super().__init__()
+        compact_page(self)
         self.sub_tabs = TabStrip('underline')
         self.sub_tabs.add_tab(TAB_LIVE, self.tr('Live Dashboard'))
         self.sub_tabs.add_tab(TAB_REPLAY, self.tr('Combat Replay'))
@@ -31,6 +33,7 @@ class CombatAnalysisTab(CustomTab):
 
         self.stack = QStackedWidget(self)
         self.dashboard = DashboardTab()
+        compact_page(self.dashboard, nested=True)
         self.dashboard.executor = self._executor
         self._replay_placeholder = QWidget(self.stack)
         self._replay_layout = QVBoxLayout(self._replay_placeholder)
@@ -57,6 +60,7 @@ class CombatAnalysisTab(CustomTab):
         if self.replay is None:
             from src.coco.recorder.RecorderTab import AxisRecorderTab
             self.replay = AxisRecorderTab()
+            compact_page(self.replay, nested=True)
             self.replay.executor = self._executor
             self._replay_layout.addWidget(self.replay)
         return self.replay
@@ -65,15 +69,17 @@ class CombatAnalysisTab(CustomTab):
         if key == TAB_REPLAY:
             self._ensure_replay()
             self.stack.setCurrentWidget(self._replay_placeholder)
-            self.replay.refresh()
         else:
             self.stack.setCurrentWidget(self.dashboard)
-            self.dashboard.refresh()
 
     def show_dashboard(self):
-        self.sub_tabs.set_current(TAB_LIVE)
-        self._on_sub_tab_changed(TAB_LIVE)
+        if self.sub_tabs.current_key() == TAB_LIVE:
+            self.dashboard.refresh()
+        else:
+            self.sub_tabs.set_current(TAB_LIVE)
 
     def show_replay(self):
-        self.sub_tabs.set_current(TAB_REPLAY)
-        self._on_sub_tab_changed(TAB_REPLAY)
+        if self.sub_tabs.current_key() == TAB_REPLAY:
+            self._ensure_replay().refresh()
+        else:
+            self.sub_tabs.set_current(TAB_REPLAY)

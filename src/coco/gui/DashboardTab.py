@@ -4,16 +4,18 @@ from statistics import median
 from time import time
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtWidgets import QHBoxLayout, QPlainTextEdit, QVBoxLayout
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QPlainTextEdit, QVBoxLayout
 
 from ok import og
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.cards import Card
+from ok.ui.qt.kit.feedback import Pill
 from ok.ui.qt.kit.labels import Label
 from ok.ui.qt.kit.switch import Switch
 from ok.ui.qt.tasks.tasks_page import set_trigger_enabled
 from ok.ui.qt.widget.CustomTab import CustomTab
 
+from src.coco.gui.compact import compact_card, compact_page, flow_row
 from src.coco.recorder.RecorderTab import AxisRecorderTab, AxisTimeline, clock, slot_name
 from src.coco.recorder.hooks import recorder_for
 from src.coco.recorder.recording import party_snapshot
@@ -45,8 +47,17 @@ class DashboardTab(CustomTab):
 
     def __init__(self):
         super().__init__()
+        compact_page(self)
+        header = QVBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(8)
         controls = QHBoxLayout()
-        self.task = Label('', 'title', word_wrap=True)
+        controls.setSpacing(8)
+        self.task = Label('', 'subtitle', word_wrap=True)
+        self.task.setTextFormat(Qt.TextFormat.PlainText)
+        self.status = Pill()
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        controls.addWidget(self.status)
         controls.addWidget(self.task, 1)
         self.recorder_toggle = Switch(False, self)
         self.recorder_toggle.setToolTip(self.tr('Enable or disable Combat Axis Recorder'))
@@ -55,32 +66,37 @@ class DashboardTab(CustomTab):
         controls.addWidget(self.recorder_toggle)
         settings = Button(self.tr('Recorder settings'), 'gear')
         settings.clicked.connect(self._settings)
-        controls.addWidget(settings)
         replay = Button(self.tr('Combat Replay'), 'play')
         replay.clicked.connect(self._replay)
-        controls.addWidget(replay)
-        self.addLayout(controls)
-        self.status = Label('', 'secondary', word_wrap=True)
-        self.add_widget(self.status)
+        header.addLayout(controls)
+        self.notice = Label('', 'secondary', word_wrap=True)
+        self.notice.setTextFormat(Qt.TextFormat.PlainText)
+        self.notice.hide()
+        header.addWidget(self.notice)
+        header.addLayout(flow_row(settings, replay))
+        compact_card(self, '', header)
 
-        stats = QHBoxLayout()
-        self.duration = self._metric(stats, self.tr('Elapsed'))
-        self.switches = self._metric(stats, self.tr('Switches'))
-        self.switch_delay = self._metric(stats, self.tr('Switch delay'))
-        self.input_count = self._metric(stats, self.tr('Inputs'))
-        self.rotation = self._metric(stats, self.tr('Latest rotation'))
-        self.addLayout(stats)
+        self.stats = QGridLayout()
+        self.stats.setSpacing(8)
+        self.metrics = []
+        self.duration = self._metric(self.tr('Elapsed'))
+        self.switches = self._metric(self.tr('Switches'))
+        self.switch_delay = self._metric(self.tr('Switch delay'))
+        self.input_count = self._metric(self.tr('Inputs'))
+        self.rotation = self._metric(self.tr('Latest rotation'))
+        self._arrange_metrics()
+        self.addLayout(self.stats)
 
         self.party = Label('', 'body', word_wrap=True)
         self.party.setTextFormat(Qt.TextFormat.PlainText)
-        self.add_card(self.tr('Party'), self.party)
+        compact_card(self, self.tr('Party'), self.party)
         self.timeline = AxisTimeline(self)
-        self.add_card(self.tr('Last 30 seconds'), self.timeline)
+        compact_card(self, self.tr('Last 30 seconds'), self.timeline)
         self.logs = QPlainTextEdit()
         self.logs.setReadOnly(True)
         self.logs.setMinimumHeight(140)
         self.logs.document().setMaximumBlockCount(80)
-        self.add_card(self.tr('Combat logs'), self.logs)
+        compact_card(self, self.tr('Combat logs'), self.logs, stretch=1)
 
         self._last_log = None
         self._last_static_key = None
@@ -88,15 +104,32 @@ class DashboardTab(CustomTab):
         self.timer.setInterval(300)
         self.timer.timeout.connect(self.refresh)
 
-    @staticmethod
-    def _metric(row, title):
+    def _metric(self, title):
         card = Card()
         layout = QVBoxLayout(card)
-        layout.addWidget(Label(title, 'secondary'))
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(4)
+        layout.addWidget(Label(title, 'secondary', word_wrap=True))
         value = Label('—', 'subtitle')
         layout.addWidget(value)
-        row.addWidget(card, 1)
+        self.metrics.append(card)
         return value
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._arrange_metrics()
+
+    def _arrange_metrics(self):
+        width = self.viewport().width() - self.vBoxLayout.contentsMargins().left() * 2
+        minimum = self.fontMetrics().horizontalAdvance('00:00.000') + 52
+        columns = 5 if width >= 5 * minimum else 3 if width >= 3 * minimum else 2
+        if columns == getattr(self, '_metric_columns', None):
+            return
+        self._metric_columns = columns
+        for index, card in enumerate(self.metrics):
+            self.stats.addWidget(card, index // columns, index % columns)
+        for index in range(5):
+            self.stats.setColumnStretch(index, int(index < columns))
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -122,19 +155,23 @@ class DashboardTab(CustomTab):
         auto = executor.get_task_by_class_name('AutoCombatTask') if executor else None
         snapshot = recorder.snapshot() if recorder is not None else None
         paused = executor is None or executor.paused
-        if snapshot and not snapshot['end']:
-            status = self.tr('Recording')
-        elif paused:
-            status = self.tr('Executor paused')
-        elif recorder is None or not recorder.owner.enabled:
-            status = self.tr('Recorder disabled')
-        else:
-            status = self.tr('Waiting for combat')
         if snapshot and snapshot['error']:
-            status = snapshot['error']
+            status, tone = self.tr('Recording error'), 'danger'
+        elif paused:
+            status, tone = self.tr('Executor paused'), 'warning'
+        elif recorder is None or not recorder.owner.enabled:
+            status, tone = self.tr('Recorder disabled'), 'neutral'
+        elif snapshot and not snapshot['end']:
+            status, tone = self.tr('Recording'), 'success'
+        else:
+            status, tone = self.tr('Waiting for combat'), 'accent'
         task_name = snapshot['header']['task'] if snapshot and not snapshot['end'] else getattr(running, 'name', '')
         self.task.setText(self.tr(task_name) if task_name else self.tr('Combat Dashboard'))
-        self.status.setText(f"{status}  ·  {self.tr('Last recording')}" if snapshot and snapshot['end'] else status)
+        self.status.setText(status)
+        self.status.set_tone(tone)
+        notice = (snapshot and snapshot['error']) or (self.tr('Last recording') if snapshot and snapshot['end'] else '')
+        self.notice.setText(notice)
+        self.notice.setVisible(bool(notice))
 
         if not snapshot:
             self._last_static_key = None
