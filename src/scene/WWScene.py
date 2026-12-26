@@ -7,10 +7,7 @@ class WWScene(BaseScene):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self._in_team = None
-        self._echo_enhance_btn = None
-        self._in_combat = None
-        self.cd_refreshed = False
+        self.reset()
         self.reset_abyss_start()
 
     def reset_abyss_start(self):
@@ -20,9 +17,12 @@ class WWScene(BaseScene):
 
     def reset(self):
         self._in_team = None
+        self.team_hud_match = None
         self._echo_enhance_btn = None
         self._in_combat = None
         self.cd_refreshed = False
+        self.cd_frame = None
+        self.cd_char = None
 
     def in_combat(self):
         return self._in_combat

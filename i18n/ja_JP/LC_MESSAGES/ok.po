@@ -2468,13 +2468,9 @@ msgid "Combat Axis Recorder"
 msgstr "コンボ記録"
 
 msgid ""
-"Record local combat inputs, switching, recognition, logs and game frames for"
-" replay. Manual recording uses the native PC game window with Auto Combat "
-"turned off."
-msgstr "入力、交代、認識結果、ログ、画面をローカルに記録します。手動記録にはネイティブ PC 版と自動戦闘のオフ設定が必要です。"
-
-msgid "Recording mode"
-msgstr "記録モード"
+"Record automated combat inputs, switches, recognition, logs and game frames "
+"for local replay."
+msgstr "自動戦闘中の入力、交代、認識結果、ログ、画面をリプレイ用にローカル保存します。"
 
 msgid "Automatic"
 msgstr "自動"
@@ -2506,19 +2502,6 @@ msgstr "保持する戦闘記録数"
 msgid "Keep combat media"
 msgstr "画面を保持する戦闘数"
 
-msgid "Manual recording hotkey"
-msgstr "手動記録のショートカット"
-
-msgid "Start manual recording on enemy"
-msgstr "敵を検出したら手動記録を開始"
-
-msgid "Manual idle seconds"
-msgstr "手動記録の待機終了時間（秒）"
-
-msgid ""
-"Automatic follows game automation. Manual follows your own combat inputs."
-msgstr "自動は自動操作を、手動は自分の戦闘操作を記録します。"
-
 msgid "Include battles from on-demand tasks such as farming Echoes."
 msgstr "音骸周回など、手動で開始したタスクの戦闘も含めます。"
 
@@ -2545,18 +2528,6 @@ msgstr "logs/axis_runs に保持する最近のタイムラインの件数です
 
 msgid "Keep images, video and crops for this many recent recordings."
 msgstr "最近のこの件数分の画像、動画、認識領域を保存します。"
-
-msgid "Start or stop recording while the native PC game has focus."
-msgstr "ネイティブ PC 版のウィンドウにフォーカスしているときに記録を開始または停止します。"
-
-msgid ""
-"Start when an enemy is detected. The manual hotkey can still start or stop "
-"recording."
-msgstr "敵を検出したら開始します。手動ショートカットも引き続き使えます。"
-
-msgid ""
-"Finish enemy-started recordings after this long without an enemy or attack."
-msgstr "指定した時間、敵も攻撃もなければ自動で始まった記録を終了します。"
 
 msgid "Off"
 msgstr "オフ"
@@ -2728,20 +2699,8 @@ msgstr "ウィンドウに合わせる"
 msgid "{count} dropped frames"
 msgstr "{count} フレームを欠落"
 
-msgid "Manual recording started"
-msgstr "手動記録を開始しました"
-
-msgid "Manual recording finished"
-msgstr "手動記録が終了しました"
-
 msgid "Manual combat"
 msgstr "手動戦闘"
-
-msgid "Turn off Auto Combat for manual recording"
-msgstr "手動記録には自動戦闘をオフにしてください"
-
-msgid "Waiting for manual recording hotkey"
-msgstr "手動記録のショートカット待ち"
 
 msgid "Set All to Native"
 msgstr "全員を標準版に"
@@ -3123,3 +3082,68 @@ msgstr "動画を再生できません。録画フォルダーの video.mp4 を�
 
 msgid "Kept extra files in {folders}."
 msgstr "{folders} にある追加のローカルファイルを保持しました。"
+
+msgid "Record combat timing"
+msgstr "戦闘タイミングの診断結果を記録"
+
+msgid "Save combat timing statistics for replay and recording comparisons."
+msgstr "戦闘のタイミング統計を保存し、リプレイや記録の比較に使います。"
+
+msgid ""
+"Read local Client.log (plaintext or XOR-obfuscated) from disk to annotate "
+"hits and skills without reading game memory."
+msgstr "ディスク上の Client.log（平文または XOR 難読化）からヒットとスキルの情報を取得します。ゲームのメモリにはアクセスしません。"
+
+msgid "Timing performance"
+msgstr "タイミング性能"
+
+msgid "Samples"
+msgstr "サンプル数"
+
+msgid "Mean (ms)"
+msgstr "平均 (ms)"
+
+msgid "Max (ms)"
+msgstr "最大 (ms)"
+
+msgid "Combat wait requested"
+msgstr "戦闘の設定待機時間"
+
+msgid "Combat wait elapsed"
+msgstr "戦闘の実待機時間"
+
+msgid "Combat wait overrun"
+msgstr "戦闘の超過待機時間"
+
+msgid "Macro wait requested"
+msgstr "マクロの設定待機時間"
+
+msgid "Macro wait elapsed"
+msgstr "マクロの実待機時間"
+
+msgid "Macro wait overrun"
+msgstr "マクロの超過待機時間"
+
+msgid "Input call"
+msgstr "入力処理"
+
+msgid "Input interval"
+msgstr "入力間隔"
+
+msgid "Switch confirmation"
+msgstr "キャラ交代確認"
+
+msgid "Frame capture"
+msgstr "フレーム取得"
+
+msgid "OCR"
+msgstr "OCR"
+
+msgid "Frame reuses"
+msgstr "フレーム再利用回数"
+
+msgid "HUD reuses"
+msgstr "チーム表示の再利用回数"
+
+msgid "Cooldown cache hits"
+msgstr "クールタイムのキャッシュヒット数"

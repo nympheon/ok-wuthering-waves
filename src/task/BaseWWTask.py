@@ -14,6 +14,7 @@ import cv2
 from src import cloud_compat
 from src.Labels import Labels
 from src.coco.macrokit import EMPTY_TEAM_HUD, update_team_hud
+from src.coco.recorder.timing import note_reuse
 from src.game_launcher import wait_for_update_restart
 from src.scene.WWScene import WWScene
 
@@ -973,29 +974,29 @@ class BaseWWTask(BaseTask):
         return current_direction, current_adjust, False
 
     def in_team(self):
-        c1 = self.find_one('char_1_text',
-                           threshold=0.8)
-        c2 = self.find_one('char_2_text',
-                           threshold=0.8)
-        c3 = self.find_one('char_3_text',
-                           threshold=0.8)
-        arr = [c1, c2, c3]
-        # logger.debug(f'in_team check {arr}')
-        current = -1
-        exist_count = 0
-        for i in range(len(arr)):
-            if arr[i] is None:
-                if current == -1:
-                    current = i
-            else:
-                exist_count += 1
-        visible = exist_count in (1, 2)
-        self.note_team_hud(visible)
-        if visible:
-            self.logged_in = True
-            return True, current, exist_count + 1
+        scene = getattr(self, 'scene', None)
+        use_scene = isinstance(scene, WWScene)
+        frame = self.frame if use_scene else None
+        cached = scene.team_hud_match if frame is not None else None
+        if use_scene and frame is None:
+            # Avoid starting three more capture attempts after a frame timeout.
+            result = (False, -1, 1)
+        elif cached is not None and cached[0] is frame:
+            result = cached[1]
+            note_reuse(self, 'hud')
         else:
-            return False, -1, exist_count + 1
+            shown = [self.find_one(name, threshold=0.8, frame=frame) is not None
+                     for name in ('char_1_text', 'char_2_text', 'char_3_text')]
+            count = sum(shown)
+            visible = count in (1, 2)
+            result = (visible, shown.index(False) if visible else -1, count + 1)
+            if frame is not None:
+                scene.team_hud_match = (frame, result)
+        # HUD history and input observers must still see every call.
+        self.note_team_hud(result[0])
+        if result[0]:
+            self.logged_in = True
+        return result
 
     def note_team_hud(self, visible):
         frame_at = getattr(getattr(self, 'executor', None), '_last_frame_time', None)

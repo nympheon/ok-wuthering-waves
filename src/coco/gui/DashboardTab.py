@@ -128,8 +128,6 @@ class DashboardTab(CustomTab):
             status = self.tr('Executor paused')
         elif recorder is None or not recorder.owner.enabled:
             status = self.tr('Recorder disabled')
-        elif recorder.owner.manual_mode:
-            status = self.tr(recorder.owner.manual.status)
         else:
             status = self.tr('Waiting for combat')
         if snapshot and snapshot['error']:

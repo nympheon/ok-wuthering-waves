@@ -19,6 +19,7 @@
 """
 
 import ctypes
+import math
 import time
 
 import numpy as np
@@ -85,6 +86,17 @@ class MacroBroken(Exception):
     """某一步切人没成功 / HUD 长时间不在, 后面的按键会落在错的人身上 —— 整圈放弃, 交回框架。"""
 
 
+def _next_fixed_press(origin, pressed, interval, now):
+    """Keep the first press as the phase anchor. Skip missed beats instead of replaying them."""
+    if interval <= 0:
+        return now
+    # A late wake-up closer to the next beat consumes that beat as well.
+    beat = int((pressed - origin) / interval + 0.5) + 1
+    if origin + beat * interval < now:
+        beat = math.ceil((now - origin) / interval)
+    return origin + beat * interval
+
+
 class MacroKit:
     """持宏角色的宏原语。混在原生角色类前面用: class Hsin(MacroKit, NativeHsin)。说明见文件开头。
 
@@ -117,9 +129,9 @@ class MacroKit:
         if sec <= 0:
             self.task.executor.check_enabled(check_pause=False)
             return
-        end = time.time() + sec
+        end = time.perf_counter() + sec
         while True:
-            left = end - time.time()
+            left = end - time.perf_counter()
             if left <= 0:
                 return
             time.sleep(min(0.1, left))
@@ -173,34 +185,39 @@ class MacroKit:
         return ' '.join(self.macro_marks[since:])
 
     def macro_spam(self, window, interval=None, tag='A', sample=None, sample_every=2,
-                   max_clicks=None):
+                   max_clicks=None, *, fixed_rate=False):
         """连点一个窗口。
 
         打出几段由 window 决定, 不由单次点击的时机决定 —— 动画期间的点击会被丢掉,
         连点保证总有一下落在动画刚结束的瞬间。时间轴上记首尾和点了几下, 对着录像
         能反推一段动画多长: 窗口里打出 n 段, 一段就约等于 window/n。
+        默认每次点击结束后再等 interval。fixed_rate=True 时从第一次按下起按固定节拍点击。
         """
         interval = self.A_INTERVAL if interval is None else interval
-        start = time.time()
+        start = time.perf_counter()
         n = 0
         # 次数上限: 光靠时间兜底的话, interval 被调成 0 或者机器卡一下就会瞬间
         # 灌进去几千次点击
         cap = int(window / max(interval, 0.01)) + 2
         # 【可以再封一层】: 用在【空中】那几格 —— 多余的点击会变成下落攻击,
-        # 落地会打断/改变后面的动作。封顶【不缩短窗口】, 所以不花时间
+        # 落地会打断/改变后面的动作。到达上限后结束这一段。
         max_clicks = cap if max_clicks is None else min(cap, max_clicks)
         self.macro_mark(f'{tag}_start')
         self.spam_samples = []
-        while time.time() - start < window and n < max_clicks:
+        if fixed_rate:
+            start = time.perf_counter()
+        deadline = start + window
+        while (pressed := time.perf_counter()) < deadline and n < max_clicks:
             self.click()
             n += 1
             if sample is not None and n % sample_every == 0:
-                self.spam_samples.append(f'{time.time() - start:.2f}:{1 if sample() else 0}')
+                self.spam_samples.append(f'{time.perf_counter() - start:.2f}:{1 if sample() else 0}')
             # 最后一段等待按剩余时间裁剪, 别整个 interval 等下去 —— 那是白送的延迟
-            remaining = window - (time.time() - start)
-            if remaining <= 0:
+            now = time.perf_counter()
+            if now >= deadline:
                 break
-            self.macro_wait(min(interval, remaining))
+            due = _next_fixed_press(start, pressed, interval, now) if fixed_rate else now + interval
+            self.macro_wait(max(0, min(deadline, due) - now))
         self.macro_mark(f'{tag}_end(x{n})')
         return n
 
@@ -235,7 +252,7 @@ class MacroKit:
         self.macro_gap(settle)
 
     def spam_key(self, send, window, interval=None, tag='key', poke=None, presses=None,
-                 click_interval=None, stop_when=None):
+                 click_interval=None, stop_when=None, *, fixed_rate=False):
         """在一个窗口里反复发同一个技能键, 用来盖住动画那一段。
 
         动画期间的按键是被丢掉的、不排队, 所以单发必丢 —— 这个形状在爱琳莫那条轴上
@@ -256,41 +273,45 @@ class MacroKit:
                 【次数本身有意义】的地方 —— 连发会把两发挤成一发。
                 【给了 presses 就由它说了算, window 只用来推间隔】: 否则
                 window=0(要求两发贴着发)会在第一发之后就把循环停掉, 变成单发。
+            fixed_rate: 从第一次按下起排期, 卡顿错过的节拍跳过, 指定次数的连按顺延到下一拍。
         """
         interval = self.KEY_INTERVAL if interval is None else interval
         poke = self.poking if poke is None else poke
         click_interval = self.A_INTERVAL if click_interval is None else click_interval
         if presses is not None and presses > 0:
             interval = max(interval, window / presses)
-        start = time.time()
+        start = time.perf_counter()
+        deadline = start + window
         n = 0
         clicks = 0
         next_click = 0.0
         while True:
+            pressed = time.perf_counter()
+            if fixed_rate and n and presses is None and pressed >= deadline:
+                break
             send()
             n += 1
             if stop_when is not None and stop_when():
                 break
-            if presses is not None:
-                if n >= presses:
-                    break
-                left = interval
-            else:
-                left = window - (time.time() - start)
-                if left <= 0:
-                    break
-            step_end = time.time() + min(interval, left)
+            now = time.perf_counter()
+            if presses is not None and n >= presses:
+                break
+            if presses is None and now >= deadline:
+                break
+            step_end = _next_fixed_press(start, pressed, interval, now) if fixed_rate else now + interval
+            if presses is None:
+                step_end = min(step_end, deadline)
             # 发键的节奏和点击的节奏各走各的 —— 挂在一起的话点击会被技能键的
             # 间隔卡住(爱琳莫那边 R 被 E2_POLL 卡住就是这个)
             while True:
-                now = time.time()
+                now = time.perf_counter()
                 if now >= step_end:
                     break
                 if poke and now >= next_click:
                     self.click()
                     clicks += 1
                     next_click = now + click_interval
-                self.macro_wait(min(0.02, step_end - time.time()))
+                self.macro_wait(max(0, min(0.02, step_end - time.perf_counter())))
         # 【点击数也要打进去】: x{n} 只数了技能键, 看不出这段时间有没有在持续普攻。
         # 用户 2026-08-16 问过一次"E的期间也要一直普攻" —— 实际一直在点,
         # 只是日志里看不见。A x0 就是真的没点(poke=False 的那几格)
@@ -316,17 +337,19 @@ class MacroKit:
         "键发过了"。进了 CD 立刻停, 不会多按掉后面还要用的那一发。
         """
         interval = self.KEY_INTERVAL if interval is None else interval
-        start = time.time()
+        deadline = time.perf_counter() + time_out
         n = 0
         max_presses = int(time_out / max(interval, 0.01)) + 2
-        while time.time() - start < time_out and n < max_presses:
+        while time.perf_counter() < deadline and n < max_presses:
             if self.task.get_cd(cd_name) > 0:
                 char.record_resonance_use()
                 self.macro_mark(f'{tag}_ok(x{n})')
                 return True
+            if time.perf_counter() >= deadline:
+                break
             self.task.send_key(key)
             n += 1
-            self.macro_gap(interval)
+            self.macro_gap(max(0, min(interval, deadline - time.perf_counter())))
         self.macro_mark(f'{tag}_timeout(x{n})')
         self.logger.warning(f'{tag} never entered cd after {n} presses '
                             f'({time_out:.1f}s), swallowed by an animation?')
@@ -335,8 +358,8 @@ class MacroKit:
     def macro_hold_attack(self, hold, settle=0.0, tag='hold'):
         self.task.mouse_down()
         self.holding_attack = True
-        self.macro_mark(f'{tag}_down')
         try:
+            self.macro_mark(f'{tag}_down')
             self.macro_wait(hold)
         finally:
             self.release_attack()
@@ -368,7 +391,7 @@ class MacroKit:
             click_during: 等换人生效的这段时间里继续点。默认跟随持续普攻开关。
                 这就是用户说的"狂点普攻切人": 换人不是瞬间的, 这几下落在上一个
                 角色身上, 正好把他最后那一段打出来。
-            read_con: 按键之前读一次协奏, 决定要不要按"带变奏"记账。
+            read_con: 发出第一个数字键后读一次协奏, 决定要不要按"带变奏"记账。
                 【不便宜】(能量环连通域分析), 只有真的要变奏的那两三处才传 True。
             assume_con: 不读屏, 直接按满协奏记。用在【刚放完大招】之后 ——
                 那时协奏必满, 而演出期间能量环读数不可信。
@@ -382,7 +405,7 @@ class MacroKit:
             # 整步 50 毫秒走完, 后面那些"给他的"按键其实发在了别人身上
             self.macro_mark(f'>{target.name[:3]}(already)')
             return True
-        entry = time.time()
+        entry = time.perf_counter()
         time_out = self.SWITCH_TIME_OUT if time_out is None else time_out
         settle = self.SWITCH_SETTLE if settle is None else settle
         click_during = self.poking if click_during is None else click_during
@@ -392,9 +415,7 @@ class MacroKit:
         # 二三十毫秒、睡完之后的第一次读屏能到 0.86 秒 —— 夹在"上一个动作"和
         # "数字键"之间就是白白的延迟。切人本身要 0.06~0.11 才落地, 来得及读完
         slot = target.index + 1
-        # 【记下第一个数字键的时刻】: 有几格是靠它当锚点的。
-        # 用户逐帧量的都是"从切人到 A 出手", 而窗口默认从【检测到到场】算起 ——
-        # 中间隔着切人生效 + 读屏确认, 两者差好几十毫秒
+        # 旧轴从预点击开始算。另记实际发出数字键的墙钟时间供新轴使用。
         self.switch_press_at = time.time()
         # 【先点几下再发第一个数字键】(click_first = 点几下)。用在"边打A边不停切人"
         # 的格子上: 游戏在角色动作期间会拒绝切人 —— 这正是那种写法不会掐掉 A 的原因。
@@ -407,35 +428,38 @@ class MacroKit:
             self.click()
             if i + 1 < int(click_first):
                 self.macro_wait(click_interval)
+        self.switch_key_sent_at = time.time()
+        last = time.perf_counter()
         self.task.send_key(slot, down_time=self.SWITCH_KEY_DOWN_TIME)
+        con_start = time.perf_counter()
         if assume_con:
             con_full = True
         elif read_con:
             con_full = bool(source.is_con_full())
         else:
             con_full = False
-        con_cost = time.time() - entry
-
-        start = time.time()
-        last = start   # 第一个数字键已经在上面发过了
+        start = time.perf_counter()
+        con_cost = start - con_start
+        # 若读协奏期间已到重发时间，先看新帧。已切成功就不再多按一次。
+        check_first = read_con and not assume_con and start - last >= self.SWITCH_KEY_INTERVAL
         next_click = 0.0
         trace = [] if self.TRACE_SWITCH else None
         team_size = len([c for c in self.task.chars if c is not None])
         untrusted_hits = 0
         clicks = 0
-        while time.time() - start < time_out:
-            now = time.time()
-            if now - last >= self.SWITCH_KEY_INTERVAL:
+        while (now := time.perf_counter()) - start < time_out:
+            if not check_first and now - last >= self.SWITCH_KEY_INTERVAL:
                 self.task.send_key(slot, down_time=self.SWITCH_KEY_DOWN_TIME)
                 last = now
             # 点击的节奏跟切人键解耦: 切人键 0.03 秒一发, 点击照旧 A_INTERVAL,
             # 否则这段时间会以 0.03 的密度灌点击, 远低于安全下限
-            if click_during and now >= next_click:
+            if not check_first and click_during and now >= next_click:
                 self.click()
                 clicks += 1
                 next_click = now + click_interval
             self.task.next_frame()
             in_team, index, count = self._read_team_hud()
+            check_first = False
             # 【count 不达标的 index 打折扣, 但不能一票否决】: in_team() 在只找到
             # 一个槽位文本时照样返回 True 和一个 index(那是渲染顺序的产物);
             # 但一票否决会造成假失败 —— 有槽位被特效盖住时 count 就是不达标,
@@ -444,12 +468,12 @@ class MacroKit:
             trusted = in_team and count >= team_size
             untrusted_hits = untrusted_hits + 1 if (hit and not trusted) else 0
             if trace is not None:
-                trace.append(f'{time.time() - start:.2f}:'
+                trace.append(f'{time.perf_counter() - start:.2f}:'
                              f'{(index if trusted else f"?{index}") if in_team else "x"}')
             if hit and (trusted or untrusted_hits >= self.UNTRUSTED_CONFIRM):
                 self.handoff(source, target, con_full)
                 self.macro_mark(f'>{target.name[:3]}{"^" if con_full else ""}'
-                                f'({time.time() - entry:.2f}|con{con_cost:.2f}|A x{clicks})')
+                                f'({time.perf_counter() - entry:.2f}|con{con_cost:.2f}|A x{clicks})')
                 if trace:
                     self.logger.info(f'switch trace -> {target.name}: {" ".join(trace)}')
                 if click:
@@ -677,14 +701,14 @@ class MacroKit:
         按 R —— 把后面轮到的那一发大招白按掉。宁可这一次没放出来, 也不要乱放。
         """
         window = self.LIB_FIRE_WINDOW if window is None else window
-        start = time.time()
+        deadline = time.perf_counter() + window
         # 【记下按 R 的时刻】: 后面几格拿它当锚点, 不拿"HUD 回来"。
         # 按键时刻是我们自己发的、精确; HUD 要读屏, 每轮抖几十毫秒。
         # 用户 2026-08-16 逐帧: 达按 R -> A 抬手 = 7s22~12s01 = 4.65 秒,
         # 同一格 HUD 消失 4.18 秒 —— 【HUD 回来之后她还要 0.47 秒才能出招】
-        self.lib_press_at = start
+        self.lib_press_at = time.time()
         n = 0
-        while time.time() - start < window:
+        while time.perf_counter() < deadline:
             # 【先发键再读屏】(用户 2026-08-16: "QR的还是慢了一点点")。
             # 原来是"读一帧 -> 判HUD -> 才发R", 于是【每次放大招前都白读一次屏】——
             # 实机 denQ@4.49 -> denR1_fired@4.59, 那 0.10 秒全是这次读屏。
@@ -701,7 +725,7 @@ class MacroKit:
                     char.record_liberation_use()
                     self.macro_mark(f'{tag}_fired(x{n})')
                     return True
-            self.sleep(self.LIB_KEY_INTERVAL, check_combat=False)
+            self.macro_wait(max(0, min(self.LIB_KEY_INTERVAL, deadline - time.perf_counter())))
         # 最后再确认一次: 键刚发出去、演出还差一帧才开始的情况很常见
         self.task.next_frame()
         if not self.hud_ok():
@@ -738,14 +762,16 @@ class MacroKit:
         tail = self.LIB_ANIM_TAIL if tail is None else tail
         poke = self.poking if poke is None else poke
         start = time.time()
+        began = time.perf_counter()
+        deadline = began + time_out
         n = 0
         gone_seen = False
         back_at = None
         next_click = 0.0
-        while time.time() - start < time_out:
+        while time.perf_counter() < deadline:
             send()
             n += 1
-            now = time.time()
+            now = time.perf_counter()
             if poke and now >= next_click:
                 self.click()
                 next_click = now + self.A_INTERVAL
@@ -755,16 +781,16 @@ class MacroKit:
                 gone_seen = True
                 back_at = None
             elif back_at is None:
-                if gone_seen or time.time() - start >= self.HUD_NO_ANIM_GRACE:
-                    back_at = time.time()
-            elif time.time() - back_at >= tail:
+                if gone_seen or time.perf_counter() - began >= self.HUD_NO_ANIM_GRACE:
+                    back_at = time.perf_counter()
+            elif time.perf_counter() - back_at >= tail:
                 break
-            # 【必须 check_combat=False】: 演出期间读不到目标, 默认的 sleep 会跑
-            # 战斗判定并抛异常, 整个连发在第一轮就被打断、接着判脱战
-            self.sleep(self.KEY_INTERVAL, check_combat=False)
-        self.add_freeze_duration(start, time.time() - start)
-        self.macro_mark(f'{tag}(x{n},{"ok" if back_at else "timeout"},'
-                        f'{"anim" if gone_seen else "NOANIM"},{time.time() - start:.2f}s)')
+            # 演出期间读不到目标，等待时不插入框架战斗判定。
+            self.macro_wait(max(0, min(self.KEY_INTERVAL, deadline - time.perf_counter())))
+        elapsed = time.perf_counter() - began
+        self.add_freeze_duration(start, elapsed)
+        self.macro_mark(f'{tag}(x{n},{"ok" if back_at is not None else "timeout"},'
+                        f'{"anim" if gone_seen else "NOANIM"},{elapsed:.2f}s)')
         return back_at is not None
 
     def poke_until(self, deadline, tag='poke', interval=None, max_clicks=None,
@@ -806,7 +832,7 @@ class MacroKit:
                 gone_seen = True
             elif gone_seen and hud_at is None:
                 hud_at = time.time() - start
-            self.macro_wait(0.01)
+            self.macro_wait(max(0, min(0.01, deadline - time.time())))
         # 这一段是大招演出, 计入 freeze, 否则框架会把它算成"这个角色磨蹭了几秒"
         self.add_freeze_duration(start, time.time() - start)
         self.macro_mark(f'{tag}(x{n},{time.time() - start:.2f}s,'
@@ -829,11 +855,12 @@ class MacroKit:
         time_out = self.LIB_ANIM_TIME_OUT if time_out is None else time_out
         tail = self.LIB_ANIM_TAIL if tail is None else tail
         start = time.time()
+        deadline = start + time_out
         n = 0
         gone_seen = False
         back = False
         next_click = 0.0
-        while time.time() - start < time_out:
+        while time.time() < deadline:
             now = time.time()
             if now >= next_click:
                 self.click()
@@ -845,7 +872,7 @@ class MacroKit:
             elif gone_seen or time.time() - start >= self.HUD_NO_ANIM_GRACE:
                 back = True
                 break
-            self.macro_wait(0.01)
+            self.macro_wait(max(0, min(0.01, deadline - time.time())))
         # 演出这一段计入 freeze, 否则框架的各种 time_elapsed_accounting_for_freeze
         # 会把它算成"这个角色磨蹭了 5 秒"
         self.add_freeze_duration(start, time.time() - start)
@@ -896,8 +923,8 @@ class MacroKit:
         """
         self.task.mouse_down()
         self.holding_attack = True
-        self.macro_mark(f'{tag}_down')
         try:
+            self.macro_mark(f'{tag}_down')
             self.macro_wait(self.PRECHARGE_TO_SWITCH)
             self.quick_switch(target, click_during=False)
             # 用户给的 2.2 秒是【从切到千咲开始】算的, 所以计时起点在这里
@@ -943,7 +970,8 @@ class MacroKit:
                 self.click()
                 n += 1
                 next_click = now + self.A_INTERVAL
-            self.macro_wait(interval)
+            left = cap - self.time_elapsed_accounting_for_freeze(start)
+            self.macro_wait(max(0, min(interval, left)))
         self.macro_mark(f'{tag}({con:.2f},{"ok" if hit else "CAP"},A x{n},'
                         f'{time.time() - start:.2f}s)')
         if not hit:
@@ -962,16 +990,17 @@ class MacroKit:
         """
         time_out = self.LIB_ANIM_TIME_OUT if time_out is None else time_out
         start = time.time()
+        deadline = start + time_out
         gone_seen = False
         back = False
-        while time.time() - start < time_out:
+        while time.time() < deadline:
             self.task.next_frame()
             if not self.hud_ok():
                 gone_seen = True
             elif gone_seen or time.time() - start >= self.HUD_NO_ANIM_GRACE:
                 back = True
                 break
-            self.macro_wait(0.01)
+            self.macro_wait(max(0, min(0.01, deadline - time.time())))
         self.add_freeze_duration(start, time.time() - start)
         self.macro_mark(f'{tag}({"ok" if back else "timeout"},'
                         f'{"anim" if gone_seen else "NOANIM"},{time.time() - start:.2f}s)')
@@ -1003,10 +1032,10 @@ class MacroKit:
     def press_e_then_switch(self, char, target, window, to_switch, interval=None, tag='E'):
         """发 E, 【从第一发 E 起算】过 to_switch 秒切给 target。补发窗口必须 <= to_switch。"""
         interval = self.KEY_INTERVAL if interval is None else interval
-        e_at = time.time()
+        e_at = time.perf_counter()
         self.spam_key(char.send_resonance_key, window, interval=interval, tag=tag, poke=False)
         char.record_resonance_use()
-        left = to_switch - (time.time() - e_at)
+        left = to_switch - (time.perf_counter() - e_at)
         if left > 0:
             self.macro_wait(left)
         return self.quick_switch(target)
@@ -1115,38 +1144,41 @@ class MacroKit:
         CD 上、直接跳过。(别的队伍那份引擎里的 press_e_until_cd 没有这道门, 这里不用它。)
         poke: 按键之间顺手点普攻(两条节奏各走各的, 不挤在同一帧)。
         """
-        start = time.time()
+        start = time.perf_counter()
+        deadline = start + cap
         n = live = clicks = 0
         seen_ready = False
         next_click = 0.0
-        while time.time() - start < cap:
+        while time.perf_counter() < deadline:
             self.task.next_frame()
             hud = self.hud_ok()
             if hud:
                 if available():
                     seen_ready = True
                 elif seen_ready and live > 0:
-                    self.macro_mark(f'{tag}_ok(x{n},A x{clicks},{time.time() - start:.2f}s)')
+                    self.macro_mark(f'{tag}_ok(x{n},A x{clicks},{time.perf_counter() - start:.2f}s)')
                     return True
-                elif not seen_ready and time.time() - start >= ready_grace:
+                elif not seen_ready and time.perf_counter() - start >= ready_grace:
                     # 两种情况分不开: 本来就在 CD 上 / 第一发就被接受、技能栏换过来时已经在 CD 了
                     # (没有入场锁的角色切进来第一发 E 常常就是这样)。都不用再按
-                    self.macro_mark(f'{tag}_没见过亮(x{n},{time.time() - start:.2f}s)')
+                    self.macro_mark(f'{tag}_没见过亮(x{n},{time.perf_counter() - start:.2f}s)')
                     return False
+            if time.perf_counter() >= deadline:
+                break
             send()
             n += 1
             if hud:
                 live += 1
-            step_end = time.time() + self.E_RESEND_STEP
+            step_end = min(deadline, time.perf_counter() + self.E_RESEND_STEP)
             while True:
-                now = time.time()
+                now = time.perf_counter()
                 if now >= step_end:
                     break
                 if poke and now >= next_click:
                     self.click()
                     clicks += 1
                     next_click = now + self.A_INTERVAL
-                self.macro_wait(min(0.02, step_end - now))
+                self.macro_wait(max(0, min(0.02, step_end - time.perf_counter())))
         self.macro_mark(f'{tag}_CD?(x{n},seen{int(seen_ready)},{cap:.1f}s)')
         self.logger.info(f'{tag}: never read as on-cooldown after {n} presses (seen ready={seen_ready})')
         return False
@@ -1162,11 +1194,12 @@ class MacroKit:
         发键之前先等 HUD 在场(HUD 本来就不在会假成功)。确认期间继续按 R 没有副作用 —— 演出里的按键被丢掉。
         """
         self.wait_hud_up(tag=f'{tag}前HUD')
-        start = time.time()
-        self.lib_press_at = start
+        start = time.perf_counter()
+        deadline = start + window
+        self.lib_press_at = time.time()
         n = gone = 0
         fired = False
-        while time.time() - start < window:
+        while time.perf_counter() < deadline:
             char.send_liberation_key()
             n += 1
             self.task.next_frame()
@@ -1177,11 +1210,11 @@ class MacroKit:
                     break
             else:
                 gone = 0
-            self.macro_wait(self.LIB_KEY_INTERVAL)
+            self.macro_wait(max(0, min(self.LIB_KEY_INTERVAL, deadline - time.perf_counter())))
         self.task.skip_combat_check = True
         if fired:
             char.record_liberation_use()
-            self.macro_mark(f'{tag}_fired(x{n},{time.time() - start:.2f}s)')
+            self.macro_mark(f'{tag}_fired(x{n},{time.perf_counter() - start:.2f}s)')
             return True
         self.macro_mark(f'{tag}_NOFIRE(x{n})')
         try:

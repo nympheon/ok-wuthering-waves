@@ -38,10 +38,9 @@ class Iuno(BaseChar):
         while self.time_elapsed_accounting_for_freeze(start) < time_out:
             cycle_start = time.time()
             heavy_success = False
-            while self.time_elapsed_accounting_for_freeze(
-                    self.last_heavy) > 20 and self.task.find_feature("iuno_heavy",
-                                                                     box="box_extra_action",
-                                                                     threshold=0.6):
+            while (self.time_elapsed_accounting_for_freeze(start) < time_out
+                   and self.time_elapsed_accounting_for_freeze(self.last_heavy) > 20
+                   and self.task.find_feature("iuno_heavy", box="box_extra_action", threshold=0.6)):
                 # 特殊重击可用
                 self.sleep(0.05)
                 self.heavy_attack()
@@ -58,11 +57,12 @@ class Iuno(BaseChar):
                 else:
                     return True
             if not jumped and self.task.find_feature("iuno_jump", box="box_extra_action", threshold=0.6):
-                # 可以跳 起跳
-                while self.task.find_feature("iuno_jump", box="box_extra_action", threshold=0.6):
-                    self.task.jump(after_sleep=0.1)
+                # 跳跃只补时一次，图标常亮时重试也要受本轮剩余时间限制。
                 time_out += 3
                 jumped = True
+                while (self.time_elapsed_accounting_for_freeze(start) < time_out
+                       and self.task.find_feature("iuno_jump", box="box_extra_action", threshold=0.6)):
+                    self.task.jump(after_sleep=0.1)
                 if self.has_intro:
                     continue
                 else:  # 没有intro, 切人取消后摇

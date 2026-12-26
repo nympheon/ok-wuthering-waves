@@ -11,6 +11,8 @@ import sys
 import threading
 from time import monotonic
 
+from .timing import timing_for
+
 
 _LOCAL = threading.local()
 _LOCK = threading.Lock()
@@ -64,7 +66,12 @@ def _read_call(kind, original):
 
     @functools.wraps(original)
     def observe(task, *args, **kwargs):
+        timing = timing_for(task.executor, task) if kind == 'OCR' else None
+        if timing is not None:
+            started = monotonic()
         result = original(task, *args, **kwargs)
+        if timing is not None:
+            timing.measure('ocr', monotonic() - started)
         recorder, run = _capture(task.executor, task)
         if run is not None and run.settings['reads'] and task.executor.is_executor_thread():
             try:
@@ -137,7 +144,7 @@ def _observe_combat(task):
     interaction = executor.interaction
     if interaction is not None:
         _observe_interaction_class(type(interaction))
-    run = recorder.start(task, 'Automatic')
+    run = recorder.start(task)
     if run is None:
         return
     _LOCAL.input_recorder = recorder
@@ -155,7 +162,7 @@ def _combat_end(original):
         try:
             return original(task, *args, **kwargs)
         finally:
-            if run is not None and run.mode == 'Automatic':
+            if run is not None:
                 reason = getattr(task, 'out_of_combat_reason', None) or 'Combat ended'
                 _safely(recorder.stop, str(reason), run)
 
@@ -179,7 +186,7 @@ def _perform(original):
     @functools.wraps(original)
     def observe(char, *args, **kwargs):
         recorder, run = _capture(char.task.executor, char.task)
-        if run is None or run.mode != 'Automatic':
+        if run is None:
             return original(char, *args, **kwargs)
         _safely(recorder.event, run, 'action', slot=char.index, action='start')
         try:
@@ -193,17 +200,16 @@ def _perform(original):
 def _frame(original):
     @functools.wraps(original)
     def observe(executor, *args, **kwargs):
+        timing = timing_for(executor)
+        if timing is not None:
+            started = monotonic()
         image = original(executor, *args, **kwargs)
+        if timing is not None:
+            timing.measure('frame', monotonic() - started)
         recorder, run = _capture(executor)
-        if run is not None and image is not None and executor.is_executor_thread():
-            if run.mode == 'Automatic' and executor.current_task is run.scheduled_task:
-                if recorder.owner.manual_mode:
-                    _safely(recorder.stop, 'Recording mode changed', run)
-                else:
-                    _safely(recorder.frame, run, image)
-            elif run.mode == 'Manual' and executor.current_task is recorder.owner:
-                if recorder.owner.manual.foreground():
-                    _safely(recorder.frame, run, image)
+        if (run is not None and image is not None and executor.is_executor_thread()
+                and executor.current_task is run.scheduled_task):
+            _safely(recorder.frame, run, image)
         return image
 
     return observe
@@ -216,8 +222,7 @@ def _finish_task(original):
         try:
             return original(executor, task, is_trigger_task)
         finally:
-            if run is not None and (run.mode == 'Automatic' and run.scheduled_task is task
-                                    or run.mode == 'Manual' and not is_trigger_task):
+            if run is not None and run.scheduled_task is task:
                 _safely(recorder.stop, 'Task ended', run)
 
     return observe
@@ -237,7 +242,7 @@ def _pause(original):
 
 def note_automation_input(task, action, key, **fields):
     recorder, run = _capture(task.executor, task)
-    if run is not None and run.mode == 'Automatic' and task.executor.is_executor_thread():
+    if run is not None and task.executor.is_executor_thread():
         _safely(recorder.event, run, 'input', action=action, key=str(key), source=_source(), **fields)
 
 
@@ -257,7 +262,7 @@ def _input_call(method, action, original):
     def observe(interaction, *args, **kwargs):
         recorder = getattr(_LOCAL, 'input_recorder', None)
         run = recorder.run if recorder else None
-        if (run is None or run.mode != 'Automatic' or recorder.executor.current_task is not run.scheduled_task
+        if (run is None or recorder.executor.current_task is not run.scheduled_task
                 or recorder.executor.interaction is not interaction or getattr(_LOCAL, 'input_depth', 0)):
             return original(interaction, *args, **kwargs)
         sent_at = monotonic()
@@ -268,6 +273,8 @@ def _input_call(method, action, original):
             _LOCAL.input_depth = 0
         if result is not False:
             try:
+                if (timing := getattr(run, 'timing', None)) is not None:
+                    timing.measure('input', monotonic() - sent_at)
                 params = signature.bind(interaction, *args, **kwargs)
                 params.apply_defaults()
                 values = params.arguments

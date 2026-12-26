@@ -69,7 +69,8 @@ git ls-remote --exit-code https://github.com/wk321425/coco-ww.git refs/heads/mai
 - 输入方式可选 `SendInput`。暂停和前台失焦时清理战斗过程中由 EchoDesk 发出的长按。队伍代码可使用 `src.combat.MacroKit`，导出 ZIP 时内嵌实现。`tools/char_fuzz.py` 可在离线模拟中检查卡死与松键。[前台输入](https://github.com/wk321425/coco-ww/commit/e2399d9) · [暂停处理](https://github.com/wk321425/coco-ww/commit/1bc4c6b) · [MacroKit](https://github.com/wk321425/coco-ww/commit/db0569d)
 - v1.0.11 的协奏识别补上 HUD 刻度和同色背景检查，录制可保存协奏区域原图，穗穗加固版施放 E 后只切一次人。侧键配置和复活传送等待沿用现有实现，莉莉使用本轮合入的官方修复。[协奏、录制和角色改动](https://github.com/wk321425/coco-ww/commit/7c4b632)
 - MacroKit 在观察到队伍 HUD 持续消失 16 秒后，于下一个宏标记交回战斗框架。等满协奏时跳过没有队伍 HUD 的画面。[HUD 退出保护](https://github.com/wk321425/coco-ww/commit/6b4ca95)
-- Windows 子会话中的拉海方块和宏长按走子会话输入，战斗录制通过任务调用记录输入。手动录制热键和按 F 开战适用于宿主机前台游戏窗口。
+- Windows 子会话中的拉海方块和宏长按走子会话输入。按 F 开战仅适用于宿主机前台游戏窗口。
+- 跑轴记录只通过任务调用记录自动战斗，可选记录其他战斗任务。已移除手动录制和热键轮询，旧手动模式升级后关闭录制，历史记录可继续复盘。「记录战斗时序诊断」默认关闭，开启后用于复盘与两局对比。
 - 自动战斗复核队伍头像，确认成员更换或识别出原先未知的角色后重新匹配队伍代码。同队代码热重载保留角色状态。[换队重识别](https://github.com/wk321425/coco-ww/commit/24fc455) · [热重载与当前角色恢复](https://github.com/wk321425/coco-ww/commit/11df4a7)
 - 跑轴复盘从本地记录统计切人耗时和自动 F，切人计时扣除队伍 HUD 消失的时段。两局对比可查看圈速、切人和角色站场差异，优先使用同队记录作为基准。[诊断与对比](https://github.com/wk321425/coco-ww/commit/944d8d7) · [基准局选择](https://github.com/wk321425/coco-ww/commit/ceec915)
 - 「自动打本」按角色库和共鸣链推荐队伍，通过现有工坊下载轴到同队存档。打本时按任务选择代码，常规战斗继续按当前生效的队伍和角色默认代码匹配。海墟上下半使用现有头像复核识别换队。[自动打本](https://github.com/wk321425/coco-ww/commit/9858ef0) · [配队与疲劳规则](https://github.com/wk321425/coco-ww/commit/400658b) · [上传教程](https://github.com/wk321425/coco-ww/commit/43e144a)

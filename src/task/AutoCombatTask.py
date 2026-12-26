@@ -116,9 +116,13 @@ class AutoCombatTask(BaseCombatTask, TriggerTask):
         self.reset_combat_state(reason)
 
     def sleep_check(self):
+        # TaskExecutor.sleep takes a fresh frame before invoking this callback.
+        prepared = None
+        if self.in_sleep_check and self.executor.current_task is self and self.executor.is_executor_thread():
+            prepared = self.executor.nullable_frame()
         if self._team_refresh is not None:
             self._team_refresh.check(self)
-        return super().sleep_check()
+        return super().sleep_check(prepared_frame=prepared)
 
     def check_combat(self):
         if self._team_refresh is not None:

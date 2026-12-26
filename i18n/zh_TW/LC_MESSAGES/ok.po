@@ -2593,13 +2593,9 @@ msgid "Combat Axis Recorder"
 msgstr "跑軸記錄"
 
 msgid ""
-"Record local combat inputs, switching, recognition, logs and game frames for"
-" replay. Manual recording uses the native PC game window with Auto Combat "
-"turned off."
-msgstr "在本地記錄按鍵、切人、識別、日誌和畫面以便復盤。手打記錄需要原生 PC 遊戲視窗，並關閉自動戰鬥。"
-
-msgid "Recording mode"
-msgstr "記錄模式"
+"Record automated combat inputs, switches, recognition, logs and game frames "
+"for local replay."
+msgstr "在本機儲存自動戰鬥的按鍵、切人、辨識結果、日誌和畫面，供復盤使用。"
 
 msgid "Automatic"
 msgstr "自動"
@@ -2631,19 +2627,6 @@ msgstr "保留記錄局數"
 msgid "Keep combat media"
 msgstr "保留畫面局數"
 
-msgid "Manual recording hotkey"
-msgstr "手開啟始或結束熱鍵"
-
-msgid "Start manual recording on enemy"
-msgstr "發現敵人時自動開始"
-
-msgid "Manual idle seconds"
-msgstr "手打空閒結束秒數"
-
-msgid ""
-"Automatic follows game automation. Manual follows your own combat inputs."
-msgstr "自動模式記錄指令碼操作，手打模式記錄你的戰鬥操作。"
-
 msgid "Include battles from on-demand tasks such as farming Echoes."
 msgstr "也記錄刷聲骸等手動啟動任務中的戰鬥。"
 
@@ -2670,18 +2653,6 @@ msgstr "在 logs/axis_runs 中保留最近這麼多局時間線。"
 
 msgid "Keep images, video and crops for this many recent recordings."
 msgstr "為最近這麼多局保留畫面、影片和識別區域。"
-
-msgid "Start or stop recording while the native PC game has focus."
-msgstr "原生 PC 遊戲視窗在前臺時，按這個鍵開始或結束記錄。"
-
-msgid ""
-"Start when an enemy is detected. The manual hotkey can still start or stop "
-"recording."
-msgstr "檢測到敵人時開始記錄，也可以用熱鍵開始或結束。"
-
-msgid ""
-"Finish enemy-started recordings after this long without an enemy or attack."
-msgstr "自動開始的記錄在指定時間內沒有敵人或進攻時結束。"
 
 msgid "Off"
 msgstr "關閉"
@@ -2853,20 +2824,8 @@ msgstr "適應視窗"
 msgid "{count} dropped frames"
 msgstr "丟失 {count} 幀"
 
-msgid "Manual recording started"
-msgstr "已開始記錄手打"
-
-msgid "Manual recording finished"
-msgstr "手打記錄已結束"
-
 msgid "Manual combat"
 msgstr "手打戰鬥"
-
-msgid "Turn off Auto Combat for manual recording"
-msgstr "關閉自動戰鬥後可記錄手打"
-
-msgid "Waiting for manual recording hotkey"
-msgstr "等待手打記錄熱鍵"
 
 msgid "Set All to Native"
 msgstr "全部設為預設"
@@ -3333,3 +3292,68 @@ msgstr "無法播放影片，請在錄製目錄中開啟 video.mp4。"
 
 msgid "Kept extra files in {folders}."
 msgstr "已保留下列目錄中多出的本機檔案：{folders}。"
+
+msgid "Record combat timing"
+msgstr "記錄戰鬥時序診斷"
+
+msgid "Save combat timing statistics for replay and recording comparisons."
+msgstr "儲存戰鬥時序統計，供復盤和兩局比較使用。"
+
+msgid ""
+"Read local Client.log (plaintext or XOR-obfuscated) from disk to annotate "
+"hits and skills without reading game memory."
+msgstr "僅讀取本機磁碟上的 Client.log（純文字或 XOR 混淆），標註命中和技能事件，不會讀取遊戲記憶體。"
+
+msgid "Timing performance"
+msgstr "時序效能"
+
+msgid "Samples"
+msgstr "樣本數"
+
+msgid "Mean (ms)"
+msgstr "平均 (ms)"
+
+msgid "Max (ms)"
+msgstr "最大 (ms)"
+
+msgid "Combat wait requested"
+msgstr "戰鬥等待目標"
+
+msgid "Combat wait elapsed"
+msgstr "戰鬥實際等待"
+
+msgid "Combat wait overrun"
+msgstr "戰鬥等待逾時偏差"
+
+msgid "Macro wait requested"
+msgstr "巨集等待目標"
+
+msgid "Macro wait elapsed"
+msgstr "巨集實際等待"
+
+msgid "Macro wait overrun"
+msgstr "巨集等待逾時偏差"
+
+msgid "Input call"
+msgstr "輸入呼叫"
+
+msgid "Input interval"
+msgstr "輸入間隔"
+
+msgid "Switch confirmation"
+msgstr "切人確認"
+
+msgid "Frame capture"
+msgstr "擷取畫面"
+
+msgid "OCR"
+msgstr "OCR"
+
+msgid "Frame reuses"
+msgstr "畫面重用次數"
+
+msgid "HUD reuses"
+msgstr "隊伍介面重用次數"
+
+msgid "Cooldown cache hits"
+msgstr "冷卻快取命中次數"

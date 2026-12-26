@@ -182,9 +182,8 @@ class BaseChar:
         self.cycle_start_time = time.time()
 
     def cycle_sleep(self, duration=0.1):
-        to_sleep = duration - (time.time() - self.cycle_start_time)
         self.task.check_f_break()
-        self.sleep(to_sleep)
+        self.sleep(max(0, duration - (time.time() - self.cycle_start_time)))
 
     def flying_based_on_resonance(self):
         if not self.has_cd('resonance') and not self.task.box_highlighted('resonance'):
@@ -504,8 +503,10 @@ class BaseChar:
             check_fun = self.is_forte_full
         if check_fun():
             self.task.mouse_down()
-            success = self.task.wait_until(lambda: not check_fun(), time_out=2)
-            self.task.mouse_up()
+            try:
+                success = self.task.wait_until(lambda: not check_fun(), time_out=2)
+            finally:
+                self.task.mouse_up()
             self.sleep(0.05)
             return success
 
@@ -835,11 +836,22 @@ class BaseChar:
         """返回角色类名作为其字符串表示。"""
         return self.__repr__()
 
+    def _wait_for_input_interval(self, interval, remaining):
+        # ok-script shares one wall-clock throttle across clicks and key presses.
+        # A rejected attempt must wait only for the outstanding part of the interval.
+        if interval <= 0 or remaining <= 0:
+            return
+        last = getattr(self.task, 'last_click_time', None)
+        wait = interval - (time.time() - last) if isinstance(last, (int, float)) else interval
+        if wait > 0:
+            self.precise_wait(min(remaining, interval, max(0.001, wait)))
+
     def normal_attack_until_can_switch(self):
         """普通攻击直到可以切人。"""
         self.task.click()
         while self.time_elapsed_accounting_for_freeze(self.last_perform) < 1.1:
             self.task.click(interval=0.1)
+            self._wait_for_input_interval(0.1, 1.1 - self.time_elapsed_accounting_for_freeze(self.last_perform))
 
     def need_fast_perform(self):
         current_char = self.task.get_current_char(raise_exception=False) if hasattr(self.task,
@@ -869,14 +881,14 @@ class BaseChar:
             click_resonance_if_ready_and_return (bool, optional): 如果共鸣技能可用, 是否立即释放并返回。默认为 False。
             until_con_full (bool, optional): 是否持续攻击直到协奏值满。默认为 False。
         """
-        start = time.time()
-        while time.time() - start < duration:
+        deadline = time.perf_counter() + duration
+        while time.perf_counter() < deadline:
             if click_resonance_if_ready_and_return and self.resonance_available():
                 return self.click_resonance()
             if until_con_full and self.is_con_full():
                 return
             self.task.click()
-            self.sleep(interval)
+            self.sleep(max(0, min(interval, deadline - time.perf_counter())))
         self.sleep(after_sleep)
 
     def continues_click_until(self, condition, time_out, interval=0.1):
@@ -902,9 +914,10 @@ class BaseChar:
             duration (float): 持续时间 (秒)。
             interval (float, optional): 每次发送按键的间隔。默认为 0.1。
         """
-        start = time.time()
-        while time.time() - start < duration:
+        deadline = time.perf_counter() + duration
+        while time.perf_counter() < deadline:
             self.task.send_key(key, interval=interval)
+            self._wait_for_input_interval(interval, deadline - time.perf_counter())
 
     def continues_right_click(self, duration, interval=0.1, direction_key=None):
         """持续进行鼠标右键点击操作一段时间，可选同时按住方向键。
@@ -916,12 +929,16 @@ class BaseChar:
         """
         if direction_key is not None:
             self.task.send_key_down(direction_key)
-            self.task.next_frame()
-        start = time.time()
-        while time.time() - start < duration:
-            self.task.click(interval=interval, key="right")
-        if direction_key is not None:
-            self.task.send_key_up(direction_key)
+        try:
+            if direction_key is not None:
+                self.task.next_frame()
+            deadline = time.perf_counter() + duration
+            while time.perf_counter() < deadline:
+                self.task.click(interval=interval, key="right")
+                self._wait_for_input_interval(interval, deadline - time.perf_counter())
+        finally:
+            if direction_key is not None:
+                self.task.send_key_up(direction_key)
 
     def normal_attack(self):
         """执行一次普通攻击。"""
@@ -938,8 +955,10 @@ class BaseChar:
         self.check_combat()
         self.logger.debug('开始重击')
         self.task.mouse_down()
-        self.sleep(duration)
-        self.task.mouse_up()
+        try:
+            self.sleep(duration)
+        finally:
+            self.task.mouse_up()
         self.sleep(0.01)
         self.logger.debug('重击结束')
 

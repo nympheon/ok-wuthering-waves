@@ -5,6 +5,28 @@ from dataclasses import dataclass, field
 from statistics import mean, median
 
 
+TIMINGS = {
+    'combat_requested': 'Combat wait requested', 'combat_elapsed': 'Combat wait elapsed',
+    'combat_overrun': 'Combat wait overrun', 'macro_requested': 'Macro wait requested',
+    'macro_elapsed': 'Macro wait elapsed', 'macro_overrun': 'Macro wait overrun',
+    'input': 'Input call', 'interval': 'Input interval', 'switch': 'Switch confirmation',
+    'frame': 'Frame capture', 'ocr': 'OCR',
+}
+REUSES = {'frame': 'Frame reuses', 'hud': 'HUD reuses', 'cooldown': 'Cooldown cache hits'}
+
+
+def timing_rows(timing, tr):
+    durations = timing.get('ms', {})
+    counts = timing.get('reuse', {})
+    for key, label in TIMINGS.items():
+        if row := durations.get(key):
+            yield (tr(label), str(row['count']),
+                   *(f'{row[k]:.2f}' for k in ('mean', 'p50', 'p95', 'p99', 'max')))
+    for key, label in REUSES.items():
+        if key in counts:
+            yield (tr(label), str(counts[key]), *('—',) * 5)
+
+
 @dataclass
 class Switch:
     start: float
@@ -14,6 +36,45 @@ class Switch:
     presses: int
     end: float = 0.0
     duration: float = 0.0
+
+
+class SwitchTracker:
+    """Measure from the first target key until its HUD confirmation, excluding hidden time."""
+
+    def __init__(self):
+        self.last_visible = self.pending = self.hidden_since = None
+        self.hidden_seconds = 0.0
+
+    def observe(self, event):
+        t = event['t']
+        if event['kind'] == 'field':
+            slot = event.get('slot')
+            if slot is None:
+                if self.hidden_since is None:
+                    self.hidden_since = t
+                return
+            if self.hidden_since is not None:
+                self.hidden_seconds += t - self.hidden_since
+                self.hidden_since = None
+            self.last_visible = slot
+            if self.pending and self.pending.after == slot:
+                switch, self.pending = self.pending, None
+                switch.end = t
+                switch.duration = max(0.0, t - self.hidden_seconds - switch.visible_start)
+                if switch.duration <= 4:
+                    switch.presses = max(1, switch.presses)
+                    return switch
+        elif event['kind'] == 'input' and event.get('action') in ('key', 'key down'):
+            key = str(event.get('key', ''))
+            if key in ('1', '2', '3', '4'):
+                target = int(key) - 1
+                if target == self.last_visible:
+                    return
+                visible = (self.hidden_since if self.hidden_since is not None else t) - self.hidden_seconds
+                if not self.pending or self.pending.after != target or visible - self.pending.visible_start > 4:
+                    self.pending = Switch(t, self.last_visible, target, visible, 0)
+                if self.hidden_since is None:
+                    self.pending.presses += 1
 
 
 @dataclass
@@ -30,6 +91,7 @@ class RunDiagnostics:
     f_switch_seconds: float = 0.0
     warnings: int = 0
     errors: int = 0
+    timing: dict = field(default_factory=dict)
 
     @property
     def switch_total(self):
@@ -77,12 +139,16 @@ def analyze_run(header, end, events):
     """Analyze the time-ordered output of replay.read_recording without reading any media."""
     duration = end['t'] if end else (events[-1]['t'] if events else 0.0)
     report = RunDiagnostics(team_names(header), duration, end.get('reason', '') if end else '')
-    slot = last_visible = pending = None
-    field_since = hidden_since = None
-    hidden_seconds = 0.0
+    if end and isinstance(end.get('timing'), dict):
+        report.timing = end['timing']
+    switches = SwitchTracker()
+    slot = field_since = None
     f_times = []
     for event in events:
         kind, t = event.get('kind'), event['t']
+        last_visible = switches.last_visible
+        if switch := switches.observe(event):
+            report.switches.append(switch)
         if kind == 'log':
             level = event.get('level')
             report.warnings += level in ('WARN', 'WARNING')
@@ -90,39 +156,17 @@ def analyze_run(header, end, events):
         elif kind == 'field':
             if slot is not None:
                 report.on_field[slot] += t - field_since
-            elif hidden_since is not None:
-                hidden_seconds += t - hidden_since
             slot = event.get('slot')
             field_since = t
-            hidden_since = t if slot is None else None
-            if slot is None:
-                continue
-            if slot != last_visible:
+            if slot is not None and slot != last_visible:
                 report.entries[slot].append(t)
-                last_visible = slot
-            if pending and pending.after == slot:
-                pending.end = t
-                pending.duration = max(0.0, t - hidden_seconds - pending.visible_start)
-                if pending.duration <= 4:
-                    pending.presses = max(1, pending.presses)
-                    report.switches.append(pending)
-                pending = None
         elif kind == 'input' and event.get('action') in ('key', 'key down'):
             key = str(event.get('key', '')).lower()
             if key == 'f':
-                # EchoDesk records "filename.py:line function". Manual inputs have no source.
+                # Only count F presses whose source identifies the automation method.
                 source = (event.get('source') or '').split()
                 if source and source[-1] in ('f_break', 'break_press'):
                     f_times.append(t)
-            elif key in ('1', '2', '3', '4'):
-                target = int(key) - 1
-                if target == last_visible:
-                    continue
-                visible_time = (hidden_since if hidden_since is not None else t) - hidden_seconds
-                if pending is None or pending.after != target or visible_time - pending.visible_start > 4:
-                    pending = Switch(t, last_visible, target, visible_time, 0)
-                if hidden_since is None:
-                    pending.presses += 1
     if slot is not None:
         report.on_field[slot] += max(0.0, duration - field_since)
     _measure_f_clusters(report, f_times)
@@ -179,6 +223,16 @@ def comparison_rows(base, current, tr):
     metric(tr('Switches'), len(base.switches), len(current.switches), 'd')
     metric(tr('Automated F time (s, estimated)'), base.f_seconds, current.f_seconds, '.2f')
     metric(tr('Warnings / errors'), base.warnings + base.errors, current.warnings + current.errors, 'd')
+
+    if base.timing and current.timing:
+        for key, label in TIMINGS.items():
+            a = base.timing.get('ms', {}).get(key)
+            b = current.timing.get('ms', {}).get(key)
+            if a or b:
+                for field_name, title in (('mean', tr('Mean (ms)')), ('p95', 'P95 (ms)'), ('p99', 'P99 (ms)')):
+                    metric(f'{tr(label)} · {title}', a and a[field_name], b and b[field_name], '.2f')
+        for key, label in REUSES.items():
+            metric(tr(label), base.timing.get('reuse', {}).get(key), current.timing.get('reuse', {}).get(key), 'd')
 
     def field_stats(report):
         return {name: (report.on_field[slot], len(report.entries.get(slot, ()))) for slot, name in report.names.items()}

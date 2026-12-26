@@ -16,6 +16,7 @@ from time import monotonic
 import cv2
 
 from . import gamelog
+from .timing import CombatTiming
 from .video import VIDEO_FPS, open_writer
 
 
@@ -130,23 +131,21 @@ def _fit_width(image, width, even=False):
 
 
 class Recording:
-    def __init__(self, root, task, scheduled_task, mode, settings):
+    def __init__(self, root, task, scheduled_task, settings):
         self.root = root
         self.task = task
         self.scheduled_task = scheduled_task
-        self.mode = mode
         self.settings = settings
+        self.timing = CombatTiming() if settings.get('timing') else None
         self.thread_id = threading.get_ident()
         wall = datetime.now().astimezone()
         self.wall_start = wall.timestamp()
         self.path = root / wall.strftime('%Y%m%d_%H%M%S_%f')
         self.started = monotonic()
-        task_name = 'Manual combat' if mode == 'Manual' else task.name
         self.header = {'kind': 'start', 't': 0, 'format': 1, 'date': wall.isoformat(),
-                       'mode': mode, 'task': task_name, 'team': party_snapshot(task),
+                       'mode': 'Automatic', 'task': task.name, 'team': party_snapshot(task),
                        'media': settings['media'], 'quality': settings['quality']}
-        if mode == 'Automatic':
-            self.header.update(_team_code_snapshot(task, self.header['team']))
+        self.header.update(_team_code_snapshot(task, self.header['team']))
         self.events = deque(maxlen=4000)
         self.recent_logs = deque(maxlen=60)
         self.recent_field = deque(maxlen=120)
@@ -170,7 +169,11 @@ class Recording:
         return round(max(0.0, (monotonic() if now is None else now) - self.started), 3)
 
     def add(self, kind, when=None, **fields):
+        if when is None:
+            when = monotonic()
         event = {'kind': kind, 't': self.elapsed(when), **fields}
+        if self.timing is not None and kind in ('input', 'field'):
+            self.timing.event(event, when)
         self.events.append(event)
         if kind == 'log':
             self.recent_logs.append(event)
@@ -237,6 +240,8 @@ class Recording:
     def close(self, reason):
         self.ending = {'kind': 'end', 't': self.elapsed(), 'reason': reason,
                        'dropped_frames': self.counts['dropped frames']}
+        if self.timing is not None:
+            self.ending['timing'] = self.timing.summary()
         self.messages.put((self.ending, None))
 
     def snapshot(self):
@@ -359,12 +364,12 @@ class Recorder:
         self.workers = []
         self.log_tap = LogTap(self)
 
-    def start(self, task, mode):
+    def start(self, task):
         with self.lock:
             if self.run is not None or not self.owner.enabled:
                 return self.run
             scheduled_task = getattr(self.executor, 'current_task', None) or task
-            run = Recording(self.root, task, scheduled_task, mode, self.owner.recording_settings())
+            run = Recording(self.root, task, scheduled_task, self.owner.recording_settings())
             self.workers = [thread for thread in self.workers if thread.is_alive()]
             self.workers.append(run.worker)
             self.run = run

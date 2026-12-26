@@ -7,7 +7,6 @@ from ok.device.capture_methods.child_session import ChildSessionCaptureMethod, C
 from ok.device.interaction_methods.child_session import ChildSessionInteraction
 from src.coco.f_key_start import FKeyStart
 from src.coco.macrokit import MacroKit
-from src.coco.recorder.manual import ManualDriver
 
 
 class TestChildSessionIntegration(unittest.TestCase):
@@ -32,8 +31,7 @@ class TestChildSessionIntegration(unittest.TestCase):
         host_press.assert_not_called()
         self.client.call.assert_called_once_with('mouse_down', x=-1, y=-1, key='left')
 
-    def test_host_hotkeys_do_not_use_child_window_focus(self):
+    def test_f_key_start_does_not_use_child_window_focus(self):
         game = SimpleNamespace(hwnd=self.window, is_browser=lambda: False)
         self.assertFalse(FKeyStart(game)._game_in_foreground())
-        self.assertEqual(0, ManualDriver._game_window(self.executor))
         self.client.call.assert_not_called()

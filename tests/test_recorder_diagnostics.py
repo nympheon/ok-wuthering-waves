@@ -37,6 +37,35 @@ def key(t, key, source='', action='key'):
 
 
 class TestRecorderDiagnostics(unittest.TestCase):
+    def test_legacy_recorder_config_only_keeps_automatic_recording_enabled(self):
+        from ok.util.config import Config
+        from src.coco.recorder.AxisRecorder import AxisRecorderTask
+
+        for mode, enabled in (('Manual', True), ('Manual', False), ('Automatic', True), ('Automatic', False)):
+            with self.subTest(mode=mode, enabled=enabled), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(Config, 'config_folder', tmp), \
+                    patch('src.coco.recorder.AxisRecorder.install_hooks') as install:
+                legacy = {'Recording mode': mode, 'Manual recording hotkey': 'F8',
+                          'Start manual recording on enemy': True, 'Manual idle seconds': 8}
+                path = Path(tmp) / 'AxisRecorderTask.json'
+                path.write_text(json.dumps({**legacy, '_enabled': enabled, 'Combat recording quality': 'Original'}))
+                executor = Mock(trigger_tasks=[])
+                task = AxisRecorderTask(executor=executor, app=None)
+                task.after_init()
+                self.addCleanup(task.on_destroy)
+                saved = json.loads(path.read_text(encoding='utf-8'))
+                expected = enabled and mode == 'Automatic'
+                self.assertEqual(task.enabled, expected)
+                self.assertEqual(saved['_enabled'], expected)
+                self.assertEqual(install.called, expected)
+                self.assertFalse(legacy.keys() & saved.keys())
+                self.assertEqual(task.recording_settings()['quality'], 'Original')
+                self.assertFalse(task.recording_settings()['timing'])
+                task.config['Record combat timing'] = True
+                self.assertTrue(task.recording_settings()['timing'])
+                self.assertFalse(task.should_trigger())
+                self.assertEqual(task.trigger_interval, 0)
+
     def test_recorder_replaced_in_place_by_task_reload(self):
         class AxisRecorderTask:
             def __init__(self):
@@ -52,7 +81,7 @@ class TestRecorderDiagnostics(unittest.TestCase):
         executor.trigger_tasks.clear()
         self.assertIsNone(hooks.recorder_for(executor))
 
-    def test_manual_switch_before_first_portrait(self):
+    def test_switch_before_first_portrait(self):
         report = analyze_run(header(), dict(t=2), [key(0.1, '2'), field(0.3, 1)])
         self.assertIn('Unknown → Iuno', diagnostic_text(report, str))
 
@@ -62,8 +91,8 @@ class TestRecorderDiagnostics(unittest.TestCase):
         recorder = Recorder(owner)
         owner.executor._axis_recording = recorder
         task = SimpleNamespace(executor=owner.executor)
-        recorder.run = SimpleNamespace(task=task, mode='Automatic')
-        next_run = SimpleNamespace(task=task, mode='Automatic', close=Mock())
+        recorder.run = SimpleNamespace(task=task)
+        next_run = SimpleNamespace(task=task, close=Mock())
 
         @hooks._combat_end
         def end(_task):
@@ -123,7 +152,7 @@ class TestRecorderDiagnostics(unittest.TestCase):
             return True
         send = hooks._input_call('send_key', 'key', send_key)
         task = SimpleNamespace(can_break=True, send_key=lambda key, **kwargs: send(emitter, key), click=Mock())
-        run = SimpleNamespace(mode='Automatic', scheduled_task=task)
+        run = SimpleNamespace(scheduled_task=task)
         recorder = SimpleNamespace(executor=SimpleNamespace(current_task=task, interaction=emitter),
                                    run=run, event=Mock())
         # Simulate a single execution-loop iteration without waiting or sending input.
@@ -148,12 +177,11 @@ class TestRecorderDiagnostics(unittest.TestCase):
                     member.index = i
                     members.append(member)
                 task = SimpleNamespace(chars=members, name='Auto Combat')
-                def make(mode):
-                    return Recording(Path(tmp), task, task, mode, settings).header
-                self.assertNotIn('team_ver', make('Automatic'))
+                first = Recording(Path(tmp), task, task, settings).header
+                self.assertEqual(first['mode'], 'Automatic')
+                self.assertNotIn('team_ver', first)
                 type(members[0]).__module__ = 'ok_ww_team_example'
-                self.assertEqual(make('Automatic')['team_ver'], '1.2')
-                self.assertNotIn('team_ver', make('Manual'))
+                self.assertEqual(Recording(Path(tmp), task, task, settings).header['team_ver'], '1.2')
 
 
 class TestRecorderComparisonPage(unittest.TestCase):
@@ -176,6 +204,21 @@ class TestRecorderComparisonPage(unittest.TestCase):
                   dict(kind='end', t=duration, reason='Combat ended')]
         (folder / 'events.jsonl').write_text('\n'.join(map(json.dumps, events)), encoding='utf-8')
         return folder
+
+    def test_legacy_manual_run_remains_readable_and_comparable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            automatic = self.write_run(root, 5, mode='Automatic', task='Auto Combat')
+            legacy = self.write_run(root, 10, mode='Manual', task='Manual combat')
+            tab = AxisRecorderTab()
+            self.addCleanup(tab.close)
+            tab.root = root
+            tab.refresh()
+            self.assertEqual(tab.folder, legacy)
+            self.assertEqual(tab.baseline.currentData(), automatic)
+            self.assertEqual(len(tab.report.switches), 1)
+            tab.pages.setCurrentIndex(1)
+            self.assertTrue(tab.comparison_text)
 
     def test_image_replay_prefetch_follows_latest_seek_and_drops_hidden_results(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -249,7 +292,8 @@ class TestRecorderComparisonPage(unittest.TestCase):
 
     def record_video(self, root):
         settings = dict(media='Video', quality='Standard', keep=5, keep_media=5)
-        run = Recording(root, None, None, 'Manual', settings)
+        task = SimpleNamespace(name='Auto Combat', chars=[])
+        run = Recording(root, task, task, settings)
         with patch('src.coco.recorder.recording.monotonic', side_effect=[run.started + i for i in range(5)]):
             for level in (0, 80, 160, 240):
                 run.frame(np.full((48, 64, 3), level, np.uint8))

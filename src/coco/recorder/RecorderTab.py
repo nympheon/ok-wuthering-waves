@@ -23,7 +23,7 @@ from ok.ui.qt.kit.tabs import TabStrip
 from ok.ui.qt.kit.theme import theme
 from ok.ui.qt.widget.CustomTab import CustomTab
 
-from .diagnostics import analyze_run, comparison_rows, diagnostic_text, team_names
+from .diagnostics import analyze_run, comparison_rows, diagnostic_text, team_names, timing_rows
 from .hooks import recorder_for
 from .gamelog import game_text, load_game_log
 from .recording import recordings, run_directory
@@ -421,6 +421,8 @@ class AxisRecorderTab(CustomTab):
         self.page_tabs = TabStrip('underline')
         self.page_tabs.add_tab('events', self.tr('Events'))
         self.page_tabs.add_tab('compare', self.tr('Compare recordings'))
+        self.timing_tab = self.page_tabs.add_tab('timing', self.tr('Timing performance'))
+        self.timing_tab.hide()
         self.page_tabs.set_current('events')
         self.add_widget(self.page_tabs)
 
@@ -480,6 +482,15 @@ class AxisRecorderTab(CustomTab):
         self.compare_table.setMinimumHeight(260)
         compare_layout.addWidget(self.compare_table)
         self.pages.addWidget(compare_page)
+        self.timing_table = QTableWidget(0, 7)
+        self.timing_table.setHorizontalHeaderLabels([
+            self.tr('Metric'), self.tr('Samples'), self.tr('Mean (ms)'),
+            'P50 (ms)', 'P95 (ms)', 'P99 (ms)', self.tr('Max (ms)')])
+        self.timing_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.timing_table.verticalHeader().hide()
+        self.timing_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.timing_table.horizontalHeader().setStretchLastSection(True)
+        self.pages.addWidget(self.timing_table)
         self.page_tabs.current_changed.connect(self._on_page_tab_changed)
         self.pages.currentChanged.connect(self._on_page_index_changed)
         self.add_widget(self.pages)
@@ -499,17 +510,30 @@ class AxisRecorderTab(CustomTab):
         self.refresh_timer.timeout.connect(self.refresh)
 
     def _on_page_tab_changed(self, key):
-        index = 1 if key == 'compare' else 0
+        index = self.page_tabs.keys().index(key)
         if self.pages.currentIndex() != index:
             self.pages.setCurrentIndex(index)
         else:
             self._update_comparison()
 
     def _on_page_index_changed(self, index):
-        key = 'compare' if index == 1 else 'events'
+        key = self.page_tabs.keys()[index]
         if self.page_tabs.current_key() != key:
             self.page_tabs.set_current(key)
         self._update_comparison()
+
+    def _show_timing(self, timing):
+        rows = list(timing_rows(timing, self.tr))
+        if not rows and self.page_tabs.current_key() == 'timing':
+            self.page_tabs.set_current('events')
+        self.timing_tab.setVisible(bool(rows))
+        self.timing_table.setRowCount(len(rows))
+        for row, values in enumerate(rows):
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                if column:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                self.timing_table.setItem(row, column, item)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -568,13 +592,14 @@ class AxisRecorderTab(CustomTab):
             self._update_buttons()
             return
         if folder != self.folder:
-            self._reset()
+            self._reset(switching=True)
         else:
             self._release_media()
         self.folder, self.file_stamp = folder, stamp
         if header:
             self.headers[folder] = header
         self.report = analyze_run(header, end, events)
+        self._show_timing(self.report.timing)
         diag = diagnostic_text(self.report, self.tr)
         self.status.setToolTip(diag)
         self.diagnostics_label.setText('  ·  '.join(line.strip() for line in diag.splitlines() if line.strip()))
@@ -612,13 +637,15 @@ class AxisRecorderTab(CustomTab):
             self.media.close()
         self.media = self.file_stamp = None
 
-    def _reset(self):
+    def _reset(self, *, switching=False):
         self._pause()
         self._release_media()
         self.folder = None
         self.report = self.baseline_override = self.comparison_stamp = None
         self.status.setToolTip('')
         self.diagnostics_label.hide()
+        if not switching:
+            self._show_timing({})
         self.events, self.team = [], {}
         self.duration = self.position = 0.0
         self.selected_event = None

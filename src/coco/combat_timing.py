@@ -8,6 +8,7 @@ from ok import FinishedException, Logger
 from ok.core.events import communicate
 from ok.device.interaction_methods.pynput import PynputInteraction
 from src.coco.foreground_input import SendInput
+from src.coco.recorder.timing import timing_for
 
 logger = Logger.get_logger(__name__)
 
@@ -205,9 +206,54 @@ def set_direct_mouse_release(task, callback):
                 watch.release_all()
 
 
+@contextmanager
+def _short_waits(executor, task):
+    """Keep TaskExecutor.sleep in charge of scene, pause, exit and periodic checks."""
+    original = executor._wait_for_activity
+    override = vars(executor).get('_wait_for_activity')
+
+    def wait(timeout, wake_version=None):
+        if (wake_version is None and 0 < timeout <= 0.05 and executor.current_task is task
+                and executor.is_executor_thread()):
+            # Returning after one slice lets the framework recheck its deadline and cancellation.
+            time.sleep(min(timeout, 0.005))
+            return False
+        return original(timeout) if wake_version is None else original(timeout, wake_version)
+
+    executor._wait_for_activity = wait
+    try:
+        yield
+    finally:
+        if executor._wait_for_activity is wait:
+            if override is None:
+                del executor._wait_for_activity
+            else:
+                executor._wait_for_activity = override
+
+
+def combat_sleep(task, seconds, sleep):
+    executor = task.executor
+    timing = timing_for(executor, task) if seconds > 0 else None
+    if timing is not None:
+        started = time.perf_counter()
+    if (0 < seconds <= 0.05 and (getattr(task, '_in_combat', False) or _watch(task) is not None)
+            and getattr(executor, 'current_task', None) is task
+            and callable(getattr(executor, '_wait_for_activity', None))
+            and executor.is_executor_thread()):
+        with _short_waits(executor, task):
+            result = sleep(seconds)
+    else:
+        result = sleep(seconds)
+    if timing is not None:
+        timing.wait('combat', seconds, time.perf_counter() - started)
+    return result
+
+
 def precise_wait(task, seconds):
     executor = task.executor
-    end = time.perf_counter() + max(0.0, seconds)
+    timing = timing_for(executor, task) if seconds > 0 else None
+    start = time.perf_counter()
+    end = start + max(0.0, seconds)
     while True:
         if executor.exit_event.is_set():
             raise FinishedException()
@@ -215,5 +261,7 @@ def precise_wait(task, seconds):
         check_rotation(task)
         remaining = end - time.perf_counter()
         if remaining <= 0:
+            if timing is not None:
+                timing.wait('macro', seconds, time.perf_counter() - start)
             return
         time.sleep(min(remaining, 0.025))

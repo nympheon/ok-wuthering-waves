@@ -196,6 +196,8 @@ class TestFrameVote(unittest.TestCase):
 
     def _make_cd_task(self, prev_cds, row_texts, recheck_map):
         task = AutoCombatTask.__new__(AutoCombatTask)
+        frame = object()
+        task._executor = SimpleNamespace(nullable_frame=lambda: frame)
         task.scene = SimpleNamespace(cd_refreshed=False)
         task.chars = [SimpleNamespace(index=0, is_current_char=True)]
         task.cds = {0: dict(prev_cds)} if prev_cds is not None else {}
@@ -208,6 +210,8 @@ class TestFrameVote(unittest.TestCase):
         next_calls = []
 
         def next_frame():
+            nonlocal frame
+            frame = object()
             next_calls.append(1)
             task.scene.cd_refreshed = False
 

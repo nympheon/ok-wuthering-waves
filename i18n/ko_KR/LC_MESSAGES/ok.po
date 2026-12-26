@@ -2473,13 +2473,9 @@ msgid "Combat Axis Recorder"
 msgstr "전투 로테이션 기록"
 
 msgid ""
-"Record local combat inputs, switching, recognition, logs and game frames for"
-" replay. Manual recording uses the native PC game window with Auto Combat "
-"turned off."
-msgstr "입력, 교대, 인식, 로그, 화면을 로컬에 기록합니다. 수동 기록은 PC 게임 창에서 자동 전투를 끈 상태로 사용합니다."
-
-msgid "Recording mode"
-msgstr "기록 모드"
+"Record automated combat inputs, switches, recognition, logs and game frames "
+"for local replay."
+msgstr "자동 전투 중의 입력, 교대, 인식 결과, 로그와 화면을 다시 볼 수 있도록 로컬에 저장합니다."
 
 msgid "Automatic"
 msgstr "자동"
@@ -2511,19 +2507,6 @@ msgstr "보관할 전투 기록 수"
 msgid "Keep combat media"
 msgstr "보관할 전투 화면 수"
 
-msgid "Manual recording hotkey"
-msgstr "수동 기록 단축키"
-
-msgid "Start manual recording on enemy"
-msgstr "적을 감지하면 수동 기록 시작"
-
-msgid "Manual idle seconds"
-msgstr "수동 기록 유휴 종료 시간(초)"
-
-msgid ""
-"Automatic follows game automation. Manual follows your own combat inputs."
-msgstr "자동은 자동화 동작을, 수동은 직접 입력한 전투 조작을 기록합니다."
-
 msgid "Include battles from on-demand tasks such as farming Echoes."
 msgstr "에코 파밍처럼 직접 시작한 작업의 전투를 포함합니다."
 
@@ -2550,18 +2533,6 @@ msgstr "logs/axis_runs에 보관할 최근 타임라인 수입니다."
 
 msgid "Keep images, video and crops for this many recent recordings."
 msgstr "최근 이 수만큼의 이미지, 동영상 및 인식 영역을 보관합니다."
-
-msgid "Start or stop recording while the native PC game has focus."
-msgstr "PC 게임 창에 포커스가 있을 때 기록을 시작하거나 중지합니다."
-
-msgid ""
-"Start when an enemy is detected. The manual hotkey can still start or stop "
-"recording."
-msgstr "적을 감지하면 기록을 시작합니다. 단축키로 시작하거나 중지할 수도 있습니다."
-
-msgid ""
-"Finish enemy-started recordings after this long without an enemy or attack."
-msgstr "이 시간 동안 적이나 공격이 없으면 자동으로 시작한 기록을 종료합니다."
 
 msgid "Off"
 msgstr "꺼짐"
@@ -2733,20 +2704,8 @@ msgstr "창에 맞추기"
 msgid "{count} dropped frames"
 msgstr "{count}개 프레임 누락"
 
-msgid "Manual recording started"
-msgstr "수동 기록을 시작했습니다"
-
-msgid "Manual recording finished"
-msgstr "수동 기록이 종료되었습니다"
-
 msgid "Manual combat"
 msgstr "수동 전투"
-
-msgid "Turn off Auto Combat for manual recording"
-msgstr "수동 기록을 사용하려면 자동 전투를 끄세요"
-
-msgid "Waiting for manual recording hotkey"
-msgstr "수동 기록 단축키 대기 중"
 
 msgid "Set All to Native"
 msgstr "모두 기본 버전으로"
@@ -3128,3 +3087,69 @@ msgstr "동영상을 재생할 수 없습니다. 녹화 폴더에서 video.mp4�
 
 msgid "Kept extra files in {folders}."
 msgstr "{folders}의 추가 로컬 파일을 유지했습니다."
+
+msgid "Record combat timing"
+msgstr "전투 타이밍 진단 기록"
+
+msgid "Save combat timing statistics for replay and recording comparisons."
+msgstr "다시 보기와 기록 비교에 사용할 전투 타이밍 통계를 저장합니다."
+
+msgid ""
+"Read local Client.log (plaintext or XOR-obfuscated) from disk to annotate "
+"hits and skills without reading game memory."
+msgstr ""
+"디스크의 로컬 Client.log(평문 또는 XOR 난독화)에서 명중과 스킬 정보를 가져옵니다. 게임 메모리는 읽지 않습니다."
+
+msgid "Timing performance"
+msgstr "타이밍 성능"
+
+msgid "Samples"
+msgstr "표본 수"
+
+msgid "Mean (ms)"
+msgstr "평균 (ms)"
+
+msgid "Max (ms)"
+msgstr "최대 (ms)"
+
+msgid "Combat wait requested"
+msgstr "전투 목표 대기 시간"
+
+msgid "Combat wait elapsed"
+msgstr "전투 실제 대기 시간"
+
+msgid "Combat wait overrun"
+msgstr "전투 대기 초과 시간"
+
+msgid "Macro wait requested"
+msgstr "매크로 목표 대기 시간"
+
+msgid "Macro wait elapsed"
+msgstr "매크로 실제 대기 시간"
+
+msgid "Macro wait overrun"
+msgstr "매크로 대기 초과 시간"
+
+msgid "Input call"
+msgstr "입력 호출"
+
+msgid "Input interval"
+msgstr "입력 간격"
+
+msgid "Switch confirmation"
+msgstr "캐릭터 교대 확인"
+
+msgid "Frame capture"
+msgstr "프레임 캡처"
+
+msgid "OCR"
+msgstr "OCR"
+
+msgid "Frame reuses"
+msgstr "프레임 재사용 횟수"
+
+msgid "HUD reuses"
+msgstr "파티 UI 재사용 횟수"
+
+msgid "Cooldown cache hits"
+msgstr "재사용 대기시간 캐시 적중 횟수"

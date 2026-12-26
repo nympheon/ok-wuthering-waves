@@ -105,7 +105,8 @@ class TestAnnaRotation(unittest.TestCase):
         anna.sleep.side_effect = advance
         # 1.5 seconds locked in Eclipse, then 2.6 seconds of attacks.
         anna.is_con_full = Mock(side_effect=lambda: clock >= 4.1)
-        with patch('src.char.BaseChar.time.time', side_effect=lambda: clock):
+        with (patch('src.char.BaseChar.time.time', side_effect=lambda: clock),
+              patch('src.char.BaseChar.time.perf_counter', side_effect=lambda: clock)):
             anna.do_perform()
         self.assertGreaterEqual(clock, 4.1)
         self.assertLess(clock, 4.25)

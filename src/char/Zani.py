@@ -299,9 +299,11 @@ class Zani(BaseChar):
                 if (result := self.wait_forte_full(sleep)) != State.DONE:
                     return result
                 self.task.mouse_down()
-                if (result := self.wait_forte_full(0.6)) != State.DONE:
-                    return result
-                self.task.mouse_up()
+                try:
+                    if (result := self.wait_forte_full(0.6)) != State.DONE:
+                        return result
+                finally:
+                    self.task.mouse_up()
                 wait_chair = 1.15
                 if (result := self.wait_forte_full(0.85, send_click=True)) != State.DONE:
                     return result

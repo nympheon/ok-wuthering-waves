@@ -2531,16 +2531,12 @@ msgid "Combat Axis Recorder"
 msgstr "Grabación de rotaciones"
 
 msgid ""
-"Record local combat inputs, switching, recognition, logs and game frames for"
-" replay. Manual recording uses the native PC game window with Auto Combat "
-"turned off."
+"Record automated combat inputs, switches, recognition, logs and game frames "
+"for local replay."
 msgstr ""
-"Guarda entradas, cambios, reconocimiento, registros y fotogramas para "
-"reproducirlos localmente. La grabación manual usa el juego de PC con el "
-"combate automático desactivado."
-
-msgid "Recording mode"
-msgstr "Modo de grabación"
+"Guarda en el equipo las acciones del combate automático, los cambios de "
+"personaje, los resultados del reconocimiento, los registros y las imágenes "
+"para su revisión."
 
 msgid "Automatic"
 msgstr "Automático"
@@ -2571,21 +2567,6 @@ msgstr "Cantidad de grabaciones guardadas"
 
 msgid "Keep combat media"
 msgstr "Cantidad de grabaciones con imágenes"
-
-msgid "Manual recording hotkey"
-msgstr "Atajo de grabación manual"
-
-msgid "Start manual recording on enemy"
-msgstr "Iniciar grabación manual al detectar un enemigo"
-
-msgid "Manual idle seconds"
-msgstr "Tiempo de inactividad manual (s)"
-
-msgid ""
-"Automatic follows game automation. Manual follows your own combat inputs."
-msgstr ""
-"El modo automático sigue la automatización. El modo manual graba tus "
-"acciones de combate."
 
 msgid "Include battles from on-demand tasks such as farming Echoes."
 msgstr ""
@@ -2625,23 +2606,6 @@ msgid "Keep images, video and crops for this many recent recordings."
 msgstr ""
 "Conserva imágenes, vídeo y recortes de esta cantidad de grabaciones "
 "recientes."
-
-msgid "Start or stop recording while the native PC game has focus."
-msgstr ""
-"Inicia o detén la grabación cuando el juego nativo de PC esté en primer "
-"plano."
-
-msgid ""
-"Start when an enemy is detected. The manual hotkey can still start or stop "
-"recording."
-msgstr ""
-"Inicia al detectar un enemigo. El atajo manual también permite iniciar o "
-"detener la grabación."
-
-msgid ""
-"Finish enemy-started recordings after this long without an enemy or attack."
-msgstr ""
-"Cierra las grabaciones automáticas tras este tiempo sin enemigos ni ataques."
 
 msgid "Off"
 msgstr "Desactivado"
@@ -2815,20 +2779,8 @@ msgstr "Ajustar a la ventana"
 msgid "{count} dropped frames"
 msgstr "{count} fotogramas omitidos"
 
-msgid "Manual recording started"
-msgstr "Grabación manual iniciada"
-
-msgid "Manual recording finished"
-msgstr "Grabación manual finalizada"
-
 msgid "Manual combat"
 msgstr "Combate manual"
-
-msgid "Turn off Auto Combat for manual recording"
-msgstr "Desactiva el combate automático para grabar manualmente"
-
-msgid "Waiting for manual recording hotkey"
-msgstr "Esperando el atajo de grabación manual"
 
 msgid "Set All to Native"
 msgstr "Todos con la nativa"
@@ -3265,3 +3217,72 @@ msgstr ""
 
 msgid "Kept extra files in {folders}."
 msgstr "Se han conservado los archivos adicionales en {folders}."
+
+msgid "Record combat timing"
+msgstr "Registrar diagnóstico de tiempos de combate"
+
+msgid "Save combat timing statistics for replay and recording comparisons."
+msgstr ""
+"Guarda estadísticas de tiempos de combate para revisar y comparar "
+"grabaciones."
+
+msgid ""
+"Read local Client.log (plaintext or XOR-obfuscated) from disk to annotate "
+"hits and skills without reading game memory."
+msgstr ""
+"Lee el archivo local Client.log en texto plano o con ofuscación XOR para "
+"identificar golpes y habilidades sin acceder a la memoria del juego."
+
+msgid "Timing performance"
+msgstr "Rendimiento temporal"
+
+msgid "Samples"
+msgstr "Muestras"
+
+msgid "Mean (ms)"
+msgstr "Media (ms)"
+
+msgid "Max (ms)"
+msgstr "Máx. (ms)"
+
+msgid "Combat wait requested"
+msgstr "Espera de combate prevista"
+
+msgid "Combat wait elapsed"
+msgstr "Espera de combate real"
+
+msgid "Combat wait overrun"
+msgstr "Exceso de espera en combate"
+
+msgid "Macro wait requested"
+msgstr "Espera de macro prevista"
+
+msgid "Macro wait elapsed"
+msgstr "Espera de macro real"
+
+msgid "Macro wait overrun"
+msgstr "Exceso de espera de la macro"
+
+msgid "Input call"
+msgstr "Llamada de entrada"
+
+msgid "Input interval"
+msgstr "Intervalo entre entradas"
+
+msgid "Switch confirmation"
+msgstr "Confirmación del cambio de personaje"
+
+msgid "Frame capture"
+msgstr "Captura de fotograma"
+
+msgid "OCR"
+msgstr "OCR"
+
+msgid "Frame reuses"
+msgstr "Fotogramas reutilizados"
+
+msgid "HUD reuses"
+msgstr "Reutilizaciones del HUD del equipo"
+
+msgid "Cooldown cache hits"
+msgstr "Aciertos de caché de enfriamiento"

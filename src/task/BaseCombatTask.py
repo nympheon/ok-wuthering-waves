@@ -13,9 +13,10 @@ from src.char import BaseChar
 from src.char.BaseChar import SwitchPriority, dot_color  # noqa
 from src.char.CharFactory import DOUBT_SCORE, apply_team_char_classes, char_names, get_char_by_pos, has_team_snapshots
 from src.coco.characters.base import switch_priority as coco_switch_priority
-from src.coco.combat_timing import (check_rotation, forget_held_input, release_paused_input,
+from src.coco.combat_timing import (check_rotation, combat_sleep, forget_held_input, release_paused_input,
                                     remember_held_input, set_direct_mouse_release)
 from src.coco.concerto import con_colors, con_hud_visible, measure_con_arc
+from src.coco.recorder.timing import note_reuse
 from src.combat.CombatCheck import CombatCheck
 from src.combat.frame_vote import can_sample_next_frame
 from src.task.BaseWWTask import isolate_white_text_to_black, isolate_dim_text_to_black, binarize_for_matching
@@ -178,9 +179,12 @@ class BaseCombatTask(CombatCheck):
     CD_DROP_CONFIRM_THRESHOLD = 1.5
 
     def refresh_cd(self):
-        if self.scene.cd_refreshed:
+        current = self.get_current_char()
+        index = current.index
+        if (self.scene.cd_refreshed and self.scene.cd_char is current and index in self.cds
+                and self.scene.cd_frame is not None and self.scene.cd_frame is self.executor.nullable_frame()):
+            note_reuse(self, 'cooldown')
             return
-        index = self.get_current_char().index
         cds = self.cds.get(index)
         if cds is None:
             cds = {}
@@ -226,6 +230,8 @@ class BaseCombatTask(CombatCheck):
                 new_cds[name] = self.read_skill_cd(name) if name in dropped else max(0.0, value - elapsed)
         cds['time'] = read_at
         cds.update(new_cds)
+        self.scene.cd_char = current
+        self.scene.cd_frame = self.executor.nullable_frame()
         self.scene.cd_refreshed = True
         self.log_debug(f'技能冷却信息已刷新：{cds}，距记录时间 {time.time() - cds["time"]} 秒')
 
@@ -1158,19 +1164,16 @@ class BaseCombatTask(CombatCheck):
             config_task = self.get_task_by_class(AutoCombatTask)
         return bool(config_task and config_task.config.get('Switch to Healer before and after Combat'))
 
-    def sleep_check(self):
-        """休眠指定时间, 并在休眠前后检查战斗状态。
-
-        Args:
-            timeout (float): 休眠的秒数。
-            check_combat (bool, optional): 是否在休眠前检查战斗状态。默认为 True。
-        """
+    def sleep_check(self, *, prepared_frame=None):
+        """Reuse the scheduler's frame only while it is still current."""
         check_rotation(self)
         if self.skip_combat_check:
             return
-        # self.log_debug(f'sleep_check {self._in_combat}')
         if self._in_combat:
-            self.next_frame()
+            if prepared_frame is not None and prepared_frame is self.executor.nullable_frame():
+                note_reuse(self, 'frame')
+            else:
+                self.next_frame()
             if not self.in_combat():
                 self.raise_not_in_combat('等待期间检测到战斗已结束')
 
@@ -1191,7 +1194,7 @@ class BaseCombatTask(CombatCheck):
     def sleep(self, timeout):
         if self._result_seen:
             self.stop_after_fight()  # 结算页上了, 角色代码接住脱战还在等: 不陪它等
-        return super().sleep(timeout)
+        return combat_sleep(self, timeout, super().sleep)
 
     def stop_after_fight(self):
         """自动打本(任务写了 fight_over): 宏按键前、等大招演完的时候(BaseChar.click_liberation)看一眼打完没有,
