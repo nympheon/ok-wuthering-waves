@@ -84,9 +84,8 @@ class EndgameTabTest(unittest.TestCase):
             mock.patch('src.coco.gui.HomeTab.start_task') as start,
             mock.patch('src.coco.gui.HomeTab.og.main_window', window),
         ):
-            home.quick_tabs.set_current(MODE_MATRIX)
-            home._toggle_quick_task()
-            home._open_quick_settings()
+            home.task_rows[MODE_MATRIX].button.click()
+            home.task_rows[MODE_MATRIX].settings.click()
         start.assert_called_once_with(task, home)
         endgame.show_mode.assert_called_once_with(MODE_MATRIX)
         window.switch_to.assert_called_once_with(endgame)

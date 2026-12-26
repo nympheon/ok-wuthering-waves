@@ -1,40 +1,53 @@
-"""Home quick controls adapted from coco-ww cd8c76e (HomeTab.py)."""
+"""Quick controls for the current party, auto combat and the five on-demand tasks."""
 
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QTimer, Qt
-from PySide6.QtWidgets import QHBoxLayout, QMenu, QVBoxLayout, QWidget
+from PySide6.QtCore import QPoint, QSignalBlocker, QSize, QTimer, Qt
+from PySide6.QtWidgets import QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QSizePolicy, QVBoxLayout, QWidget
 
 from ok import og
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.cards import Card
+from ok.ui.qt.kit.feedback import Pill
+from ok.ui.qt.kit.icons import icon
 from ok.ui.qt.kit.labels import Label
 from ok.ui.qt.kit.switch import Switch
-from ok.ui.qt.kit.tabs import TabStrip
+from ok.ui.qt.kit.theme import theme
 from ok.ui.qt.tasks.tasks_page import set_trigger_enabled, start_task, stop_task, task_active, task_status
 from ok.ui.qt.widget.CustomTab import CustomTab
-from ok.util.config import Config
 
 from src.coco.endgame.axis_catalog import MODE_MATRIX, MODE_TOWER, MODE_WASTES
 from src.coco.endgame.last_runs import LAST_RUNS_FILE, count_done, load_last_runs
-from src.coco.endgame.planner import COPY_NONE, COPY_TO_2, COPY_TO_3, wastes_level_label
+from src.coco.endgame.planner import COPY_NONE, COPY_TO_2, COPY_TO_3, WASTES_ENDLESS
 from src.coco.endgame.settings import SETTINGS_FILE, load_settings, matrix_stable, tower_copy, wastes_level_picks
+from src.coco.f_key_start import F_START_KEY
 from src.coco.gui.CombatAnalysisTab import CombatAnalysisTab
 from src.coco.gui.EndgameTab import EndgameTab
+from src.coco.gui.compact import compact_page, flow_row
+from src.coco.gui.portraits import team_icon
 from src.coco.keybar import SHOW as KEY_BAR_SHOW
 from src.coco.recorder.recording import party_snapshot
 from src.gui.CharacterCodeTab import CharacterCodeTab
 from src.ocr import get_ocr_backend_status, ocr_model_summary
 
 
+DAILY_MODE = 'daily'
 FARM_MODE = 'farm'
 QUICK_TASKS = {
-    FARM_MODE: ('FarmEchoTask', 'Farm 4C Echo'),
-    MODE_TOWER: ('TowerTask', 'Auto Tower'),
-    MODE_MATRIX: ('MatrixTask', 'Auto Matrix'),
-    MODE_WASTES: ('WastesTask', 'Auto Wastes'),
+    DAILY_MODE: ('DailyTask', 'Daily', 'calendar'),
+    FARM_MODE: ('FarmEchoTask', 'Farm 4C Echo', 'scan'),
+    MODE_TOWER: ('TowerTask', 'Auto Tower', 'layers'),
+    MODE_MATRIX: ('MatrixTask', 'Matrix', 'grid'),
+    MODE_WASTES: ('WastesTask', 'Whimpering Wastes', 'pulse'),
 }
+COMBAT_OPTIONS = (
+    ('Auto Target', 'Auto Target', 'Turn off to enable auto combat only when manually target enemy using middle click'),
+    ('Use Liberation', 'Open-world Liberation', 'Applies to the next open-world fight.'),
+    (F_START_KEY, 'Start with F', 'Press F in a focused challenge or dungeon to start combat before an enemy is visible.'),
+    ('Switch to Healer before and after Combat', 'Switch to healer', 'Switch to Healer before and after Combat'),
+)
 
 
 def _file_mtime(path):
@@ -42,6 +55,130 @@ def _file_mtime(path):
         return Path(path).stat().st_mtime_ns
     except OSError:
         return None
+
+
+def _divider():
+    line = QFrame()
+    line.setObjectName('navSeparator')
+    line.setFixedHeight(1)
+    return line
+
+
+class _Glyph(QLabel):
+    """A theme-aware icon tile for the home page."""
+
+    def __init__(self, name, tone='accent'):
+        super().__init__()
+        self.name = name
+        self.tone = tone
+        self.setFixedSize(34, 34)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        theme.changed.connect(self.refresh)
+        self.refresh()
+
+    def refresh(self):
+        color = theme.color(self.tone)
+        self.setStyleSheet(f'background: rgba({color.red()}, {color.green()}, {color.blue()}, 26); border-radius: 9px;')
+        self.setPixmap(icon(self.name, self.tone).pixmap(QSize(19, 19), self.devicePixelRatioF()))
+
+
+class _TaskRow(QWidget):
+    def __init__(self, name, glyph, run, configure, tr, extra=None):
+        super().__init__()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(16, 10, 16, 10)
+        layout.setSpacing(12)
+        layout.addWidget(_Glyph(glyph, 'accent' if glyph in ('calendar', 'scan') else 'success'))
+        text = QVBoxLayout()
+        text.setSpacing(2)
+        self.title = Label(name, 'strong', word_wrap=True)
+        self.details = Label('', 'caption', word_wrap=True)
+        self.details.setTextFormat(Qt.TextFormat.PlainText)
+        self.details.hide()
+        text.addWidget(self.title)
+        text.addWidget(self.details)
+        layout.addLayout(text, 1)
+        if extra is not None:
+            layout.addWidget(extra)
+        self.status = Pill()
+        self._translate = tr
+        self.settings = Button(tr('Settings'), size='small')
+        self.button = Button('', 'play', variant='tonal', size='small')
+        self.settings.clicked.connect(configure)
+        self.button.clicked.connect(run)
+        self.settings.setAccessibleName(f'{name} · {self.settings.text()}')
+        layout.addWidget(self.status)
+        layout.addWidget(self.settings)
+        layout.addWidget(self.button)
+
+    def update_task(self, task, executor, window, details):
+        tr = self._translate
+        enabled = task is not None and window is not None
+        self.button.setEnabled(enabled)
+        self.settings.setEnabled(enabled)
+        active = task is not None and task_active(task)
+        paused = task is not None and task.enabled and task.paused
+        status = task_status(task, executor) if task is not None and executor is not None else None
+        text, tone, tip = status or (tr('Ready'), 'neutral', '')
+        self.status.setText(text)
+        self.status.set_tone(tone)
+        self.status.setToolTip(tip)
+        action = tr('Stop' if active else 'Resume' if paused else 'Start')
+        if self.button.text() != action:
+            self.button.setText(action)
+            self.button.set_icon('stop' if active else 'play')
+            self.button.set_variant('primary' if active else 'tonal')
+            self.button.setAccessibleName(f'{self.title.text()} · {action}')
+        self.details.setText(details)
+        self.details.setVisible(bool(details))
+
+
+class _CombatOptions(QWidget):
+    """Keep each option together, reflowing the existing switches on resize."""
+
+    def __init__(self, tr, callback):
+        super().__init__()
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setHorizontalSpacing(20)
+        self.grid.setVerticalSpacing(10)
+        self.switches = {}
+        self.columns = 0
+        for key, label, hint in COMBAT_OPTIONS:
+            control = Switch()
+            control.toggled.connect(partial(callback, key))
+            self.switches[key] = control
+            row = _option(tr(label), tr(hint), control)
+            self.grid.addWidget(row, len(self.switches) - 1, 0, Qt.AlignmentFlag.AlignLeft)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        rows = [self.grid.itemAt(i).widget() for i in range(self.grid.count())]
+        gap = self.grid.horizontalSpacing()
+        cols = next(n for n in (4, 2, 1) if n == 1 or
+                    sum(max(w.sizeHint().width() for w in rows[i::n]) for i in range(n))
+                    + (n - 1) * gap <= self.width())
+        if self.columns != cols:
+            self.columns = cols
+            for row in rows:
+                self.grid.removeWidget(row)
+            for i, row in enumerate(rows):
+                self.grid.addWidget(row, i // cols, i % cols, Qt.AlignmentFlag.AlignLeft)
+
+
+def _option(title, tip, control):
+    box = QWidget()
+    label = Label(title, 'body')
+    control.setAccessibleName(title)
+    control.setToolTip(tip)
+    label.setToolTip(tip)
+    layout = QHBoxLayout(box)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(9)
+    layout.addWidget(label)
+    layout.addWidget(control)
+    return box
 
 
 class HomeTab(CustomTab):
@@ -57,105 +194,125 @@ class HomeTab(CustomTab):
 
     def __init__(self):
         super().__init__()
+        compact_page(self)
         self._endgame_settings_cache = (None, None)
         self._last_runs_cache = (None, None)
+        self._party = None
 
-        # Compact live status card: Party + active code source + OCR backend pill
-        status_body = QWidget()
-        status_layout = QVBoxLayout(status_body)
-        status_layout.setContentsMargins(0, 0, 0, 0)
-        status_layout.setSpacing(6)
-        party_row = QHBoxLayout()
-        self.team = Label('', 'body', word_wrap=True)
-        self.team.setTextFormat(Qt.TextFormat.PlainText)
-        party_row.addWidget(self.team, 1)
+        header = QHBoxLayout()
+        header.addWidget(Label(self.tr('Home'), 'title'), 1)
         self.ocr_status = Label('', 'caption')
-        self.ocr_status.setTextFormat(Qt.TextFormat.PlainText)
-        party_row.addWidget(self.ocr_status, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        status_layout.addLayout(party_row)
-        self.add_card(self.tr('Party & Runtime Status'), status_body)
+        header.addWidget(self.ocr_status)
+        self.addLayout(header)
+        self.add_widget(self._combat_card())
+        self.add_widget(self._party_card())
 
-        # Quick action cards row: Daily + Auto Combat + Quick Farm/Endgame
-        cards = QHBoxLayout()
-        daily_card, self.daily_status, self.daily_details, self.daily_button = self._card(
-            'Daily', self._toggle_daily, lambda: self._settings('DailyTask'))
-        cards.addWidget(daily_card, 1)
-
-        combat_card, self.combat_status, self.combat_details, self.combat_button = self._card(
-            'Auto Combat', self._toggle_combat, lambda: self._settings('AutoCombatTask'))
-        key_bar_row = QHBoxLayout()
-        key_bar_label = Label(self.tr(KEY_BAR_SHOW), 'secondary')
-        key_bar_tip = self.tr('战斗时在游戏画面上显示当前角色这一段按哪些键（仅支持宿主机原生 PC 窗口）')
-        key_bar_label.setToolTip(key_bar_tip)
-        self.key_bar_toggle = Switch(False, combat_card)
-        self.key_bar_toggle.setToolTip(key_bar_tip)
-        self.key_bar_toggle.toggled.connect(self._toggle_key_bar)
-        key_bar_row.addWidget(key_bar_label)
-        key_bar_row.addWidget(self.key_bar_toggle)
-        key_bar_row.addStretch(1)
-        combat_card.layout().addLayout(key_bar_row)
-        cards.addWidget(combat_card, 1)
-
-        self.quick_settings = Config('EchoDeskHome', {'quick_mode': FARM_MODE})
-        self.active_quick_mode = None
-        farm_card, self.farm_status, self.farm_details, self.farm_button = self._card(
-            None, self._toggle_quick_task, self._open_quick_settings)
-        self.quick_tabs = TabStrip()
-        for mode, (_, label) in QUICK_TASKS.items():
-            self.quick_tabs.add_tab(mode, self.tr(label))
-        mode = self.quick_settings.get('quick_mode', FARM_MODE)
-        self.quick_tabs.set_current(mode if mode in QUICK_TASKS else FARM_MODE)
-        farm_card.layout().insertWidget(0, self.quick_tabs)
-        self.farm_target = Button(self.tr('Farm target'), 'chevron-down')
-        self.farm_target.clicked.connect(self._open_quick_target)
-        farm_card.layout().addWidget(self.farm_target, alignment=Qt.AlignmentFlag.AlignLeft)
-        cards.addWidget(farm_card, 1)
-        self.addLayout(cards)
-
-        tools = QHBoxLayout()
-        code_btn = Button(self.tr('Character Code'), 'code')
-        code_btn.clicked.connect(lambda: self._open_tab(CharacterCodeTab))
-        tools.addWidget(code_btn)
-        dashboard = Button(self.tr('Live Dashboard'), 'pulse')
+        card = Card()
+        rows = QVBoxLayout(card)
+        rows.setContentsMargins(0, 0, 0, 0)
+        rows.setSpacing(0)
+        self.task_rows = {}
+        self.farm_target = Button(self.tr('Farm target'), 'chevron-down', variant='subtle', size='small')
+        self.farm_target.clicked.connect(self._farm_menu)
+        for mode, (task_name, label, glyph) in QUICK_TASKS.items():
+            if self.task_rows:
+                rows.addWidget(_divider())
+            row = _TaskRow(self.tr(label), glyph, partial(self._toggle_task, task_name),
+                           partial(self._open_task_settings, mode), self.tr, self.farm_target if mode == FARM_MODE else None)
+            self.task_rows[mode] = row
+            rows.addWidget(row)
+        self.add_widget(card)
+        dashboard = Button(self.tr('Live Dashboard'), 'pulse', variant='subtle')
         dashboard.clicked.connect(lambda: self._open_analysis(replay=False))
-        tools.addWidget(dashboard)
-        replay = Button(self.tr('Combat Replay'), 'play')
+        replay = Button(self.tr('Combat Replay'), 'history', variant='subtle')
         replay.clicked.connect(lambda: self._open_analysis(replay=True))
-        tools.addWidget(replay)
-        tools.addStretch()
-        self.addLayout(tools)
+        self.addLayout(flow_row(dashboard, replay))
+        self.vBoxLayout.addStretch(1)
 
         self.timer = QTimer(self)
         self.timer.setInterval(500)
         self.timer.timeout.connect(self.refresh)
-        self.quick_tabs.current_changed.connect(self._on_quick_mode_changed)
-        # Settings can enable the overlay while Home is hidden and its refresh timer is stopped.
         self._key_bar_timer = QTimer(self)
         self._key_bar_timer.timeout.connect(self._ensure_key_bar)
         self._key_bar_timer.start(1000)
         self._ensure_key_bar()
 
-    def _card(self, title, trigger, settings):
+    def _combat_card(self):
         card = Card()
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(18, 16, 18, 16)
-        if title:
-            layout.addWidget(Label(self.tr(title), 'subtitle'))
-        status = Label('', 'body')
-        layout.addWidget(status)
-        details = Label('', 'secondary', word_wrap=True)
-        details.setTextFormat(Qt.TextFormat.PlainText)
-        layout.addWidget(details, 1)
+        layout.setContentsMargins(16, 13, 16, 13)
+        layout.setSpacing(12)
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        top.addWidget(_Glyph('bolt'))
+        top.addWidget(Label(self.tr('Auto Combat'), 'subtitle'))
+        self.combat_status = Pill()
+        top.addWidget(self.combat_status)
+        top.addStretch()
+        self.key_bar_toggle = Switch()
+        self.key_bar_toggle.toggled.connect(self._toggle_key_bar)
+        top.addWidget(_option(self.tr('Key overlay'), self.tr('Show the current combo over the game on the host PC.'),
+                              self.key_bar_toggle))
         actions = QHBoxLayout()
-        button = Button('', 'play', variant='primary')
-        button.clicked.connect(trigger)
-        actions.addWidget(button)
-        options = Button(self.tr('Settings'), 'gear')
-        options.clicked.connect(settings)
-        actions.addWidget(options)
+        actions.setSpacing(8)
         actions.addStretch()
-        layout.addLayout(actions)
-        return card, status, details, button
+        self.combat_settings = Button(self.tr('Detailed settings'), 'gear')
+        self.combat_settings.clicked.connect(lambda: self._settings('AutoCombatTask'))
+        self.combat_button = Button('', 'play', variant='primary')
+        self.combat_button.clicked.connect(self._toggle_combat)
+        actions.addWidget(self.combat_settings)
+        actions.addWidget(self.combat_button)
+        self.combat_header = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.combat_header.setSpacing(12)
+        self.combat_header.addLayout(top, 1)
+        self.combat_header.addLayout(actions)
+        layout.addLayout(self.combat_header)
+        self.combat_details = Label('', 'secondary', word_wrap=True)
+        self.combat_details.hide()
+        layout.addWidget(self.combat_details)
+        layout.addWidget(_divider())
+        self.options = _CombatOptions(self.tr, self._set_combat_option)
+        layout.addWidget(self.options)
+        return card
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_header()
+
+    def _fit_header(self):
+        header = self.combat_header
+        width = (self.viewport().width() - self.vBoxLayout.contentsMargins().left()
+                 - self.vBoxLayout.contentsMargins().right() - 32)
+        required = header.itemAt(0).sizeHint().width() + header.itemAt(1).sizeHint().width() + header.spacing()
+        direction = QBoxLayout.Direction.TopToBottom if required > width else QBoxLayout.Direction.LeftToRight
+        if header.direction() != direction:
+            header.setDirection(direction)
+            header.setStretch(0, 0 if direction == QBoxLayout.Direction.TopToBottom else 1)
+
+    def _party_card(self):
+        card = Card()
+        row = QHBoxLayout(card)
+        row.setContentsMargins(16, 12, 16, 12)
+        row.setSpacing(10)
+        self.party_icon = _Glyph('users', 'success')
+        row.addWidget(self.party_icon)
+        self.portraits = QLabel()
+        row.addWidget(self.portraits)
+        text = QVBoxLayout()
+        text.setSpacing(3)
+        self.party_label = Label(self.tr('Current party'), 'caption', word_wrap=True)
+        self.team = Label('', 'strong', word_wrap=True)
+        self.team.setTextFormat(Qt.TextFormat.PlainText)
+        text.addWidget(self.party_label)
+        text.addWidget(self.team)
+        row.addLayout(text, 1)
+        code = Button(self.tr('Character Code'), 'code')
+        code.clicked.connect(lambda: self._open_tab(CharacterCodeTab))
+        self.workshop = Button(self.tr('Team Workshop'), 'download', variant='tonal')
+        self.workshop.clicked.connect(self._open_workshop)
+        row.addWidget(code)
+        row.addWidget(self.workshop)
+        return card
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -186,35 +343,89 @@ class HomeTab(CustomTab):
         window = getattr(og, 'main_window', None)
         executor = self.executor or getattr(og, 'executor', None)
         current = getattr(executor, 'current_task', None)
-        auto, farm = self._task('AutoCombatTask'), self._task('FarmEchoTask')
-        daily = self._task('DailyTask')
-        members = party_snapshot(current) or party_snapshot(auto) or party_snapshot(farm)
-        if members:
-            parts = []
-            for member in members:
-                name = self.tr(member['name'])
-                source = member.get('code_source')
-                parts.append(f'{name} [{source}]' if source else name)
-            self.team.setText('  ·  '.join(parts))
-        else:
-            self.team.setText(self.tr('Party not recognized yet'))
+        auto = self._task('AutoCombatTask')
+        self._show_party(party_snapshot(current) or party_snapshot(auto) or party_snapshot(self._task('FarmEchoTask')))
         self._show_ocr_status()
-        self._show_daily(daily, window, executor)
         self._show_combat(auto, current)
-        quick_tasks = {mode: self._task(name) for mode, (name, _) in QUICK_TASKS.items()}
-        active = [mode for mode, task in quick_tasks.items() if task is not None and task_active(task)]
-        running = next((mode for mode in active if quick_tasks[mode] is current), active[0] if active else None)
-        if running != self.active_quick_mode:
-            self.active_quick_mode = running
-            if running is not None:
-                self.quick_tabs.set_current(running)
-        mode = self.quick_tabs.current_key()
-        task = quick_tasks[mode]
-        self._show_quick_status(task, window, executor)
-        if mode == FARM_MODE:
-            self._show_farm(task)
+        for mode, row in self.task_rows.items():
+            task = self._task(QUICK_TASKS[mode][0])
+            if task is None:
+                details = ''
+            elif mode == DAILY_MODE:
+                details = self._daily_details(task)
+            elif mode == FARM_MODE:
+                details = self._farm_details(task)
+            else:
+                details = self._endgame_details(mode, task)
+            row.update_task(task, executor, window, details)
+        self.farm_target.setEnabled(self._task('FarmEchoTask') is not None)
+
+    def _show_party(self, members):
+        from src.char.CharFactory import char_dict
+
+        team = tuple(member['class'] for member in members)
+        registered = {info['cls'].__name__ for info in char_dict.values()}
+        complete = len(team) == len(set(team)) == 3 and registered.issuperset(team)
+        self._party = team if complete else None
+        self.workshop.setText(self.tr('Party workshop') if complete else self.tr('Team Workshop'))
+        self.party_icon.setVisible(not complete)
+        self.portraits.setVisible(complete)
+        if complete:
+            ratio = self.devicePixelRatioF()
+            self.portraits.setPixmap(team_icon(team, ratio=ratio).pixmap(QSize(100, 32), ratio))
+
+        sources = {'原生': 'Native', '队伍代码': 'Team Code', '打本变体': 'Endgame variant'}
+        title = self.tr('Current party')
+        names = [self.tr(m['name']) for m in members]
+        codes = [self.tr(sources.get(m.get('code_source'), m.get('code_source') or '')) for m in members]
+        if codes and len(set(codes)) == 1 and codes[0]:
+            title += '  ·  ' + codes[0]
         else:
-            self._show_endgame(mode, task)
+            names = [f'{name} [{src}]' if src else name for name, src in zip(names, codes)]
+        self.party_label.setText(title)
+        self.team.setText('  ·  '.join(names) if names else self.tr('Party not recognized yet'))
+
+    def _open_workshop(self):
+        window = og.main_window
+        if window is not None and (tab := window.findChild(CharacterCodeTab)) is not None:
+            tab.open_workshop_for_team(self._party)
+
+    def _set_combat_option(self, key, enabled):
+        if (task := self._task('AutoCombatTask')) is None:
+            return
+        task.config[key] = enabled
+        detail = getattr(getattr(og.main_window, 'tasks_page', None), 'detail', None)
+        if detail is not None and detail.task is task and detail.form is not None:
+            detail.form.update_config()
+
+    def _show_combat(self, task, current):
+        self.combat_button.setEnabled(task is not None)
+        self.combat_settings.setEnabled(task is not None and og.main_window is not None)
+        enabled = task is not None and task.enabled
+        active = enabled and current is task and getattr(task, '_in_combat', False)
+        self.combat_status.setText(self.tr('In combat' if active else 'Enabled' if enabled else 'Disabled'))
+        self.combat_status.set_tone('success' if active else 'accent' if enabled else 'neutral')
+        action = self.tr('Disable' if enabled else 'Enable')
+        if self.combat_button.text() != action:
+            self.combat_button.setText(action)
+            self.combat_button.set_icon('stop' if enabled else 'play')
+            self._fit_header()
+        for key, switch in self.options.switches.items():
+            switch.setEnabled(task is not None)
+            with QSignalBlocker(switch):
+                switch.setChecked(bool(task is not None and task.config.get(key, False)))
+        errors = []
+        if getattr(getattr(task, '_f_key_start', None), 'listen_failed', False):
+            errors.append(self.tr('F-key hook failed'))
+        key_bar = getattr(getattr(og, 'my_app', None), 'key_bar', None)
+        if getattr(getattr(key_bar, '_watch', None), 'last_error', None):
+            errors.append(self.tr('Key bar error'))
+        self.combat_details.setText('  ·  '.join(errors))
+        self.combat_details.setVisible(bool(errors))
+        basic = self._basic_config()
+        self.key_bar_toggle.setEnabled(basic is not None)
+        with QSignalBlocker(self.key_bar_toggle):
+            self.key_bar_toggle.setChecked(bool(basic and basic.get(KEY_BAR_SHOW)))
 
     def _show_ocr_status(self):
         info = get_ocr_backend_status()
@@ -226,17 +437,7 @@ class HomeTab(CustomTab):
             self.ocr_status.setText(self.tr(label.get(info['scheduling_mode'], 'OCR: CPU')))
             self.ocr_status.setToolTip(f"{info['device_name']}\n{ocr_model_summary(info, self.tr)}")
 
-    def _show_daily(self, task, window, executor):
-        self.daily_button.setEnabled(task is not None and window is not None)
-        active = task is not None and task_active(task)
-        paused = task is not None and task.enabled and task.paused
-        status = task_status(task, executor) if task is not None and executor is not None else None
-        self.daily_status.setText(status[0] if status else self.tr('Ready'))
-        self.daily_button.setText(self.tr('Stop' if active else 'Resume' if paused else 'Start'))
-        self.daily_button.set_icon('stop' if active else 'play')
-        if task is None:
-            self.daily_details.clear()
-            return
+    def _daily_details(self, task):
         details = []
         info = getattr(task, 'info', None) or {}
         if (stamina := info.get('current_stamina')) is not None:
@@ -244,48 +445,9 @@ class HomeTab(CustomTab):
         for key in ('Daily Activity', 'Task Progress'):
             if info.get(key):
                 details.append(f'{self.tr(key)}: {info[key]}')
-        self.daily_details.setText('  ·  '.join(details))
+        return '  ·  '.join(details)
 
-    def _show_combat(self, task, current):
-        self.combat_button.setEnabled(task is not None)
-        enabled = task is not None and task.enabled
-        active = enabled and current is task and getattr(task, '_in_combat', False)
-        self.combat_status.setText(self.tr('In combat' if active else 'Enabled' if enabled else 'Disabled'))
-        self.combat_button.setText(self.tr('Disable' if enabled else 'Enable'))
-        self.combat_button.set_icon('stop' if enabled else 'play')
-        keys = ('Auto Target', 'Use Liberation', 'Start Combat with F')
-        options = [self.tr(key) for key in keys if task is not None and task.config.get(key, False)]
-        f_start = getattr(task, '_f_key_start', None)
-        if f_start is not None and getattr(f_start, 'listen_failed', False):
-            options.append(self.tr('F-key hook failed'))
-        key_bar = getattr(getattr(og, 'my_app', None), 'key_bar', None)
-        if key_bar is not None and getattr(getattr(key_bar, '_watch', None), 'last_error', None):
-            options.append(self.tr('Key bar error'))
-        self.combat_details.setText('  ·  '.join(options))
-        basic = self._basic_config()
-        self.key_bar_toggle.setEnabled(basic is not None)
-        checked = bool(basic.get(KEY_BAR_SHOW)) if basic is not None else False
-        if self.key_bar_toggle.isChecked() != checked:
-            self.key_bar_toggle.blockSignals(True)
-            self.key_bar_toggle.setChecked(checked)
-            self.key_bar_toggle.blockSignals(False)
-
-    def _show_quick_status(self, task, window, executor):
-        self.farm_button.setEnabled(task is not None and window is not None)
-        self.farm_target.setEnabled(task is not None)
-        active = task is not None and task_active(task)
-        paused = task is not None and task.enabled and task.paused
-        status = task_status(task, executor) if task is not None and executor is not None else None
-        self.farm_status.setText(status[0] if status else self.tr('Ready'))
-        self.farm_button.setText(self.tr('Stop' if active else 'Resume' if paused else 'Start'))
-        self.farm_button.set_icon('stop' if active else 'play')
-
-    def _show_farm(self, task):
-        self.farm_target.setText(self.tr('Farm target'))
-        self.farm_target.set_icon('chevron-down')
-        if task is None:
-            self.farm_details.clear()
-            return
+    def _farm_details(self, task):
         target = task.config.get('Teleport to Boss')
         boss = task.config.get('Boss', 'Other')
         configs = [self.tr(target)] if target and target != 'No' else []
@@ -303,31 +465,29 @@ class HomeTab(CustomTab):
             configs.append(self.tr('{count} Echoes').format(count=count))
         if (rate := task.info.get('Echo per Hour')) is not None:
             configs.append(self.tr('{rate} per hour').format(rate=rate))
-        self.farm_details.setText('  ·  '.join(configs))
+        return '  ·  '.join(configs)
 
-    def _show_endgame(self, mode, task):
-        self.farm_target.setText(self.tr('Endgame Settings'))
-        self.farm_target.set_icon('chevron-right')
-        if task is None:
-            self.farm_details.clear()
-            return
+    def _endgame_details(self, mode, task):
         options = self._cached_endgame_settings()
         if mode == MODE_TOWER:
-            copy_label = {COPY_NONE: '三座塔 12 层', COPY_TO_2: '残响、回音第 3–4 层 + 深境之塔',
-                          COPY_TO_3: '残响、回音第 4 层 + 深境之塔'}
-            target = task.config.get(task.CONFIG_ONLY) or copy_label[tower_copy(options)]
+            copy_label = {COPY_NONE: 'All 12 floors', COPY_TO_2: 'Side towers 3–4 + Hazard Tower',
+                          COPY_TO_3: 'Side towers 4 + Hazard Tower'}
+            target = task.config.get(task.CONFIG_ONLY) or self.tr(copy_label[tower_copy(options)])
         elif mode == MODE_MATRIX:
-            target = task.config.get(task.CONFIG_SUB, '奇点扩张') if matrix_stable(options) else '奇点扩张'
+            stable = matrix_stable(options) and task.config.get(task.CONFIG_SUB) == '稳态协议'
+            target = self.tr('Stable Protocol' if stable else 'Singularity Expansion')
             if limit := task.config.get(task.CONFIG_MAX):
-                target += f' · 最多 {limit} 队'
+                target += ' · ' + self.tr('Up to {count} teams').format(count=limit)
         else:
-            target = '、'.join(wastes_level_label(level) for level in wastes_level_picks(options))
+            target = ' · '.join(self.tr('Endless') if level == WASTES_ENDLESS else
+                                self.tr('Floor {level}').format(level=level) for level in wastes_level_picks(options))
         details = [target] if target else []
         if task.config.get(task.CONFIG_REHEARSAL, False):
             details.append(self.tr('Formation only'))
         if task_active(task) and getattr(task, 'running', False):
             done = count_done(mode, getattr(task, 'results', ()))
-            total = getattr(task, 'planned', 0)
+            # Matrix plans map slots to candidates and can change as a run progresses.
+            total = 0 if mode == MODE_MATRIX else getattr(task, 'planned', 0)
             progress = f'{done}/{total}' if total else str(done)
             details.append(self.tr('Progress {count}').format(count=progress))
         elif record := self._cached_last_runs().get(mode):
@@ -341,11 +501,7 @@ class HomeTab(CustomTab):
                 details.append(self.tr('Last run {date} · {count}').format(date=date, count=count))
                 if record.get('rehearsal'):
                     details.append(self.tr('Last run formed teams only'))
-        self.farm_details.setText('  ·  '.join(details))
-
-    def _on_quick_mode_changed(self, mode):
-        self.quick_settings['quick_mode'] = mode
-        self.refresh()
+        return '  ·  '.join(details)
 
     def _farm_menu(self):
         task = self._task('FarmEchoTask')
@@ -405,8 +561,8 @@ class HomeTab(CustomTab):
                     for form in getattr(section, 'forms', ()):
                         form.update_config()
 
-    def _toggle_daily(self):
-        if (task := self._task('DailyTask')) is not None:
+    def _toggle_task(self, name):
+        if (task := self._task(name)) is not None:
             if task_active(task):
                 stop_task(task)
             else:
@@ -418,25 +574,9 @@ class HomeTab(CustomTab):
             set_trigger_enabled(task, not task.enabled)
             self.refresh()
 
-    def _toggle_quick_task(self):
-        name, _ = QUICK_TASKS[self.quick_tabs.current_key()]
-        if (task := self._task(name)) is not None:
-            if task_active(task):
-                stop_task(task)
-            else:
-                start_task(task, self)
-            self.refresh()
-
-    def _open_quick_target(self):
-        if self.quick_tabs.current_key() == FARM_MODE:
-            self._farm_menu()
-        else:
-            self._open_quick_settings()
-
-    def _open_quick_settings(self):
-        mode = self.quick_tabs.current_key()
-        if mode == FARM_MODE:
-            self._settings('FarmEchoTask')
+    def _open_task_settings(self, mode):
+        if mode in (DAILY_MODE, FARM_MODE):
+            self._settings(QUICK_TASKS[mode][0])
         elif (window := og.main_window) is not None and (tab := window.findChild(EndgameTab)) is not None:
             tab.show_mode(mode)
             window.switch_to(tab)
