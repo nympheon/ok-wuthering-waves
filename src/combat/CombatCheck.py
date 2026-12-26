@@ -13,6 +13,7 @@ from src.Labels import Labels
 from src.char.Roccia import Roccia
 from src.coco.recorder.timing import timed_task_method
 from src.combat.frame_vote import confirm_state, target_and_health
+from src.combat.health_bar import local_health_bars
 from src.task.BaseWWTask import BaseWWTask
 
 logger = Logger.get_logger(__name__)
@@ -433,8 +434,12 @@ class CombatCheck(BaseWWTask):
             min_width = self.width_of_screen(100 / 3840)
 
         browser = self.is_browser()
-        boxes = find_color_rectangles(self.frame, enemy_health_color_red, min_width, min_height,
-                                       max_height=max_height, threshold=CLOUD_HEALTH_BAR_FILL if browser else 0.95)
+        frame = self.frame
+        boxes = local_health_bars(getattr(self, 'executor', None), frame, enemy_health_color_red, min_width, min_height,
+                                  max_height, browser)
+        if boxes is None:
+            boxes = find_color_rectangles(frame, enemy_health_color_red, min_width, min_height,
+                                          max_height=max_height, threshold=CLOUD_HEALTH_BAR_FILL if browser else 0.95)
         if browser:
             # 放宽颜色填充后仍要求横向条形, 排除伤害数字和零散红色特效。
             boxes = [box for box in boxes if box.width >= box.height * 3]
@@ -444,7 +449,7 @@ class CombatCheck(BaseWWTask):
             return True
         else:
             # 云游戏视频压缩会让少量血条像素偏离颜色范围, 放宽填充比例
-            boxes = find_color_rectangles(self.frame, boss_health_color, min_width, min_height * 1.3,
+            boxes = find_color_rectangles(frame, boss_health_color, min_width, min_height * 1.3,
                                           box=self.box_of_screen(1269 / 3840, 58 / 2160, 2533 / 3840, 200 / 2160,
                                                                  hcenter=True, vcenter=True),
                                           threshold=0.85 if self.is_browser() else 0.95)
@@ -452,7 +457,7 @@ class CombatCheck(BaseWWTask):
                 self.boss_health_box = boxes[0]
                 self.boss_health_box.width = 10
                 self.boss_health_box.x += 6
-                self.boss_health = self.boss_health_box.crop_frame(self.frame)
+                self.boss_health = self.boss_health_box.crop_frame(frame)
                 self.draw_boxes('boss_health', boxes, color='blue')
                 return True
         return False
