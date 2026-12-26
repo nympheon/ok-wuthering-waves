@@ -9,7 +9,7 @@ from unittest.mock import patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtGui import QFont, QFontDatabase, QKeyEvent
 from PySide6.QtWidgets import QApplication
 from tests.helpers.team_temp import TeamTempDirectory
 from ok.util.config import Config
@@ -20,7 +20,7 @@ from src.char.CustomCharLoader import (
 )
 from src.char.Workshop import WorkshopResult
 from src.coco.team_variants import import_active_team_variant, list_team_variants, store_team_variant
-from src.gui.CharacterCodeTab import CharacterCodeTab, ImportTeamDialog, WorkshopDialog
+from src.gui.CharacterCodeTab import CharacterCodeTab, ImportTeamDialog, VariantDeleteDialog, WorkshopDialog
 
 
 TEAM = ('Chixia', 'Mortefi', 'Verina')
@@ -44,6 +44,10 @@ class WorkshopDialogTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+        # The offscreen platform otherwise measures missing glyphs as wide squares.
+        if QFontDatabase.addApplicationFont('C:/Windows/Fonts/msyh.ttc') >= 0:
+            cls.addClassCleanup(cls.app.setFont, cls.app.font())
+            cls.app.setFont(QFont('Microsoft YaHei UI', 10))
 
     def setUp(self):
         folder = self.enterContext(TeamTempDirectory())
@@ -181,6 +185,112 @@ class WorkshopDialogTest(unittest.TestCase):
         self.assertEqual(table.verticalScrollBar().value(), offset)
         self.app.sendEvent(dialog, QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
         self.assertFalse(dialog.isVisible())
+
+    def test_version_action_stays_beside_selector_when_editor_wraps(self):
+        import_active_team_variant(archive(package('coco', 0)))
+        store_team_variant(archive(package('wwlibrary', 1)))
+        tab = self.tab
+        tab._refresh_team_list(TEAM)
+        button = tab.delete_variant_button
+        combo = tab.variant_combo
+        self.assertFalse(tab.manage_menu.isAncestorOf(button))
+        self.assertTrue(tab.manage_menu.isAncestorOf(tab.delete_team_button))
+        for width in (980, 700, 980):
+            tab.resize(width, 620)
+            self.app.processEvents()
+            self.assertTrue(button.isVisible())
+            self.assertTrue(tab.rect().contains(button.mapTo(tab, button.rect().bottomRight())))
+            center = button.mapTo(tab, button.rect().center())
+            self.assertLessEqual(abs(center.y() - combo.mapTo(tab, combo.rect().center()).y()), 1)
+            self.assertLess(combo.mapTo(tab, combo.rect().topRight()).x(),
+                            button.mapTo(tab, button.rect().topLeft()).x())
+            self.assertEqual(combo.currentIndex(), 0)
+
+    def test_management_menu_opens_above_anchor_and_closes_before_action(self):
+        tab = self.tab
+        menu = tab.manage_menu
+        self.app.processEvents()
+        tab.manage_button.click()
+        self.app.processEvents()
+        self.assertTrue(menu.isVisible())
+        self.assertTrue(tab.rect().contains(menu.geometry()))
+        self.assertLess(menu.geometry().bottom(), tab.manage_button.mapTo(tab, tab.manage_button.rect().topLeft()).y())
+        self.assertTrue(tab.import_team_button.isVisible())
+        self.assertFalse(tab.delete_team_button.isVisible())
+        self.app.sendEvent(menu, QKeyEvent(QEvent.KeyPress, Qt.Key_Down, Qt.NoModifier))
+        self.assertIs(menu.focusWidget(), tab.import_team_button)
+        self.app.sendEvent(menu.focusWidget(), QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+        self.assertFalse(menu.isVisible())
+        create_custom_team(TEAM)
+        tab._refresh_team_list(TEAM)
+        tab.manage_button.click()
+        self.app.processEvents()
+        self.assertTrue(tab.delete_team_button.isVisible())
+        def cancel_import(*args):
+            self.assertFalse(menu.isVisible())
+            return '', ''
+
+        with patch('src.gui.CharacterCodeTab.QFileDialog.getOpenFileName', side_effect=cancel_import) as select:
+            tab.import_team_button.click()
+            select.assert_called_once()
+        self.assertFalse(menu.isVisible())
+
+    def _delete_version(self, version_id, *, cancel=False):
+        button = self.tab.delete_variant_button
+        self.app.processEvents()
+        self.assertTrue(button.isVisible() and button.isEnabled())
+        self.assertFalse(self.tab.manage_menu.isVisible())
+        offered = []
+
+        def check_one():
+            dialog = next(d for d in self.tab.findChildren(VariantDeleteDialog) if d.isVisible())
+            try:
+                for i in range(dialog.version_list.count()):
+                    item = dialog.version_list.item(i)
+                    offered.append(item.data(Qt.UserRole))
+                    if item.data(Qt.UserRole) == version_id:
+                        item.setCheckState(Qt.Checked)
+                (dialog.cancel_button if cancel else dialog.ok_button).click()
+            finally:
+                if dialog.isVisible():
+                    dialog.reject()
+
+        QTimer.singleShot(0, check_one)
+        button.click()
+        return offered
+
+    def test_delete_saved_version_directly_keeps_active_team_other_copy_and_draft(self):
+        import_active_team_variant(archive(package('coco', 0)))
+        self.tab._refresh_team_list(TEAM)
+        button = self.tab.delete_variant_button
+        self.assertFalse(button.isVisible() and button.isEnabled())
+        self.assertTrue(store_team_variant(archive(package('coco', 1))))
+        self.assertTrue(store_team_variant(archive(package('wwlibrary', 2))))
+        self.tab._refresh_variants()
+        versions = {data['workshop_package_id']: key for key, data in list_team_variants(TEAM, include_pending=True)}
+        self.tab.editor.insertPlainText('# unsaved\n')
+        draft = self.tab.editor.toPlainText()
+        offered = self._delete_version(versions['wwlibrary-2'])
+        self.assertCountEqual(offered, versions.values())
+        self.assertEqual(read_team_manifest(TEAM)['workshop_package_id'], 'coco-0')
+        remaining = list_team_variants(TEAM, include_pending=True)
+        self.assertEqual([key for key, _ in remaining], [versions['coco-1']])
+        self.assertEqual(self.tab.variant_combo.count(), 2)
+        self.assertEqual(self.tab.variant_combo.itemData(1), versions['coco-1'])
+        self.assertEqual(self.tab.editor.toPlainText(), draft)
+        self.assertTrue(self.tab._has_unsaved_changes())
+
+    def test_cancel_then_delete_last_pending_version_from_saved_only_team(self):
+        self.assertTrue(store_team_variant(archive(package('wwlibrary', 1))))
+        self.tab._refresh_team_list(TEAM)
+        version_id = self.tab.variant_combo.itemData(1)
+        self.assertEqual(self._delete_version(version_id, cancel=True), [version_id])
+        self.assertEqual(list_team_variants(TEAM, include_pending=True)[0][0], version_id)
+        self.assertEqual(self._delete_version(version_id), [version_id])
+        self.assertFalse(list_team_variants(TEAM, include_pending=True))
+        self.assertEqual(self.tab.team_list.count(), 0)
+        self.assertIsNone(self.tab.current_team)
+        self.assertFalse(list_custom_teams())
 
     def test_saved_only_team_can_be_activated_after_reopening(self):
         code = package('wwlibrary', 2)

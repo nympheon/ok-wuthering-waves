@@ -2,21 +2,23 @@ import difflib
 import json
 import threading
 from pathlib import Path
-from PySide6.QtCore import QPointF, QRectF, Qt, QSize, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QSize, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import (
     QColor, QDesktopServices, QFontMetricsF, QKeySequence, QPainter, QShortcut, QTextCursor, QTextFormat,
     QTextLayout,
 )
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+    QApplication, QFileDialog, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QLineEdit,
+    QListWidget, QListWidgetItem,
     QPlainTextEdit, QSizePolicy, QSplitter, QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
-    QTextEdit, QVBoxLayout, QWidget, QWidgetAction,
+    QTextEdit, QVBoxLayout, QWidget,
 )
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.cards import Card
 from ok.ui.qt.kit.icons import icon
 from ok.ui.qt.kit.inputs import ComboBox
 from ok.ui.qt.kit.labels import Label
+from ok.ui.qt.kit.popover import Popover
 from ok.ui.qt.kit.tabs import TabStrip
 from ok.ui.qt.kit.theme import theme
 from ok import Logger, og
@@ -190,11 +192,108 @@ class WorkshopDialog(WorkshopBrowser):
         super().__init__(codes, team_name, parent, team, fetch_source=fetch_workshop_source)
 
 
+class _TeamMenu(Popover):
+    """Keep the actions inside the window, above the team list's bottom button."""
+
+    def __init__(self, anchor):
+        super().__init__(anchor)
+        self.rows = QVBoxLayout(self)
+        self.rows.setContentsMargins(7, 7, 7, 7)
+        self.rows.setSpacing(4)
+        shadow = QGraphicsDropShadowEffect(self)
+        shadow.setBlurRadius(20)
+        shadow.setOffset(0, 4)
+        shadow.setColor(QColor(0, 0, 0, 42))
+        self.setGraphicsEffect(shadow)
+        anchor.clicked.connect(lambda: self.toggle(anchor))
+        anchor.destroyed.connect(self.deleteLater)
+        self.closed.connect(lambda: anchor.set_icon("chevron-up"))
+
+    def action(self, text, callback, symbol=None, variant="subtle"):
+        button = Button(text, icon=symbol, variant=variant, parent=self)
+        button.setAccessibleName(text)
+        button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        button.layout().setStretch(0, 0)  # Left-align the kit button's icon and label.
+        button.layout().setSpacing(9)
+        if variant == "danger":
+            button.setStyleSheet("Button:!hover:!focus {background: transparent; border-color: transparent;}")
+        button.clicked.connect(self.close_popover)
+        button.clicked.connect(callback)
+        self.rows.addWidget(button)
+        return button
+
+    def separator(self):
+        line = QFrame(self)
+        line.setObjectName("navSeparator")
+        line.setFixedHeight(1)
+        self.rows.addWidget(line)
+        return line
+
+    def popup(self, anchor, above=True, gap=5):
+        self.setFixedWidth(max(anchor.width(), self.rows.minimumSize().width()))
+        super().popup(anchor, above, gap)
+        anchor.set_icon("chevron-down")
+
+    def eventFilter(self, watched, event):
+        if watched is self._anchor and event.type() in (QEvent.Hide, QEvent.Move, QEvent.Resize):
+            self.close_popover()
+        return super().eventFilter(watched, event)
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        if key in (Qt.Key_Up, Qt.Key_Down):
+            actions = [w for w in self.findChildren(Button) if w.isVisible() and w.isEnabled()]
+            current = self.focusWidget()
+            offset = 1 if key == Qt.Key_Down else -1
+            index = actions.index(current) if current in actions else (-1 if offset == 1 else 0)
+            actions[(index + offset) % len(actions)].setFocus()
+        elif key in (Qt.Key_Return, Qt.Key_Enter) and isinstance(self.focusWidget(), Button):
+            self.focusWidget().click()
+        else:
+            super().keyPressEvent(event)
+
+
+class _TeamHeader(QWidget):
+    """Move the version selector and its action together when the editor narrows."""
+
+    def __init__(self, portrait, member, versions, delete, info, ask, parent):
+        super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self._compact = False
+        self._outer = QVBoxLayout(self)
+        self._outer.setContentsMargins(0, 0, 0, 0)
+        self._row = QHBoxLayout()
+        self._outer.addLayout(self._row)
+        self._versions = QWidget(self)
+        controls = QHBoxLayout(self._versions)
+        controls.setContentsMargins(0, 0, 0, 0)
+        controls.setSpacing(6)
+        controls.addWidget(versions, 1)
+        controls.addWidget(delete)
+        self._row.addWidget(portrait)
+        self._row.addWidget(member)
+        self._row.addWidget(self._versions, 1)
+        self._row.addStretch(0)
+        self._row.addWidget(info)
+        self._row.addWidget(ask)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        compact = self.width() < 550
+        if compact != self._compact:
+            self._compact = compact
+            if compact:
+                self._outer.addWidget(self._versions)
+            else:
+                self._row.insertWidget(2, self._versions, 1)
+
+
 class VariantDeleteDialog(TranslatedDialog):
     def __init__(self, variants, parent):
         super().__init__(parent)
         self.set_dialog_title(self.tr("Delete Saved Versions"))
-        self.body.addWidget(QLabel(self.tr("Select the saved versions to delete permanently."), self.panel))
+        self.body.addWidget(Label(self.tr("Select the saved versions to delete permanently."),
+                                  'body', self.panel, word_wrap=True))
         self.version_list = QListWidget(self.panel)
         self.version_list.setMinimumHeight(200)
         for variant_id, manifest in variants:
@@ -283,44 +382,32 @@ class CharacterCodeTab(CustomTab):
         left_layout.addWidget(legend)
         self.workshop_button = Button(self.tr("Workshop"), icon="layers", variant="tonal")
         self.workshop_button.clicked.connect(self._open_workshop)
-        self.manage_button = Button(self.tr("Manage teams"), "chevron-down")
-        self.manage_menu = QMenu(self.manage_button)
-        self.manage_button.clicked.connect(
-            lambda: self.manage_menu.popup(self.manage_button.mapToGlobal(self.manage_button.rect().bottomLeft())))
+        self.manage_button = Button(self.tr("Manage teams"), "chevron-up")
+        self.manage_menu = _TeamMenu(self.manage_button)
         for button in (self.workshop_button, self.manage_button):
             button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             left_layout.addWidget(button)
 
-        def management(text, action, symbol=None, variant="subtle"):
-            item = QWidgetAction(self.manage_menu)
-            button = Button(text, icon=symbol, variant=variant)
-            button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            button.clicked.connect(self.manage_menu.close)
-            button.clicked.connect(action)
-            item.setDefaultWidget(button)
-            self.manage_menu.addAction(item)
-            return button
-
+        management = self.manage_menu.action
         self.import_team_button = management(self.tr("Import Team"), self._import_team, "folder")
         self.export_team_button = management(self.tr("Export Selected"), self._export_team, "export")
         self.export_current_button = None
         if (getattr(og, "app", None) and getattr(og.app, "config", {}).get("debug", False)
                 and (Path.cwd() / ".git").is_dir()):
             self.export_current_button = management(self.tr("Export Current"), self._export_current_team, "export")
-        self.manage_menu.addSeparator()
+        self.manage_menu.separator()
         self.upload_team_button = management(self.tr("Upload Team"), self._open_upload_team, "github")
         self.workshop_settings_button = management(self.tr("Workshop Settings"), self._configure_workshop, "gear")
-        self.manage_menu.addSeparator()
+        self.switch_separator = self.manage_menu.separator()
         self.switch_all_button = management(translate_ui("Switch All to Built In Code"), self._switch_all_code_mode)
         self.switch_all_button.setToolTip(translate_ui("Switch every team between imported and built in code"))
-        self.delete_variant_button = management(translate_ui("Delete Saved Versions"), self._delete_variants, "trash")
+        self.delete_separator = self.manage_menu.separator()
         self.delete_team_button = management(self.tr("Delete Team"), self._delete_team, "trash", "danger")
 
         right = QWidget(splitter)
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(8, 0, 0, 0)
         right_layout.setSpacing(8)
-        top = QHBoxLayout()
         self.char_image_label = QLabel()
         self.char_image_label.setFixedSize(40, 40)
         self.char_image_label.setAlignment(Qt.AlignCenter)
@@ -345,12 +432,12 @@ class CharacterCodeTab(CustomTab):
         self.variant_combo.setSizeAdjustPolicy(ComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.variant_combo.setMinimumWidth(115)
         self.variant_combo.currentIndexChanged.connect(self._variant_selected)
-        top.addWidget(self.char_image_label)
-        top.addWidget(self.member_combo)
-        top.addWidget(self.variant_combo, 1)
-        top.addWidget(self.team_info_button)
-        top.addWidget(self.ask_ai_button)
-        right_layout.addLayout(top)
+        self.delete_variant_button = Button(translate_ui("Delete Saved Versions"), "trash", size="small")
+        self.delete_variant_button.setAccessibleName(self.delete_variant_button.text())
+        self.delete_variant_button.setToolTip("选择要删除的本地存档，保留当前生效的版本")
+        self.delete_variant_button.clicked.connect(self._delete_variants)
+        right_layout.addWidget(_TeamHeader(self.char_image_label, self.member_combo, self.variant_combo,
+                                           self.delete_variant_button, self.team_info_button, self.ask_ai_button, right))
 
         editor_card = Card(right)
         editor_card_layout = QVBoxLayout(editor_card)
@@ -585,6 +672,7 @@ class CharacterCodeTab(CustomTab):
         self.variant_combo.setToolTip(self.variant_combo.currentText() or translate_ui("Team versions"))
         self.variant_combo.setEnabled(bool(variants))
         self.delete_variant_button.setEnabled(bool(variants))
+        self.delete_variant_button.setVisible(bool(variants))
 
     def _variant_selected(self, index):
         if index <= 0 or self.current_team is None:
@@ -700,6 +788,9 @@ class CharacterCodeTab(CustomTab):
 
     def _set_editor_enabled(self, enabled):
         self.editor.setReadOnly(not enabled)
+        self.delete_separator.setVisible(enabled)
+        self.delete_team_button.setVisible(enabled)
+        self.export_team_button.setVisible(enabled)
         for widget in (self.member_combo, self.delete_team_button,
                        self.export_team_button, self.ask_ai_button, self.reset_button, self.save_button):
             widget.setEnabled(enabled)
@@ -914,7 +1005,10 @@ class CharacterCodeTab(CustomTab):
         self.switch_all_button.setText(
             translate_ui("Switch All to Built In Code") if target == TEAM_CODE_MODE_BUILTIN
             else translate_ui("Switch All to Imported Code"))
+        self.switch_all_button.setAccessibleName(self.switch_all_button.text())
         self.switch_all_button.setEnabled(bool(switchable))
+        self.switch_all_button.setVisible(bool(switchable))
+        self.switch_separator.setVisible(bool(switchable))
 
     def _update_code_mode_button(self):
         if self.current_team is None or self.current_char_cls is None:

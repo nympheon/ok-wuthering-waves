@@ -3804,10 +3804,10 @@ msgid "Save the current character code changes before switching?"
 msgstr "切换前是否保存当前角色代码的更改？"
 
 msgid "Switch All to Built In Code"
-msgstr "切换全部队伍角色为内置代码"
+msgstr "全部切换为内置代码"
 
 msgid "Switch All to Imported Code"
-msgstr "切换全部队伍角色为导入代码"
+msgstr "全部切换为导入代码"
 
 msgid "Switch All Team Code"
 msgstr "切换所有队伍代码"
@@ -3888,7 +3888,7 @@ msgid "Delete Selected"
 msgstr "删除勾选项"
 
 msgid "Select the saved versions to delete permanently."
-msgstr "请选择要永久删除的存档。"
+msgstr "勾选要永久删除的存档。当前生效的版本会保留。"
 
 msgid "Current code"
 msgstr "当前代码"
