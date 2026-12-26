@@ -2,7 +2,7 @@
 
 import time
 
-from src.char.CharFactory import _find_registered_char, char_dict, char_names
+from src.char.CharFactory import _find_registered_char, char_dict, find_best_portrait
 
 
 class TeamChangedException(BaseException):
@@ -47,7 +47,7 @@ class TeamRefresh:
             box = task.get_box_by_name(f'box_char_{index + 1}')
             if info and _find_registered_char(task, box, info, threshold=self.KEEP_THRESHOLD):
                 continue
-            match = task.find_best_match_in_box(box, char_names, threshold=self.NEW_THRESHOLD)
+            match = find_best_portrait(task, box, threshold=self.NEW_THRESHOLD)
             if match is None:
                 continue
             name = char_dict[match.name]['canonical_name']

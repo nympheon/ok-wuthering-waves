@@ -1,6 +1,7 @@
 import time
 from threading import Event
 
+from ok import FeatureSet, FinishedException, Logger, TaskDisabledException
 from src.Labels import Labels
 from src.char.Aemeath import Aemeath
 from src.char.Aalto import Aalto
@@ -67,6 +68,9 @@ from src.char.CustomCharLoader import (
 )
 from src.coco.characters.base import CocoCharacter
 from src.coco.characters.defaults import resolve_default_class, source_preferences
+from src.coco.recorder.timing import timed_task_method
+
+logger = Logger.get_logger(__name__)
 
 _char_dict_raw = {
     Labels.char_anna: {'cls': Anna, 'char_type': CharType.SUB_DPS, 'ring_index': Elements.FIRE, 'buff_time': 16},
@@ -174,6 +178,7 @@ for keys, value in _char_dict_raw.items():
         char_dict[key] = value
 
 char_names = char_dict.keys()
+_portrait_order = {name: index for index, name in enumerate(char_names)}
 
 
 def _get_char_type(task, info):
@@ -199,6 +204,31 @@ def _find_registered_char(task, box, info, threshold=0.6):
     if len(template_names) == 1:
         return task.find_one(template_names[0], box=box, threshold=threshold)
     return task.find_best_match_in_box(box, template_names, threshold=threshold)
+
+
+@timed_task_method('portrait_scan')
+def find_best_portrait(task, box, threshold):
+    """Scan the full catalog, preserving the serial matcher's tie break."""
+    executor = getattr(task, 'executor', None)
+    run = getattr(getattr(executor, '_axis_recording', None), 'run', None)
+    if (type(getattr(executor, 'feature_set', None)) is not FeatureSet
+            or (run is not None and run.settings.get('reads'))):
+        # Detailed replays observe both the individual searches and the winner.
+        return task.find_best_match_in_box(box, char_names, threshold=threshold)
+
+    frame = task.frame
+    if frame is None:
+        return None
+    try:
+        # FeatureSet applies limit per template, then sorts all hits by position.
+        hits = task.find_feature(list(char_names), box=box, frame=frame, threshold=threshold, limit=1)
+        return max(hits, key=lambda hit: (hit.confidence, -_portrait_order[hit.name]), default=None)
+    except (TaskDisabledException, FinishedException):
+        raise
+    except Exception as error:
+        logger.warning(f'批量匹配头像失败，在同一帧逐项复核：{error}')
+        hits = (task.find_one(name, box=box, frame=frame, threshold=threshold) for name in char_names)
+        return max((hit for hit in hits if hit), key=lambda hit: hit.confidence, default=None)
 
 
 # 刚被切下场的人, 头像蒙大约 1 秒的灰、压着换人冷却的数字, 自己的模板认不出, 会被认成别人: 长离、莉莉 -> 忌炎,
@@ -236,7 +266,7 @@ def get_char_by_pos(task, box, index, old_char):
         info = char_dict.get(old_char.char_name)
         match = _find_registered_char(task, box, info, threshold=0.85)
     if not match:
-        match = task.find_best_match_in_box(box, char_names, threshold=0.6)
+        match = find_best_portrait(task, box, threshold=0.6)
     if match:
         if _keep_old_char(old_char, match):
             return old_char
