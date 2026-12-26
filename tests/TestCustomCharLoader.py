@@ -1,10 +1,13 @@
-import tempfile
 import unittest
 import zipfile
 import json
+import os
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.helpers.team_temp import TeamTempDirectory
 from ok.util.config import Config
 from src.Labels import Labels
 from src.char.Baizhi import Baizhi
@@ -32,7 +35,7 @@ from src.coco.macro_export import inline_macrokit
 class TestCustomCharLoader(unittest.TestCase):
     def setUp(self):
         self.old_config_folder = Config.config_folder
-        self.temp_dir = tempfile.TemporaryDirectory()
+        self.temp_dir = TeamTempDirectory()
         Config.config_folder = self.temp_dir.name
         clear_custom_char_cache()
         clear_team_char_cache()
@@ -428,6 +431,57 @@ class Mortefi(BuiltinMortefi):
         with self.assertRaises(ValueError):
             switch_team_code_mode(team, TEAM_CODE_MODE_IMPORT)
         self.assertEqual(team_code_state(team), TEAM_CODE_STATE_NONE)
+
+    def test_snapshot_and_normal_combat_never_read_a_half_committed_lineup(self):
+        from src.char.CustomCharLoader import get_custom_team_folder, snapshot_team_code
+        team = (Mortefi, Chixia, Verina)
+        self._import_team(team)
+        staged, release, regular, endgame = Event(), Event(), Event(), Event()
+        replace = os.replace
+
+        def interrupt(src, target):
+            replace(src, target)
+            if not staged.is_set() and Path(target).suffix == '.py':
+                staged.set()
+                self.assertTrue(release.wait(5))
+
+        def read_regular():
+            regular.set()
+            task = type("Task", (), {})()
+            return apply_team_char_classes(task, self._chars(task, Verina))
+
+        def read_endgame():
+            endgame.set()
+            return snapshot_team_code(team, get_custom_team_folder(team), variant=False)
+
+        with patch('src.team_storage.os.replace', side_effect=interrupt), ThreadPoolExecutor(3) as pool:
+            writer = pool.submit(switch_team_code_mode, team, TEAM_CODE_MODE_BUILTIN)
+            try:
+                self.assertTrue(staged.wait(3))
+                live = pool.submit(read_regular)
+                frozen = pool.submit(read_endgame)
+                self.assertTrue(regular.wait(2) and endgame.wait(2))
+                self.assertFalse(live.done() or frozen.done())
+            finally:
+                release.set()
+            writer.result()
+            self.assertEqual(tuple(type(c) for c in live.result()), team)
+            self.assertEqual(set(frozen.result().classes.values()), set(team))
+
+    def test_save_conflict_detects_same_size_same_timestamp_edit(self):
+        from src.char.CustomCharLoader import team_revision
+        from src.team_storage import TeamChanged
+        team = (Mortefi, Chixia, Verina)
+        self._import_team(team)
+        revision = team_revision(team)
+        path = get_team_char_file(team, Chixia)
+        old = path.stat()
+        path.write_bytes(path.read_bytes().replace(b'imported', b'external'))
+        os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
+        with self.assertRaises(TeamChanged):
+            save_team_code_as_import(team, {'Mortefi': self._team_code('draft')}, expected_revision=revision)
+        self.assertIn(b'external', path.read_bytes())
+        self.assertIn('imported', read_team_char_code(team, Mortefi))
 
     def test_save_as_import_gives_a_never_imported_team_imported_code(self):
         team = (Mortefi, Chixia, Verina)

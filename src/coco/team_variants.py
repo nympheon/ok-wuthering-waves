@@ -1,9 +1,11 @@
 """Saved versions of a team's code, stored beside the live custom teams."""
 
 import json
+import os
 import re
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -11,7 +13,7 @@ from ok.util.config import Config
 from src.char.CustomCharLoader import (
     TEAM_BUILTIN_COPIES_KEY, TEAM_CODE_MODE_IMPORT, TEAM_IMPORT_SUFFIX, TEAM_MANIFEST_FILE, clear_team_char_cache,
     WORKSHOP_KEYS, get_custom_team_folder, get_team_key, import_custom_team, normalize_team, read_folder_char_code,
-    team_version_lock,
+    team_version_lock, validate_team_files, check_team_revision,
 )
 from src.char.WorkshopSource import WWLIBRARY
 
@@ -165,20 +167,18 @@ def prepare_team_variant(info):
     return _store_team_variant(info, match_effective_code=True)[0]
 
 
-def activate_team_variant(team, variant_id):
+def activate_team_variant(team, variant_id, *, expected_revision=None, expected_variant=None):
     """Exchange the live directory for a saved version, keeping the previous team."""
     team = normalize_team(team)
     with team_version_lock:
         source = get_variant_folder(team, variant_id)
         if not source.is_dir():
             raise ValueError("Team version no longer exists")
-        if is_pending_variant(variant_id):
-            # Partial restores must not turn an incomplete download into a live team.
-            if _read_manifest(source).get("workshop_source") != WWLIBRARY or any(
-                not (source / f"{name}{TEAM_IMPORT_SUFFIX}").is_file()
-                or not (source / f"{name}.py").is_file() for name in team
-            ):
-                raise ValueError("Invalid Team Archive")
+        check_team_revision(team, expected_revision)
+        check_team_revision(team, expected_variant, source)
+        files = {path.name: path.read_bytes() for path in source.iterdir()
+                 if path.name == TEAM_MANIFEST_FILE or path.suffix == ".py"}
+        validate_team_files(team, files, pending=is_pending_variant(variant_id))
         live = get_custom_team_folder(team)
         live.parent.mkdir(parents=True, exist_ok=True)
         if not live.exists():
@@ -196,11 +196,12 @@ def activate_team_variant(team, variant_id):
             clear_team_char_cache(team)
 
 
-def import_active_team_variant(info):
+def import_active_team_variant(info, *, expected_revision=None):
     """Import an inspected archive and preserve any version it replaces."""
     team = normalize_team(info["team"])
     with team_version_lock:
         live = get_custom_team_folder(team)
+        check_team_revision(team, expected_revision)
         if not live.is_dir() and info["manifest"].get("workshop_source") != WWLIBRARY:
             import_custom_team(info)
             return False
@@ -212,11 +213,25 @@ def import_active_team_variant(info):
             activate_team_variant(team, folder.name)
         except OSError:
             if added and folder.is_dir():
-                shutil.rmtree(folder)
+                shutil.rmtree(folder, onexc=_retry_pending_directory)
             raise
         return had_live
 
 
+def _retry_pending_directory(function, path, error):
+    # Windows can still see a file just unlinked by rmtree. Retry only rmdir,
+    # never rescan the tree and delete files that another writer just created.
+    if function is not os.rmdir or getattr(error, 'winerror', None) != 145:
+        raise error
+    for attempt in range(3):
+        time.sleep(.05)
+        try:
+            return os.rmdir(path)
+        except OSError as exc:
+            if getattr(exc, 'winerror', None) != 145 or attempt == 2:
+                raise
+
+
 def delete_team_variant(team, variant_id):
     with team_version_lock:
-        shutil.rmtree(get_variant_folder(team, variant_id))
+        shutil.rmtree(get_variant_folder(team, variant_id), onexc=_retry_pending_directory)

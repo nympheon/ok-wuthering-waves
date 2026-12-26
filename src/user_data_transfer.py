@@ -27,8 +27,10 @@ import os
 import shutil
 import tempfile
 import zipfile
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
+
+from src.team_storage import TeamChanged, file_stamp, replace_team_files, team_version_lock
 
 CONFIG_DIRS = ('configs',)
 EXTRA_DATA_DIRS = ('cache/keybar', 'ok_tasks')
@@ -95,6 +97,15 @@ def _should_skip_export_file(rel: Path) -> bool:
 
 
 def _data_files(working: Path, base: Path, skipped, sync_roots):
+    # Keep active and saved folders together while exporting or backing up.
+    # Browser profiles and caches don't participate in team version changes.
+    rel = base.relative_to(working)
+    teams = any(root.is_relative_to(rel) or rel.is_relative_to(root) for root in _TEAM_ROOTS)
+    with team_version_lock if teams else nullcontext():
+        yield from _scan_files(working, base, skipped, sync_roots)
+
+
+def _scan_files(working, base, skipped, sync_roots):
     """Keep readable siblings but never mirror a partially scanned tree."""
     if base.is_file():
         yield base
@@ -243,6 +254,27 @@ def inspect_archive(archive_path: Path) -> dict:
     return data
 
 
+def _team_folder(rel):
+    root = _team_root(rel)
+    if root is None:
+        return None
+    depth = len(root.parts) + (1 if root == _TEAM_ROOTS[0] else 2)
+    return Path(*rel.parts[:depth]) if len(rel.parts) > depth else None
+
+
+def _validate_team_restore(folder, writes):
+    """Validate managed files without executing user code from the archive."""
+    from src.char.CustomCharLoader import validate_team_files
+
+    parts = folder.relative_to(_team_root(folder)).parts
+    names = parts[0].split('__')
+    if len(names) != 3:
+        return  # Non-team legacy folder with user files.
+    files = {rel.name: data for rel, data in writes.items() if rel.parent == folder}
+    if 'team.json' in files or any(name.endswith('.py') for name in files):
+        validate_team_files(names, files, pending=folder.name.startswith('pending-'))
+
+
 def import_config(working: Path, archive_path: Path, *, include_login: bool = False,
                   progress=None) -> dict:
     """Restore user data from a zip, backing up current data first.
@@ -294,6 +326,7 @@ def import_config(working: Path, archive_path: Path, *, include_login: bool = Fa
     # in phase 3.
     skipped = []
     backed_up = {}
+    blocked_teams = set()
     for rel in effective_dirs:
         target = working / rel
         if not target.exists():
@@ -308,68 +341,101 @@ def import_config(working: Path, archive_path: Path, *, include_login: bool = Fa
                 backed_up[relative] = (stat.st_mtime_ns, stat.st_size)
             except OSError as exc:
                 sync_roots.discard(_team_root(relative))
+                if group := _team_folder(relative):
+                    blocked_teams.add(group)
                 skipped.append(f'{relative.as_posix()} (backup: {exc.strerror or exc})')
         if progress:
             progress(f'backed up {rel}')
 
-    # Phase 3: restore. Existing files without a successful backup are left
-    # untouched: no backup means no overwrite. Each file is written to a
-    # same-directory temporary file first and moved into place with os.replace
-    # only after the write completes, so a mid-write I/O error cannot truncate
-    # the original config.
+    # Phase 3: a live team or a saved version is one restore unit. Stage
+    # all its members and retain the originals if even one cannot be replaced.
     files = 0
+    restored = []
+    groups = {}
     with zipfile.ZipFile(archive_path, 'r') as zf:
         for member in members:
             rel = Path(member.filename)
+            if group := _team_folder(rel):
+                groups.setdefault(group, []).append(member)
+                continue
             target = working / rel
             if target.exists() and rel not in backed_up:
-                sync_roots.discard(_team_root(rel))
                 skipped.append(f'{member.filename} (no backup, left unchanged)')
                 continue
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(member) as src, _staged_write(target, '.okww-tmp') as dst:
                     shutil.copyfileobj(src, dst)
+                    if file_stamp(target) != backed_up.get(rel):
+                        raise TeamChanged('changed since backup')
+                restored.append(rel.as_posix())
                 files += 1
-            except OSError as exc:
-                sync_roots.discard(_team_root(rel))
-                skipped.append(f'{member.filename} (restore: {exc.strerror or exc})')
+            except (OSError, TeamChanged) as exc:
+                skipped.append(f'{member.filename} (restore: {exc})')
 
-    # Clean stale team/variant files that were backed up when the archive
-    # explicitly restores those subtrees, so deleted teams don't linger.
+        # A v3 complete inventory allows cleanup only for roots restored
+        # without errors. Older or incomplete backups always merge.
+        extras = {}
+        for rel in backed_up.keys() - archived:
+            group = _team_folder(rel)
+            if group is not None and not _should_skip_export_file(rel):
+                if rel.suffix.lower() == '.py' or rel.name.lower() == 'team.json':
+                    extras.setdefault(group, []).append(rel)
+
+        expected = {working / rel: stamp for rel, stamp in backed_up.items() if _team_folder(rel)}
+        for group, entries in groups.items():
+            try:
+                if group in blocked_teams:
+                    raise TeamChanged('no backup for one or more members')
+                incoming = {Path(member.filename): zf.read(member) for member in entries}
+                _validate_team_restore(group, incoming)
+                # Old imported copies in this team must not survive a failed cleanup
+                # alongside new active code. Commit both changes together.
+                obsolete = extras.get(group, []) if _team_root(group) in sync_roots else []
+                for rel in (*incoming, *obsolete):
+                    _check_local_path(working, rel)
+                writes = {working / rel: data for rel, data in incoming.items()}
+                with replace_team_files(writes, remove=[working / rel for rel in obsolete],
+                                        expected=expected, folder=working / group):
+                    pass
+                if obsolete:
+                    extras.pop(group)
+                    restored.extend(rel.as_posix() for rel in obsolete)
+                files += len(entries)
+                restored.extend(member.filename for member in entries)
+            except (OSError, ValueError, SyntaxError, RuntimeError) as exc:
+                sync_roots.discard(_team_root(group))
+                skipped.append(f'{group.as_posix()} (restore: {exc})')
+
     merged = set()
-    empty_candidates = set()
-    for rel in backed_up.keys() - archived:
-        root = _team_root(rel)
-        if root is None or _should_skip_export_file(rel):
-            continue
+    for group, paths in extras.items():
+        root = _team_root(group)
         if root not in sync_roots:
             merged.add(root.as_posix())
             continue
-        if rel.suffix.lower() != '.py' and rel.name.lower() != 'team.json':
+        try:
+            for rel in paths:
+                _check_local_path(working, rel)
+            with replace_team_files({}, remove=[working / rel for rel in paths],
+                                    expected=expected, folder=working / group):
+                pass
+            restored.extend(rel.as_posix() for rel in paths)
+        except (OSError, TeamChanged) as exc:
+            skipped.append(f'{group.as_posix()} (cleanup: {exc})')
             continue
-        existing = working / rel
-        try:
-            _check_local_path(working, rel)
-            stat = existing.stat()
-            if (stat.st_mtime_ns, stat.st_size) != backed_up[rel]:
-                skipped.append(f'{rel.as_posix()} (changed since backup)')
-                continue
-            existing.unlink()
-            empty_candidates.update(p for p in rel.parents if p != root and p.is_relative_to(root))
-        except OSError as exc:
-            skipped.append(f'{rel.as_posix()} (cleanup: {exc.strerror or exc})')
-    for folder in sorted(empty_candidates, key=lambda p: len(p.parts), reverse=True):
-        try:
-            (working / folder).rmdir()
-        except OSError:
-            pass  # The directory may contain local notes or transient files.
+        folder = group
+        while folder != root:
+            try:
+                (working / folder).rmdir()
+            except OSError:
+                break  # Local notes, other variants or transient files stay.
+            folder = folder.parent
 
     _clear_runtime_caches()
     if progress:
         progress(f'imported {files} files')
     return {'files': files, 'backup': str(backup_root), 'dirs': effective_dirs,
-            'skipped': skipped, 'merged_team_roots': sorted(merged)}
+            'skipped': skipped, 'merged_team_roots': sorted(merged), 'restored': restored}
 
 
 def _clear_runtime_caches():

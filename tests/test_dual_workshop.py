@@ -2,7 +2,6 @@
 
 import io
 import json
-import tempfile
 import unittest
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -10,6 +9,7 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
+from tests.helpers.team_temp import TeamTempDirectory
 from ok.util.config import Config
 from src import user_data_transfer
 from src.char import CustomCharLoader as loader, Workshop as workshop
@@ -46,7 +46,7 @@ def archive(mark='A', **extra):
 
 class WorkshopCase(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = Path(self.enterContext(TeamTempDirectory()))
         self.working = self.root / 'working'
         self.working.mkdir()
         self.enterContext(patch.object(Config, 'config_folder', str(self.working / 'configs')))
@@ -125,6 +125,24 @@ class SourceTest(WorkshopCase):
         self.assertEqual((missing.status, missing.codes), ('error', []))
         [other] = self.query(self.primary, code(members=['Hiyuki', 'Lucilla', 'Suisui'])).codes
         self.assertFalse(workshop.matches_workshop_team(other, workshop.workshop_team_members(TEAM)))
+
+    def test_late_previous_response_cannot_replace_newer_cache(self):
+        ready, release = Event(), Event()
+
+        def fetch(*_, **__):
+            if not ready.is_set():
+                ready.set()
+                self.assertTrue(release.wait(3))
+                return payload(code('older.zip'))
+            return payload(code('new.zip'))
+
+        with patch.object(workshop, '_urlopen_bytes', side_effect=fetch), ThreadPoolExecutor(2) as pool:
+            older = pool.submit(workshop.fetch_workshop_source, self.primary)
+            self.assertTrue(ready.wait(2))
+            workshop.fetch_workshop_source(self.primary)
+            release.set()
+            older.result(3)
+        self.assertEqual(workshop.cached_workshop_source(self.primary).codes[0]['filename'], 'new.zip')
 
     def test_original_url_is_pinned_and_archive_cannot_forge_its_origin(self):
         [item] = self.query(self.primary, code(source=WWLIBRARY)).codes
@@ -288,6 +306,17 @@ class ActivationTest(WorkshopCase):
         with patch.object(workshop, '_urlopen_bytes', return_value=payload(code())) as fetch:
             self.assertEqual(catalog.refresh_workshop_codes(), 1)
         fetch.assert_called_once_with(self.primary.base_url + '/teams.json', max_bytes=5_000_000, timeout=15)
+
+    def test_pending_windows_unlink_retries_only_empty_directory_removal(self):
+        error = OSError('pending delete')
+        error.winerror = 145
+        with patch.object(variants.os, 'rmdir', side_effect=[error, None]) as rmdir, \
+                patch.object(variants.time, 'sleep'), patch.object(variants.shutil, 'rmtree') as scan:
+            variants._retry_pending_directory(rmdir, 'variant', error)
+            self.assertEqual(rmdir.call_count, 2)
+            scan.assert_not_called()
+            with self.assertRaises(OSError):
+                variants._retry_pending_directory(rmdir, 'variant', OSError('unrelated failure'))
 
     def test_backup_keeps_active_and_pending_separate_even_if_manifest_is_missing(self):
         variants.import_active_team_variant(self.package(self.secondary, 'B'))

@@ -343,6 +343,7 @@ class UserDataTransferTest(unittest.TestCase):
         real_copy = udt.shutil.copy2
         for stage in ('restore', 'backup'):
             with self.subTest(stage=stage):
+                (team / 'A.py').write_bytes(b'original A')
                 (team / 'B.py').write_bytes(b'original')
                 for folder in (team, variant):
                     (folder / 'extra.py').write_bytes(b'local')
@@ -363,7 +364,7 @@ class UserDataTransferTest(unittest.TestCase):
                     result = udt.import_config(self.working, archive)
                 self.assertTrue(result['skipped'])
                 self.assertEqual((team / 'B.py').read_bytes(), b'original')
-                self.assertEqual((team / 'A.py').read_bytes(), b'archive')
+                self.assertEqual((team / 'A.py').read_bytes(), b'original A')
                 self.assertTrue((team / 'extra.py').exists())
                 self.assertFalse((variant / 'extra.py').exists())
                 self.assertTrue((variant / 'notes.txt').exists())
@@ -388,6 +389,46 @@ class UserDataTransferTest(unittest.TestCase):
         result = udt.import_config(self.working, archive)
         self.assertEqual(['configs/custom_team_variants'], result['merged_team_roots'])
         self.assertEqual(b'second', (root / 'B.py').read_bytes())
+
+    def test_failed_member_rolls_back_only_its_team(self):
+        root = self.working / 'configs/custom_teams'
+        a, b = root / 'A__B__C', root / 'D__E__F'
+        archive = self.working.parent / 'teams.zip'
+        for folder in (a, b):
+            folder.mkdir(parents=True)
+            for name in folder.name.split('__'):
+                (folder / (name + '.py')).write_text(f'class {name}: source = "backup"', encoding='utf8')
+            (folder / 'team.json').write_text('{"version":"archive"}', encoding='utf8')
+        udt.export_config(self.working, archive)
+        for folder in (a, b):
+            for path in folder.iterdir():
+                path.write_bytes(b'local')
+        replace = udt.os.replace
+
+        def fail_second(src, dst):
+            if dst == a / 'B.py':
+                raise OSError('member locked')
+            return replace(src, dst)
+
+        with patch.object(udt.os, 'replace', side_effect=fail_second):
+            result = udt.import_config(self.working, archive)
+        self.assertTrue(result['skipped'])
+        self.assertEqual({p.read_bytes() for p in a.iterdir()}, {b'local'})
+        self.assertIn(b'archive', (b / 'team.json').read_bytes())
+        self.assertIn(b'backup', (b / 'E.py').read_bytes())
+
+    def test_edit_after_backup_is_not_overwritten(self):
+        archive = self.working.parent / 'settings.zip'
+        udt.export_config(self.working, archive)
+        path = self.working / 'configs/MultiAccountConfig.json'
+
+        def concurrent_edit(stage):
+            if stage == 'backed up configs':
+                path.write_text('{"accounts":["new"]}', encoding='utf8')
+
+        result = udt.import_config(self.working, archive, progress=concurrent_edit)
+        self.assertTrue(any('changed since backup' in s for s in result['skipped']))
+        self.assertEqual(json.loads(path.read_text(encoding='utf8')), {'accounts': ['new']})
 
     def test_unreadable_directory_forces_merge_on_both_export_and_backup(self):
         root = self.working / 'configs/custom_teams'
@@ -443,7 +484,8 @@ class UserDataTransferTest(unittest.TestCase):
 
         # Add a stale custom team file after export and verify import cleans it up.
         (self.working / 'configs' / 'custom_teams' / 'A__B__C').mkdir(parents=True, exist_ok=True)
-        (self.working / 'configs' / 'custom_teams' / 'A__B__C' / 'A.py').write_text('v1', encoding='utf-8')
+        for name in ('A', 'B', 'C'):
+            (self.working / 'configs/custom_teams/A__B__C' / f'{name}.py').write_text(f'class {name}: pass', encoding='utf-8')
         archive2 = self.working.parent / 'echodesk-teams.zip'
         udt.export_config(self.working, archive2)
         stale_file = self.working / 'configs' / 'custom_teams' / 'X__Y__Z' / 'X.py'

@@ -13,7 +13,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import types
 import unittest
 from contextlib import contextmanager
@@ -24,6 +23,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from tests.helpers.team_temp import TeamTempDirectory
 from ok.util.config import Config  # noqa: E402
 from src.char import CustomCharLoader as loader  # noqa: E402
 from src.char.CharFactory import char_dict  # noqa: E402
@@ -66,7 +66,7 @@ def history(*codes):
 
 class TempTeamCase(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = TeamTempDirectory()
         self.saved_folder = Config.config_folder
         Config.config_folder = self.temp.name
         loader.clear_team_char_cache()

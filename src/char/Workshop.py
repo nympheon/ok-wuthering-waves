@@ -9,6 +9,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from http.client import HTTPException
+from threading import Lock
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -195,25 +196,50 @@ def _source_codes(request, codes):
     return result
 
 
-def fetch_workshop_source(request):
-    """Fetch one source on a worker. The two results can be displayed and retried independently."""
-    from src.coco.endgame.axis_catalog import _workshop_cache_path, save_workshop_codes
+_refresh_lock = Lock()
+_last_refresh = {}
+
+
+def _catalog_path(request):
+    from src.coco.endgame.axis_catalog import _workshop_cache_path
 
     path = _workshop_cache_path(request.settings)
-    if request.source == WWLIBRARY:
-        path = path.with_name('wwlibrary-' + path.name)
+    return path.with_name('wwlibrary-' + path.name) if request.source == WWLIBRARY else path
+
+
+def cached_workshop_source(request):
+    """Read only the matching source. An empty online catalogue is a valid cache."""
+    path = _catalog_path(request)
+    try:
+        stamp = path.stat().st_mtime
+        cached = _source_codes(request, json.loads(path.read_text(encoding='utf-8')))
+        return WorkshopResult(request, cached, 'cached', stamp)
+    except (OSError, ValueError, TypeError, OverflowError):
+        return None
+
+
+def fetch_workshop_source(request):
+    """Keep previously displayed data usable during a single-source refresh."""
+    from src.coco.endgame.axis_catalog import save_workshop_codes
+
+    path = _catalog_path(request)
+    token = object()
+    with _refresh_lock:
+        _last_refresh[path] = token
     try:
         raw = fetch_all_workshop_teams(settings=request.settings)
         codes = _source_codes(request, raw)
     except (OSError, HTTPException, ValueError, TypeError, OverflowError, EOFError) as error:
         message = str(error) or type(error).__name__
-        try:
-            cached = _source_codes(request, json.loads(path.read_text(encoding='utf-8')))
-            return WorkshopResult(request, cached, 'cached', path.stat().st_mtime, message)
-        except (OSError, ValueError, TypeError, OverflowError):
-            return WorkshopResult(request, [], 'error', error=message)
+        cached = cached_workshop_source(request)
+        if cached is not None:
+            return WorkshopResult(request, cached.codes, 'cached', cached.cached_at, message)
+        return WorkshopResult(request, [], 'error', error=message)
     try:
-        save_workshop_codes(raw, path)
+        # An earlier dialog may have closed with its network request still pending.
+        with _refresh_lock:
+            if _last_refresh[path] is token:
+                save_workshop_codes(raw, path)
     except OSError as error:
         logger.warning(f'Cannot save {request.source} workshop cache: {error}')
     return WorkshopResult(request, codes, 'online')

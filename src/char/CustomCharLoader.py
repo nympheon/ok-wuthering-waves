@@ -4,18 +4,16 @@ import importlib.util
 import inspect
 import io
 import json
-import os
 import re
 import shutil
-import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from threading import RLock
 
 from ok import Logger
 from ok.util.config import Config
 from src.char.WorkshopSource import WWLIBRARY
+from src.team_storage import TeamChanged, replace_team_files, team_operation, team_version_lock
 from src.coco.macro_export import inline_macrokit
 from src.char.TeamDetails import DETAILS_KEY as TEAM_DETAILS_KEY, clean_details as clean_team_details, \
     read_details as read_team_details
@@ -36,7 +34,6 @@ TEAM_CODE_OVERRIDE_BUILTIN = "builtin"
 # 对不上才是手改过的(见 _is_builtin_copy)。
 TEAM_BUILTIN_COPIES_KEY = "builtin_copies"
 WORKSHOP_KEYS = ("workshop_source", "workshop_package_id", "workshop_filename", "workshop_digests")
-team_version_lock = RLock()
 # 记摘要以前就切到内置的队伍没有摘要, 按内置角色代码以前出过的每一版认。发出去的程序没有 git,
 # 所以从 EchoDesk 的 Git 历史生成清单，跟随源码发布。
 BUILTIN_CODE_HISTORY_FILE = Path(__file__).resolve().parent / "builtin_code_history.json"
@@ -116,6 +113,7 @@ def _default_team_manifest(team):
     }
 
 
+@team_operation
 def create_custom_team(team):
     class_names = normalize_team(team)
     folder = get_custom_team_folder(class_names)
@@ -125,24 +123,18 @@ def create_custom_team(team):
     missing = [name for name in class_names if name not in classes]
     if missing:
         raise ValueError(f"Unknown character: {missing[0]}")
-    folder.mkdir(parents=True)
-    try:
-        codes = {class_name: read_builtin_char_code(classes[class_name]) for class_name in class_names}
-        for class_name, code in codes.items():
-            (folder / f"{class_name}.py").write_text(code, encoding="utf-8")
-        # 写进去的是内置代码副本: 记下摘要, 没人改过就一直跟着现在的内置代码走
-        manifest = _default_team_manifest(class_names)
-        manifest[TEAM_BUILTIN_COPIES_KEY] = {name: code_digest(code) for name, code in codes.items()}
-        (folder / TEAM_MANIFEST_FILE).write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-    except Exception:
-        shutil.rmtree(folder, ignore_errors=True)
-        raise
+    codes = {name: read_builtin_char_code(classes[name]) for name in class_names}
+    manifest = _default_team_manifest(class_names)
+    manifest[TEAM_BUILTIN_COPIES_KEY] = {name: code_digest(code) for name, code in codes.items()}
+    writes = {folder / f"{name}.py": text.encode("utf-8") for name, text in codes.items()}
+    writes[folder / TEAM_MANIFEST_FILE] = _manifest_bytes(manifest)
+    with replace_team_files(writes, expected={}):
+        pass
     clear_team_char_cache(class_names)
     return folder
 
 
+@team_operation
 def delete_custom_team(team):
     class_names = normalize_team(team)
     folder = get_custom_team_folder(class_names)
@@ -315,24 +307,8 @@ def _record_legacy_builtin_copies(class_names):
 
 
 def save_team_char_code(team, char_cls, code):
-    class_names = normalize_team(team)
-    class_name = _get_class_name(char_cls)
-    if class_name not in class_names:
-        raise ValueError(f"{class_name} is not in this team")
-    path = get_team_char_file(class_names, class_name)
-    _validate_character_code(code, class_name, path)
-    old_code = path.read_text(encoding="utf-8") if path.exists() else None
-    try:
-        path.write_text(code, encoding="utf-8")
-        clear_team_char_cache(class_names, class_name)
-        _load_team_char_class_from_file(char_cls, class_names, path)
-    except Exception:
-        if old_code is None:
-            path.unlink(missing_ok=True)
-        else:
-            path.write_text(old_code, encoding="utf-8")
-        clear_team_char_cache(class_names, class_name)
-        raise
+    path = get_team_char_file(team, char_cls)
+    _write_team_code(team, {_get_class_name(char_cls): code})
     return path
 
 
@@ -356,10 +332,11 @@ def read_team_manifest(team):
     return manifest
 
 
+@team_operation
 def write_team_manifest(team, manifest):
     path = get_custom_team_folder(team) / TEAM_MANIFEST_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    with replace_team_files({path: _manifest_bytes(manifest)}):
+        pass
     return path
 
 
@@ -368,16 +345,28 @@ def get_team_code_mode(team):
     return TEAM_CODE_MODE_IMPORT if mode == TEAM_CODE_MODE_IMPORT else TEAM_CODE_MODE_BUILTIN
 
 
+@team_operation
 def set_team_code_mode(team, mode, builtin_copies=None):
     """builtin_copies: 切到内置时写进队伍目录的内置代码副本的摘要 {类名: 摘要}; 别的模式不记。"""
+    return write_team_manifest(team, _manifest_with_mode(team, mode, builtin_copies))
+
+
+def _manifest_bytes(manifest):
+    return json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+def _manifest_with_mode(team, mode, builtin_copies):
     class_names = normalize_team(team)
-    manifest = read_team_manifest(class_names)
+    path = get_custom_team_folder(class_names) / TEAM_MANIFEST_FILE
+    manifest = json.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else read_team_manifest(class_names)
+    if not isinstance(manifest, dict):
+        raise ValueError("Invalid team manifest")
     manifest["code_mode"] = TEAM_CODE_MODE_IMPORT if mode == TEAM_CODE_MODE_IMPORT else TEAM_CODE_MODE_BUILTIN
     if manifest["code_mode"] == TEAM_CODE_MODE_BUILTIN and builtin_copies:
         manifest[TEAM_BUILTIN_COPIES_KEY] = dict(builtin_copies)
     else:
         manifest.pop(TEAM_BUILTIN_COPIES_KEY, None)
-    return write_team_manifest(class_names, manifest)
+    return manifest
 
 
 def get_team_import_file(team, char_cls_or_name):
@@ -393,6 +382,7 @@ def read_team_import_code(team, char_cls):
     return path.read_text(encoding="utf-8")
 
 
+@team_operation
 def save_team_import_code(team, char_cls, code):
     class_names = normalize_team(team)
     class_name = _get_class_name(char_cls)
@@ -400,7 +390,8 @@ def save_team_import_code(team, char_cls, code):
         raise ValueError(f"{class_name} is not in {class_names}")
     path = get_team_import_file(class_names, class_name)
     _validate_character_code(code, class_name, path)
-    path.write_text(code, encoding="utf-8")
+    with replace_team_files({path: code.encode("utf-8")}):
+        pass
     return path
 
 
@@ -428,6 +419,7 @@ def team_runs_custom_code(team):
                for cls in _team_char_classes(class_names).values())
 
 
+@team_operation
 def normalize_team_code(team):
     """Complete the imported copies older versions left behind half written.
 
@@ -520,17 +512,36 @@ def changed_import_members(team, codes):
     return changed
 
 
-def save_team_code_as_import(team, codes):
+@team_operation
+def team_revision(team, folder=None):
+    """Fingerprint the effective and imported files, including a mode/variant change."""
+    names = normalize_team(team)
+    folder = folder or get_custom_team_folder(names)
+    files = [TEAM_MANIFEST_FILE, *(name + suffix for name in names for suffix in (".py", TEAM_IMPORT_SUFFIX))]
+    return tuple(hashlib.sha256((folder / file).read_bytes()).digest() if (folder / file).is_file() else None
+                 for file in files)
+
+
+def check_team_revision(team, expected, folder=None):
+    if expected is not None and team_revision(team, folder) != expected:
+        raise TeamChanged("Team files changed on disk.")
+
+
+@team_operation
+def save_team_code_as_import(team, codes, *, expected_revision=None):
     """Save `codes` ({class name: code}) and make the whole team's current code its imported code.
 
     Saving is how a team gets imported code, so the team always ends up in the
     import mode, whatever state it came from.
     """
     class_names = normalize_team(team)
+    check_team_revision(class_names, expected_revision)
     snapshot = team_import_snapshot(class_names, codes)
-    _write_team_code(class_names, {name: snapshot[name] for name in codes}, snapshot, TEAM_CODE_MODE_IMPORT)
+    _write_team_code(class_names, {name: snapshot[name] for name in codes}, snapshot,
+                     TEAM_CODE_MODE_IMPORT, expected_revision=expected_revision)
 
 
+@team_operation
 def keep_drifted_code_as_import(team):
     """对不上的成员把队伍目录里现在的代码存成导入代码, 别的成员照旧用自己的导入副本, 整队落到导入模式。
     返回对不上的成员。
@@ -540,28 +551,27 @@ def keep_drifted_code_as_import(team):
     """
     class_names = normalize_team(team)
     drifted = drifted_team_members(class_names)
-    codes = {
-        class_name: get_team_char_file(class_names, class_name).read_text(encoding="utf-8")
-        if class_name in drifted else read_team_import_code(class_names, class_name)
-        for class_name in class_names
-    }
-    _write_team_code(class_names, codes, codes, TEAM_CODE_MODE_IMPORT)
+    switch_team_code_mode(class_names, TEAM_CODE_MODE_IMPORT, keep_drifted=True)
     return drifted
 
 
-def switch_team_code_mode(team, target):
-    """Switch a team that owns imported code to `target` as one unit."""
+@team_operation
+def switch_team_code_mode(team, target, *, keep_drifted=False, expected_revision=None):
+    """Commit retained edits, all three members and mode together."""
     if target not in (TEAM_CODE_MODE_IMPORT, TEAM_CODE_MODE_BUILTIN):
         raise ValueError(f"Unsupported code mode: {target}")
     class_names = normalize_team(team)
+    check_team_revision(class_names, expected_revision)
     if team_code_state(class_names) == TEAM_CODE_STATE_NONE:
         raise ValueError("This team has no imported code to switch")
-    codes = {
-        class_name: read_builtin_char_code(char_cls) if target == TEAM_CODE_MODE_BUILTIN
-        else read_team_import_code(class_names, class_name)
-        for class_name, char_cls in _team_char_classes(class_names).items()
+    drifted = drifted_team_members(class_names) if keep_drifted else ()
+    imported = {name: get_team_char_file(class_names, name).read_text(encoding="utf-8")
+                if name in drifted else read_team_import_code(class_names, name) for name in class_names}
+    codes = imported if target == TEAM_CODE_MODE_IMPORT else {
+        name: read_builtin_char_code(char_cls) for name, char_cls in _team_char_classes(class_names).items()
     }
-    _write_team_code(class_names, codes, mode=target)
+    _write_team_code(class_names, codes, imported if drifted else None, target,
+                     expected_revision=expected_revision)
 
 
 def switch_all_teams_code_mode(target):
@@ -588,13 +598,13 @@ def switch_all_teams_code_mode(target):
             if state == target:
                 already.append(class_names)
                 continue
-            if drifted_team_members(class_names):
-                if state != TEAM_CODE_MODE_IMPORT:
-                    drifted.append(class_names)
-                    continue
-                keep_drifted_code_as_import(class_names)
+            keep = bool(drifted_team_members(class_names))
+            if keep and state != TEAM_CODE_MODE_IMPORT:
+                drifted.append(class_names)
+                continue
+            switch_team_code_mode(class_names, target, keep_drifted=keep)
+            if keep:
                 kept.append(class_names)
-            switch_team_code_mode(class_names, target)
             switched.append(class_names)
         except Exception as e:
             logger.error(f"批量切换队伍 {class_names} 的代码模式失败：{e}")
@@ -610,7 +620,8 @@ def _team_char_classes(class_names):
     return {name: char_classes[name] for name in class_names}
 
 
-def _write_team_code(team, codes, import_codes=None, mode=None):
+@team_operation
+def _write_team_code(team, codes, import_codes=None, mode=None, *, expected_revision=None):
     """Write the code of a whole team as one unit.
 
     Every code is validated and loaded before the team counts as written, and the
@@ -624,33 +635,35 @@ def _write_team_code(team, codes, import_codes=None, mode=None):
     writes = {}
     for class_name, code in codes.items():
         path = get_team_char_file(class_names, class_name)
-        _validate_character_code(code, class_name, path)
-        writes[path] = code
+        if mode is None:
+            _validate_character_code(code, class_name, path)
+        writes[path] = code.encode("utf-8")
     for class_name, code in (import_codes or {}).items():
+        if class_name not in class_names:
+            raise ValueError(f"{class_name} is not in {class_names}")
         path = get_team_import_file(class_names, class_name)
-        _validate_character_code(code, class_name, path)
-        writes[path] = code
-    touched = list(writes)
+        if mode is None:
+            _validate_character_code(code, class_name, path)
+        writes[path] = code.encode("utf-8")
     if mode is not None:
-        touched.append(get_custom_team_folder(class_names) / TEAM_MANIFEST_FILE)
-    backups = {path: path.read_text(encoding="utf-8") if path.is_file() else None for path in touched}
+        copies = ({name: code_digest(code) for name, code in codes.items()}
+                  if mode == TEAM_CODE_MODE_BUILTIN else None)
+        manifest = _manifest_with_mode(class_names, mode, copies)
+        folder = get_custom_team_folder(class_names)
+        writes[folder / TEAM_MANIFEST_FILE] = _manifest_bytes(manifest)
+        complete = {name + suffix: (folder / (name + suffix)).read_bytes()
+                    for name in class_names for suffix in (".py", TEAM_IMPORT_SUFFIX)
+                    if (folder / (name + suffix)) not in writes}
+        complete.update({path.name: data for path, data in writes.items()})
+        validate_team_files(class_names, complete)
+    check_team_revision(class_names, expected_revision)
     try:
-        for path, code in writes.items():
-            path.write_text(code, encoding="utf-8")
-        clear_team_char_cache(class_names)
-        for class_name in codes:
-            _load_team_char_class_from_file(
-                char_classes[class_name], class_names, get_team_char_file(class_names, class_name))
-        if mode is not None:
-            copies = {name: code_digest(code) for name, code in codes.items()} \
-                if mode == TEAM_CODE_MODE_BUILTIN else None
-            set_team_code_mode(class_names, mode, copies)
-    except Exception:
-        for path, old in backups.items():
-            if old is None:
-                path.unlink(missing_ok=True)
-            else:
-                path.write_text(old, encoding="utf-8")
+        with replace_team_files(writes):
+            clear_team_char_cache(class_names)
+            for class_name in codes:
+                _load_team_char_class_from_file(
+                    char_classes[class_name], class_names, get_team_char_file(class_names, class_name))
+    except BaseException:
         clear_team_char_cache(class_names)
         raise
 
@@ -793,6 +806,7 @@ def snapshot_team_code(team, folder, *, variant, expected_workshop_id=None):
     return TeamCodeSnapshot(classes, team_code_tag(sources), name, version)
 
 
+@team_operation
 def export_custom_team(team, destination, name, description, author, version, allow_builtin=False, details=None):
     """details: 导出窗口填的配置(见 TeamDetails), 存进 team.json; description 由调用方按它拼好传进来。"""
     class_names = normalize_team(team)
@@ -911,39 +925,18 @@ def inspect_team_archive(archive_path, *, archive_name=None):
     return {"manifest": manifest, "team": class_names, "codes": codes}
 
 
+@team_operation
 def import_custom_team(archive_info):
     class_names = normalize_team(archive_info["team"])
     codes = archive_info["codes"]
     folder = get_custom_team_folder(class_names)
-    parent = get_custom_team_root(create=True)
-    temp_folder = Path(tempfile.mkdtemp(prefix=f".{get_team_key(class_names)}-", dir=parent))
-    try:
-        for class_name in class_names:
-            code = codes[class_name]
-            _validate_character_code(code, class_name, f"{class_name}.py")
-            (temp_folder / f"{class_name}.py").write_text(code, encoding="utf-8")
-            (temp_folder / f"{class_name}{TEAM_IMPORT_SUFFIX}").write_text(code, encoding="utf-8")
-        manifest = dict(archive_info["manifest"])
-        manifest["code_mode"] = TEAM_CODE_MODE_IMPORT
-        (temp_folder / TEAM_MANIFEST_FILE).write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        backup = folder.with_name(folder.name + ".backup")
-        if backup.exists():
-            shutil.rmtree(backup)
-        if folder.exists():
-            folder.rename(backup)
-        try:
-            temp_folder.rename(folder)
-        except Exception:
-            if backup.exists():
-                backup.rename(folder)
-            raise
-        if backup.exists():
-            shutil.rmtree(backup)
-    finally:
-        if temp_folder.exists():
-            shutil.rmtree(temp_folder, ignore_errors=True)
+    manifest = dict(archive_info["manifest"], code_mode=TEAM_CODE_MODE_IMPORT)
+    files = {name + suffix: codes[name].encode("utf-8")
+             for name in class_names for suffix in (".py", TEAM_IMPORT_SUFFIX)}
+    files[TEAM_MANIFEST_FILE] = _manifest_bytes(manifest)
+    validate_team_files(class_names, files)
+    with replace_team_files({folder / name: data for name, data in files.items()}):
+        pass
     clear_team_char_cache(class_names)
     return folder
 
@@ -951,6 +944,28 @@ def import_custom_team(archive_info):
 def _registered_char_classes():
     from src.char.CharFactory import char_dict
     return {info["cls"].__name__: info["cls"] for info in char_dict.values()}
+
+
+def validate_team_files(team, files, *, pending=False):
+    """Inspect a complete saved team without importing or executing it."""
+    names = normalize_team(team)
+    manifest = json.loads(files[TEAM_MANIFEST_FILE].decode("utf-8-sig")) if TEAM_MANIFEST_FILE in files else {}
+    if not isinstance(manifest, dict):
+        raise ValueError("Invalid team manifest")
+    if manifest.get("code_mode") not in (None, TEAM_CODE_MODE_IMPORT, TEAM_CODE_MODE_BUILTIN):
+        raise ValueError("Invalid team code mode")
+    if pending and manifest.get("workshop_source") != WWLIBRARY:
+        raise ValueError("Invalid pending team")
+    imports = any(name + TEAM_IMPORT_SUFFIX in files for name in names)
+    suffixes = [".py"]
+    if pending or imports or manifest.get("code_mode") == TEAM_CODE_MODE_IMPORT:
+        suffixes.append(TEAM_IMPORT_SUFFIX)
+    for name in names:
+        for suffix in suffixes:
+            filename = name + suffix
+            if filename not in files:
+                raise ValueError(f"Missing team member file: {filename}")
+            _validate_character_code(files[filename].decode("utf-8-sig"), name, filename)
 
 
 def _validate_character_code(code, class_name, path):

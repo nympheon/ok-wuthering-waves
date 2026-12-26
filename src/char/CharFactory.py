@@ -64,7 +64,7 @@ from src.char.Yuanwu import Yuanwu
 from src.char.Zani import Zani
 from src.char.Zhezhi import Zhezhi
 from src.char.CustomCharLoader import (
-    TeamCodeSnapshot, get_custom_team_folder, get_team_key, is_team_char_class, load_team_char_class, normalize_team,
+    TeamCodeSnapshot, team_version_lock, get_custom_team_folder, get_team_key, is_team_char_class, load_team_char_class, normalize_team,
 )
 from src.coco.characters.base import CocoCharacter
 from src.coco.characters.defaults import resolve_default_class, source_preferences
@@ -349,21 +349,23 @@ def apply_team_char_classes(task, chars):
                 team = recognized_team
     if has_team_snapshots(task) and not isinstance(override, TeamCodeSnapshot):
         return None
-    if recognized_team is not None and override is None:
-        folder = get_custom_team_folder(recognized_team)
-        if any((folder / f'{member}.py').is_file() for member in recognized_team):
-            team = recognized_team
+    # Read the whole lineup in one revision, then instantiate outside the lock.
+    if isinstance(override, TeamCodeSnapshot):
+        resolved = override.classes
+    elif recognized_team is not None:
+        with team_version_lock:
+            if override is None:
+                folder = get_custom_team_folder(recognized_team)
+                if any((folder / f'{member}.py').is_file() for member in recognized_team):
+                    team = recognized_team
+            if team is not None:
+                resolved = {cls.__name__: load_team_char_class(cls, team, override) for cls in builtin_classes}
     preferences = source_preferences() if team is None else {}
     for index, (char, info) in enumerate(zip(chars, infos)):
         if info is None:
             continue
         builtin_cls = info['cls']
-        if isinstance(override, TeamCodeSnapshot):
-            desired_cls = override.classes[builtin_cls.__name__]
-        elif team is None:
-            desired_cls = resolve_default_class(builtin_cls, preferences)
-        else:
-            desired_cls = load_team_char_class(builtin_cls, team, override)
+        desired_cls = resolve_default_class(builtin_cls, preferences) if team is None else resolved[builtin_cls.__name__]
         if type(char) is desired_cls:
             char._echodesk_code_source = describe_char_code_source(char)
             continue
