@@ -18,6 +18,7 @@ class WWScene(BaseScene):
     def reset(self):
         self._in_team = None
         self.team_hud_match = None
+        self.concerto_read = None
         self._echo_enhance_btn = None
         self._in_combat = None
         self.cd_refreshed = False

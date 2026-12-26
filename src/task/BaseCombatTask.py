@@ -1,3 +1,4 @@
+import logging
 import re
 import time
 import unicodedata
@@ -19,6 +20,7 @@ from src.coco.concerto import con_colors, con_hud_visible, measure_con_arc
 from src.coco.recorder.timing import note_reuse, timed_task_method, timing_for
 from src.combat.CombatCheck import CombatCheck
 from src.combat.frame_vote import can_sample_next_frame
+from src.scene.WWScene import WWScene
 from src.task.BaseWWTask import isolate_white_text_to_black, isolate_dim_text_to_black, binarize_for_matching
 
 logger = Logger.get_logger(__name__)
@@ -141,7 +143,7 @@ class BaseCombatTask(CombatCheck):
                 elif freeze_time == -100:
                     continue
                 to_minus += duration - freeze_time
-        if to_minus != 0:
+        if to_minus != 0 and logger.logger.isEnabledFor(logging.DEBUG):
             self.log_debug(f'计算战斗耗时时扣除冻结时间 {to_minus} 秒')
         return time.time() - start - to_minus
 
@@ -238,7 +240,8 @@ class BaseCombatTask(CombatCheck):
         self.scene.cd_refreshed = True
         if timing is not None:
             timing.measure('cd_refresh', time.monotonic() - started)
-        self.log_debug(f'技能冷却信息已刷新：{cds}，距记录时间 {time.time() - cds["time"]} 秒')
+        if logger.logger.isEnabledFor(logging.DEBUG):
+            self.log_debug(f'技能冷却信息已刷新：{cds}，距记录时间 {time.time() - cds["time"]} 秒')
 
     def read_skill_cd(self, name):
         box = self.get_box_by_name(f'box_{name}')
@@ -709,7 +712,8 @@ class BaseCombatTask(CombatCheck):
         try:
             while self.in_combat():
                 self._reload_before_action()
-                logger.debug(f'执行一轮战斗，当前队伍 {self.chars}')
+                if logger.logger.isEnabledFor(logging.DEBUG):
+                    logger.debug(f'执行一轮战斗，当前队伍 {self.chars}')
                 self.get_current_char().perform()
             revive_popup = 'revive_confirm_hcenter_vcenter'
             if self.find_one(revive_popup, threshold=0.8) and not self.in_team()[0]:
@@ -791,13 +795,18 @@ class BaseCombatTask(CombatCheck):
         return char.time_elapsed_accounting_for_freeze(char.last_switch_time) <= 1
 
     def _log_switch_candidate(self, char, priority):
+        # Team code can override these reads. Only the formatting is optional.
         buff_active = char.has_buff()
         buff_remaining = self._buff_remaining(char) if buff_active else 0
         switch_cd = char.last_switch_time >= 0 and self._target_has_switch_cd(char)
+        char_type = char.char_type
+        buff_time = char.buff_time
+        if not logger.logger.isEnabledFor(logging.DEBUG):
+            return
         logger.debug(
-            f'切换候选角色 {char}，槽位 {char.index}，定位 {char.char_type}，'
+            f'切换候选角色 {char}，槽位 {char.index}，定位 {char_type}，'
             f'优先级 {priority}，增益生效 {buff_active}，剩余 {buff_remaining:.2f} 秒，'
-            f'增益时长 {char.buff_time} 秒，上次获得增益的时间 {char.last_buff_time:.3f}，'
+            f'增益时长 {buff_time} 秒，上次获得增益的时间 {char.last_buff_time:.3f}，'
             f'处于切换冷却 {switch_cd}，上次切换时间 {char.last_switch_time:.3f}')
 
     def _log_switch_choice(self, current_char, target, has_intro, reason):
@@ -1259,8 +1268,11 @@ class BaseCombatTask(CombatCheck):
 
         def release_on_pause():
             if release(True):
+                self._clear_concerto_read()
                 note_automation_input(self, 'mouse up', 'left')
 
+        # Direct SendInput bypasses the executor's usual scene reset.
+        self._clear_concerto_read()
         if pressed:
             note_automation_input(self, 'mouse down', 'left')
             set_direct_mouse_release(self, release_on_pause)
@@ -1324,6 +1336,7 @@ class BaseCombatTask(CombatCheck):
         if pending is not None and pending.is_set() and not has_team_snapshots(self):
             pending.clear()
             self.chars[:] = apply_team_char_classes(self, list(self.chars))
+            self._clear_concerto_read()
 
     def load_chars(self):
         """加载队伍中的角色信息。"""
@@ -1490,6 +1503,11 @@ class BaseCombatTask(CombatCheck):
         return self.box_of_screen_scaled(3840, 2160, 1431, 1942, 1557, 2068, name='con_full',
                                          hcenter=True)
 
+    def _clear_concerto_read(self):
+        scene = getattr(self, 'scene', None)
+        if isinstance(scene, WWScene):
+            scene.concerto_read = None
+
     def get_current_con(self):
         """获取当前角色的协奏值百分比。
 
@@ -1500,7 +1518,19 @@ class BaseCombatTask(CombatCheck):
         """
         box = self.get_con_box()
         target_index = self._ensure_ring_index()
-        percent = self.measure_con_arc(box.crop_frame(self.frame), target_index)
+        frame = self.frame
+        char = self.get_current_char()
+        region = (target_index, box.x, box.y, box.width, box.height)
+        scene = getattr(self, 'scene', None)
+        cacheable = isinstance(scene, WWScene) and frame is not None and char is not None
+        cached = scene.concerto_read if cacheable else None
+        if cached is not None and cached[0] is frame and cached[1] is char and cached[2] == region:
+            percent = cached[3]
+            note_reuse(self, 'concerto')
+        else:
+            percent = self.measure_con_arc(box.crop_frame(frame), target_index)
+            if cacheable:
+                scene.concerto_read = (frame, char, region, percent)
         box.confidence = percent
         self.draw_boxes(f'is_con_full_{self}', box)
         return percent
