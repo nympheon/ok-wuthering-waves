@@ -247,6 +247,76 @@ class TestTeamRefresh(unittest.TestCase):
         self.assertEqual(self.task.out_of_combat_reason, 'current char none')
         self.task.switch_healer.assert_not_called()
 
+    def test_default_changed_during_perform_waits_for_completed_switch(self):
+        from src.coco.characters.defaults import COCO, set_source
+        from src.coco.characters.mortefi import Mortefi as CocoMortefi
+        from src.coco.gui.DefaultCharacterTab import DefaultCharacterTab
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(Config, 'config_folder', folder))
+        self.enterContext(patch('src.coco.gui.DefaultCharacterTab.show_toast'))
+        task = self.task
+        outgoing, incoming = task.chars[:2]
+        task.executor.onetime_tasks, task.executor.trigger_tasks = [], [task]
+        task.in_combat = Mock(side_effect=[True, True, False])
+        task.combat_end = Mock()
+        task.update_lib_portrait_icon = Mock()
+        task._choose_switch_target = Mock(return_value=incoming)
+        task.add_freeze_duration = Mock()
+
+        def first_action():
+            set_source('Mortefi', COCO)
+            DefaultCharacterTab._reload_live_chars(Mock(executor=task.executor))
+            self.assertIs(task.chars[0], outgoing)
+            outgoing.last_res = 123.0
+            task.in_team.return_value = True, 1, 3
+            task.switch_next_char(outgoing, free_intro=True)
+
+        def next_action():
+            self.assertIs(type(task.chars[0]), CocoMortefi)
+            self.assertEqual(task.chars[0].last_res, 123.0)
+            self.assertEqual(task.chars[0].last_switch_time, outgoing.last_switch_time)
+            self.assertEqual([c.is_current_char for c in task.chars], [False, True, False])
+            self.assertIs(task.get_current_char(), incoming)
+            self.assertTrue(incoming.has_intro)
+
+        outgoing.perform = Mock(side_effect=first_action)
+        incoming.perform = Mock(side_effect=next_action)
+        self.assertTrue(task.run())
+        outgoing.perform.assert_called_once()
+        incoming.perform.assert_called_once()
+
+    def test_combat_once_applies_saved_team_at_next_action(self):
+        from src.gui.CharacterCodeTab import CharacterCodeTab
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(Config, 'config_folder', folder))
+        self.addCleanup(clear_team_char_cache)
+        task = self.task
+        old = task.chars[0]
+        task.executor.onetime_tasks, task.executor.trigger_tasks = [task], []
+        team = [type(c) for c in task.chars]
+        task.in_combat = Mock(side_effect=[True, True, False])
+        task.wait_combat = Mock(return_value=True)
+        task.switch_healer_enabled = Mock(return_value=False)
+        task.find_one = Mock(return_value=None)
+        task.combat_end = Mock()
+        task.wait_in_team_and_world = Mock()
+        task.new_action = Mock()
+
+        def first_action():
+            create_custom_team(team)
+            save_team_char_code(team, type(old), 'from src.char.Mortefi import Mortefi as Native\n'
+                                'class Mortefi(Native):\n    def perform(self): self.task.new_action()\n')
+            CharacterCodeTab._reload_live_team_code(SimpleNamespace(executor=task.executor), team)
+            self.assertIs(task.chars[0], old)
+            old.has_intro = True
+
+        old.perform = Mock(side_effect=first_action)
+        self.assertTrue(task.combat_once())
+        old.perform.assert_called_once()
+        task.new_action.assert_called_once()
+        self.assertTrue(task.chars[0].has_intro)
+        self.assertTrue(task.chars[0].is_current_char)
+
     def test_team_reload_with_direct_base_class(self):
         self.check_team_reload('from src.char.BaseChar import BaseChar')
 

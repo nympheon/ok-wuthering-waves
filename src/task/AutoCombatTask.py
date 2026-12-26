@@ -169,6 +169,7 @@ class AutoCombatTask(BaseCombatTask, TriggerTask):
             self._team_refresh = refresh
             try:
                 refresh.check(self)
+                self._reload_before_action()
                 current_char = self.get_current_char()
                 if current_char is not None and not switched_to_healer:
                     self.switch_healer()

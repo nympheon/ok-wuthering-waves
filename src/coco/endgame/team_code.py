@@ -2,15 +2,13 @@
 
 配队挑中的是一份轴(AxisEntry), 打本时要落到一个能加载的地方:
     内置标准队 / 按定位凑的   → 'builtin': 这队这次用内置代码, 队伍目录里有自定义代码也不用
-    本地正在生效的就是这份    → 不覆盖, 照常从 configs/custom_teams 加载
+    本地正在生效的就是这份    → 开战前从 configs/custom_teams 加载
     本地存档里有              → 那个存档目录
     只有工坊有                → 先下到存档(不动生效的那份), 再用存档目录
 
-覆盖表挂在任务上: task.team_code_overrides = {队伍键: 目录 或 'builtin'}, CharFactory.apply_team_char_classes
-认人时按它加载。configs/custom_teams 一个文件都不碰, 任务结束清掉覆盖就恢复, 中途崩了也不会留下换过去的状态,
-角色代码页显示的也还是原来那份。
+开战前把各队的实现和指纹一起读进 task.team_code_overrides, 重新认人、换半场、局内重开都使用同一份。
+退出时解除覆盖, 不改生效目录。
 """
-import hashlib
 import time
 from contextlib import contextmanager
 from dataclasses import replace
@@ -18,7 +16,10 @@ from pathlib import Path
 
 from ok import Logger
 
-from src.char.CustomCharLoader import TEAM_CODE_OVERRIDE_BUILTIN, get_custom_team_folder, normalize_team
+from src.char.CustomCharLoader import (
+    TEAM_CODE_OVERRIDE_BUILTIN, get_custom_team_folder, normalize_team, snapshot_team_code,
+    team_code_sources, team_code_tag,
+)
 from src.coco.endgame.characters import team_zh
 
 logger = Logger.get_logger(__name__)
@@ -87,32 +88,11 @@ def code_tag(entry):
     if status in (CODE_DOWNLOAD, CODE_MISSING):
         return ''
     try:
-        from src.char.CharFactory import char_dict
-        from src.char.CustomCharLoader import _runs_builtin_code, normalize_team, read_builtin_char_code
-        from src.coco.characters.defaults import resolve_default_class, source_preferences
-        classes = {info['cls'].__name__: info['cls'] for info in char_dict.values()}
-        prefs = source_preferences()
-        class_names = normalize_team(entry.members)
-        digest = hashlib.md5()
-        for name in sorted(entry.members):
-            builtin_cls = classes[name]
-            effective_builtin = resolve_default_class(builtin_cls, prefs)
-            if status == CODE_BUILTIN:
-                text = read_builtin_char_code(effective_builtin)
-            else:
-                folder = Path(entry.local_folder)
-                path = folder / f'{name}.py'
-                if path.is_file():
-                    raw = path.read_text(encoding='utf-8')
-                    text = (read_builtin_char_code(effective_builtin)
-                            if _runs_builtin_code(folder, class_names, builtin_cls, raw) else raw)
-                else:
-                    text = read_builtin_char_code(effective_builtin)
-            digest.update(f'{name}\n{text.replace(chr(13) + chr(10), chr(10))}\n'.encode('utf-8'))
+        folder = TEAM_CODE_OVERRIDE_BUILTIN if status == CODE_BUILTIN else entry.local_folder
+        return team_code_tag(team_code_sources(entry.members, folder))
     except Exception as e:  # noqa: BLE001 算不出来就当不知道
         logger.warning(f'endgame: code tag of {entry.team_key} failed: {e}')
         return ''
-    return digest.hexdigest()[:10]
 
 
 def override_for(entry):
@@ -139,6 +119,19 @@ def build_overrides(entries):
     return {key: value for key, value in chosen.items() if value is not None}
 
 
+def prepare_team_code(entries):
+    """Resolve all selected teams together, including live teams without a path override."""
+    entries = tuple(entries)
+    paths = build_overrides(entries)
+    snapshots = {}
+    for entry in entries:
+        key = entry.team_key
+        if key not in snapshots:
+            folder = paths.get(key, entry.local_folder)
+            snapshots[key] = snapshot_team_code(entry.members, folder, variant=key in paths)
+    return snapshots
+
+
 @contextmanager
 def use_team_code(task, overrides):
     """打本期间按覆盖表加载队伍代码, 出来恢复原来的(一般是没有覆盖)。"""
@@ -156,9 +149,6 @@ def program_f_delay(task):
     try:
         for card in task.executor.trigger_tasks:
             if type(card).__name__ == 'FStartCombatTask':
-                auto = card._auto_combat() if callable(getattr(card, '_auto_combat', None)) else None
-                if auto is not None and not getattr(auto, 'f_start_enabled', True):
-                    return 0.0
                 return max(0.0, float(card.f_start_delay))
         return 0.0
     except Exception:  # noqa: BLE001 设置读不出来就当不用等, 别让打本停在这

@@ -59,9 +59,12 @@ class TestCustomCharLoader(unittest.TestCase):
 
         create_custom_team(team)
         apply_team_char_classes(task, chars)
-        # Built-in mode team still honors the user's DefaultCharacterTab preference.
-        self.assertIs(type(chars[0]), CocoMortefi)
-        self.assertEqual(chars[0]._echodesk_code_source, 'coco')
+        self.assertIs(type(chars[0]), Mortefi)
+        self.assertEqual(chars[0]._echodesk_code_source, '原生')
+        save_team_code_as_import(team, {'Chixia': self._char_code(Chixia, "partial")})
+        apply_team_char_classes(task, chars)
+        self.assertEqual(chars[1].team_marker, "partial")
+        self.assertIs(type(chars[0]), Mortefi)
         save_team_char_code(team, Mortefi, '''from src.char.Mortefi import Mortefi as Native
 class Mortefi(Native):
     team_marker = 42
@@ -69,6 +72,12 @@ class Mortefi(Native):
         apply_team_char_classes(task, chars)
         self.assertEqual(chars[0].team_marker, 42)
         self.assertEqual(chars[0]._echodesk_code_source, '队伍代码')
+
+        switch_team_code_mode(team, TEAM_CODE_MODE_BUILTIN)
+        apply_team_char_classes(task, chars)
+        self.assertIs(type(chars[0]), Mortefi)
+        self.assertEqual(chars[0]._echodesk_code_source, '原生')
+        self.assertEqual(chars[1]._echodesk_code_source, '原生')
 
         chars.pop()
         apply_team_char_classes(task, chars)

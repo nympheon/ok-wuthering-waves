@@ -13,7 +13,7 @@ from ok.ui.qt.kit.feedback import show_toast
 from ok.ui.qt.kit.labels import Label
 from ok.ui.qt.widget.CustomTab import CustomTab
 
-from src.char.CharFactory import apply_team_char_classes, char_dict
+from src.char.CharFactory import char_dict, request_char_reload
 from src.char.CustomCharLoader import get_english_char_name
 from src.coco.characters.defaults import COCO, NATIVE, set_all_sources, set_source, source_preferences, source_versions
 from src.coco.characters.portraits import character_portrait
@@ -36,7 +36,7 @@ class DefaultCharacterTab(CustomTab):
         self.history = None
 
         heading = Label(self.name, 'title', self)
-        rule = Label(self.tr('A matched team uses its own code. These defaults apply to built-in and other lineups.'), 'caption', self)
+        rule = Label(self.tr('A matched team uses its own code. These defaults apply to other lineups.'), 'caption', self)
         rule.setWordWrap(True)
         self.summary_label = Label('', 'caption', self)
         intro = QVBoxLayout()
@@ -216,19 +216,10 @@ class DefaultCharacterTab(CustomTab):
             button.setEnabled(character is not None and active != key and (key == NATIVE or version is not None))
 
     def _reload_live_chars(self):
-        executor = self.executor or getattr(og, 'executor', None)
-        if executor is None:
-            return 0
-        reloaded = 0
-        tasks = list(getattr(executor, 'onetime_tasks', ()) or ()) + list(getattr(executor, 'trigger_tasks', ()) or ())
-        for task in tasks:
-            chars = getattr(task, 'chars', None)
-            if not chars:
-                continue
-            old_types = tuple(type(c) if c is not None else None for c in chars)
-            apply_team_char_classes(task, chars)
-            reloaded += sum(old is not (type(c) if c is not None else None) for old, c in zip(old_types, chars))
-        return reloaded
+        request_char_reload(self.executor or getattr(og, 'executor', None))
+        show_toast(self.window(), self.tr(
+            'Changes apply before the next action in regular combat and from the next fight in endgame.'
+        ), tone='success')
 
     def _confirm_select_all(self, key):
         target = self.tr('coco Enhanced' if key == COCO else 'EchoDesk Native')
@@ -253,10 +244,7 @@ class DefaultCharacterTab(CustomTab):
         if self.list.currentItem() is not None:
             self.list.currentItem().setText(self._item_text(self._selected))
         self._update_details()
-        reloaded = self._reload_live_chars()
-        if reloaded:
-            show_toast(self.window(), self.tr('Updated and reloaded {count} active character(s).').format(count=reloaded),
-                       tone='success')
+        self._reload_live_chars()
 
     def _select_all_sources(self, key):
         set_all_sources(key)
@@ -266,10 +254,7 @@ class DefaultCharacterTab(CustomTab):
             item = self.list.item(row)
             item.setText(self._item_text(item.data(Qt.ItemDataRole.UserRole)))
         self._update_details()
-        reloaded = self._reload_live_chars()
-        if reloaded:
-            show_toast(self.window(), self.tr('Updated and reloaded {count} active character(s).').format(count=reloaded),
-                       tone='success')
+        self._reload_live_chars()
 
     def _history_loaded(self, exit_code, _status):
         if exit_code != 0 or self.history is None:

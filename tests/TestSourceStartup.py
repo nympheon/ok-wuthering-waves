@@ -2,6 +2,7 @@ import importlib
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -42,11 +43,66 @@ class TestSourceStartup(unittest.TestCase):
             finally:
                 page.deleteLater()
 
+    def test_login_choices_are_independent_and_single_use(self):
+        module = importlib.import_module('src.gui.SourceAboutTab')
+        page = SourceAboutTab({})
+        self.addCleanup(page.deleteLater)
+        self.assertFalse(page.export_login_switch.isChecked())
+        self.assertFalse(page.import_login_switch.isChecked())
+        with patch.object(module.QFileDialog, 'getOpenFileName', return_value=('in.zip', '')), \
+                patch.object(module.QFileDialog, 'getSaveFileName', return_value=('out.zip', '')) as save, \
+                patch.object(module, 'inspect_archive', return_value={'version': 2, 'includes_login': True}), \
+                patch.object(module, 'Dialog') as dialog, patch.object(module, 'show_toast'), \
+                patch.object(module, 'import_config') as restore, \
+                patch.object(module, 'export_config', return_value={'files': 1, 'bytes': 42}) as export:
+            page.import_login_switch.setChecked(True)
+            dialog.return_value.exec.return_value = False
+            page._import_user_data()
+            self.assertFalse(page.import_login_switch.isChecked())
+            self.assertIn('kept', dialog.call_args.args[2])
+            page._export_user_data()
+            export.assert_called_once_with(Path.cwd(), Path('out.zip'), include_login=False)
+            page.export_login_switch.setChecked(True)
+            save.return_value = ('', '')
+            page._export_user_data()
+            self.assertFalse(page.export_login_switch.isChecked())
+            page._import_user_data()
+            restore.assert_not_called()
+            save.return_value = ('out.zip', '')
+            page.export_login_switch.setChecked(True)
+            page._export_user_data()
+            self.assertTrue(export.call_args.kwargs['include_login'])
+            self.assertFalse(page.export_login_switch.isChecked())
+            page.import_login_switch.setChecked(True)
+            dialog.return_value.exec.return_value = True
+            restore.side_effect = OSError('test failure')
+            page._import_user_data()
+            self.assertTrue(restore.call_args.kwargs['include_login'])
+            self.assertFalse(page.import_login_switch.isChecked())
+
     def test_headless_globals_do_not_install_qt_page(self):
         with patch.object(og, 'config', {'gui': None}), \
                 patch('src.gui.SourceAboutTab.install_source_ui') as install:
             Globals(None)
         install.assert_not_called()
+
+    def test_partial_restore_names_the_folder_that_kept_local_files(self):
+        module = importlib.import_module('src.gui.SourceAboutTab')
+        page = SourceAboutTab({})
+        self.addCleanup(page.deleteLater)
+        merged = 'configs/custom_teams'
+        synced = 'configs/custom_team_variants'
+        result = {'files': 2, 'merged_team_roots': [merged], 'skipped': ['restore failed']}
+        with patch.object(module.QFileDialog, 'getOpenFileName', return_value=('in.zip', '')), \
+                patch.object(module, 'inspect_archive', return_value={'complete_team_roots': {synced: ['T/v/A.py']}}), \
+                patch.object(module, 'Dialog') as dialog, patch.object(module, 'show_toast') as toast, \
+                patch.object(module, 'import_config', return_value=result):
+            dialog.return_value.exec.return_value = True
+            page._import_user_data()
+            self.assertIn(synced, dialog.call_args.args[2])
+            self.assertIn(merged, toast.call_args.args[1])
+            self.assertNotIn(synced, toast.call_args.args[1])
+            self.assertEqual(toast.call_args.kwargs['tone'], 'warning')
 
     def test_startup_disables_shortcut_creation_and_settings(self):
         global_options = importlib.import_module('ok.util.GlobalConfig')

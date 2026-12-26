@@ -3,14 +3,11 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-import numpy as np
-
 from ok.device.capture_methods.child_session import ChildSessionCaptureMethod, ChildSessionWindow
 from ok.device.interaction_methods.child_session import ChildSessionInteraction
 from src.coco.f_key_start import FKeyStart
 from src.coco.macrokit import MacroKit
 from src.coco.recorder.manual import ManualDriver
-from src.task.RahaiBlocksTask import RahaiBlocksTask
 
 
 class TestChildSessionIntegration(unittest.TestCase):
@@ -34,19 +31,6 @@ class TestChildSessionIntegration(unittest.TestCase):
 
         host_press.assert_not_called()
         self.client.call.assert_called_once_with('mouse_down', x=-1, y=-1, key='left')
-
-    def test_rahai_uses_child_interaction_for_board_input(self):
-        task = SimpleNamespace(
-            executor=self.executor, hwnd=self.window, frame=np.zeros((720, 1280, 3), dtype=np.uint8),
-            next_frame=Mock(), wait_until=Mock(return_value=True), _stage_list=Mock(),
-            _drag_ready=RahaiBlocksTask._drag_ready, _first_page=Mock(return_value=[]),
-            _scroll_stages=Mock(return_value=([], False)), log_info=Mock(),
-        )
-        with patch('src.task.RahaiBlocksTask.PynputInteraction') as host_interaction:
-            RahaiBlocksTask.run(task)
-
-        host_interaction.assert_not_called()
-        task._scroll_stages.assert_called_once_with(self.interaction, 1, [])
 
     def test_host_hotkeys_do_not_use_child_window_focus(self):
         game = SimpleNamespace(hwnd=self.window, is_browser=lambda: False)

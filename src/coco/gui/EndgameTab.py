@@ -59,7 +59,7 @@ from src.coco.gui.portraits import (
 from src.coco.thread_priority import set_background_thread_priority
 from src.coco.endgame.axis_catalog import (
     KIND_ADVANCED, KIND_FILL, KIND_GENERIC, KIND_LABELS, KIND_NATIVE, KIND_NORMAL, KIND_WHEELCHAIR, MODE_MATRIX,
-    MODE_TOWER, MODE_WASTES, build_catalog, load_cached_workshop_codes, refresh_workshop_codes, workshop_cache_stamp,
+    MODE_TOWER, MODE_WASTES, build_catalog, catalog_stamp, refresh_workshop_codes,
 )
 from src.coco.endgame.characters import (
     ELEMENT_ZH, ROVER, ROVER_FORM_ZH, ROVER_FORMS, all_characters, matrix_stamina, member_zh, short_names, team_zh,
@@ -1036,9 +1036,10 @@ class EndgameTab(CustomTab):
         self.options = Config('EndgameTab', dict(OPTIONS_DEFAULT))
         self.book = load_book()  # 用谁、命座三个本共用
         self.catalog = None
-        self.catalog_stamp = None  # 建目录时工坊索引缓存的修改时间; 别的页更新了缓存, 回到这页时重读
-        self._has_workshop_cache = bool(workshop_cache_stamp())
+        self.catalog_stamp = None
+        self._has_workshop_cache = False
         self.catalog_loading = False
+        self._catalog_pending = False
         self.busy = False
         self.plan = None
         self.tiles = {}
@@ -1710,11 +1711,7 @@ class EndgameTab(CustomTab):
 
     def showEvent(self, event):
         super().showEvent(event)
-        if self.catalog is None and not self.catalog_loading and not self.busy:
-            self._load_catalog()
-        elif not self.catalog_loading and not self.busy and self.catalog_stamp != workshop_cache_stamp():
-            # 角色代码页打开工坊时更新了工坊索引缓存: 重读目录, 配队和悬停卡片跟上新索引
-            self._load_catalog()
+        self._load_catalog()
         self._sync_tower_options()
         self._sync_matrix_options()
         self._sync_wastes_options()
@@ -1745,24 +1742,39 @@ class EndgameTab(CustomTab):
         threading.Thread(target=runner, name='endgame_tab', daemon=True).start()
 
     def _load_catalog(self):
+        if self.busy:  # Manual refresh and downloads always refresh the catalog on completion.
+            return
+        if self.catalog_loading:
+            self._catalog_pending = True
+            return
         self.catalog_loading = True
-        # 建之前记: 建的时候缓存又被更新的话, 下次回到这页还会再读一次
-        self.catalog_stamp = workshop_cache_stamp()
-        self._set_status('正在读轴目录…')
+        previous = self.catalog_stamp
+        if previous is None:
+            self._set_status('正在读轴目录…')
+
+        def work():
+            stamp = catalog_stamp()
+            return None if stamp == previous else (stamp, build_catalog())
 
         def done(result, error):
             self.catalog_loading = False
+            if self._catalog_pending:
+                self._catalog_pending = False
+                self._load_catalog()
+                return
+            if self.busy:
+                return
             if error is not None:
                 logger.error('endgame: build catalog failed', error)
                 self._set_status(f'读轴目录出错: {error}')
                 return
-            self.catalog = result
-            self._has_workshop_cache = bool(workshop_cache_stamp()) or any(
-                entry.source_label == '工坊' for entry in getattr(result, 'all_entries', ())
-            )
+            if result is None:
+                return
+            self.catalog_stamp, self.catalog = result
+            self._has_workshop_cache = self.catalog_stamp[0] is not None
             self._replan()
 
-        self._run_in_background(build_catalog, done)
+        self._run_in_background(work, done)
 
     def _set_status(self, text):
         """配队表上面那行: 只在读目录、拉索引、下载、出错、还没拉过工坊索引时有字, 平时藏起来。"""
@@ -2219,28 +2231,23 @@ class EndgameTab(CustomTab):
         self.download_button.setEnabled(not busy)
         if text:
             self._set_status(text)
+        if not busy:
+            self.catalog_stamp = None
+            self._load_catalog()
 
     def _refresh_workshop(self):
         if self.busy:
             return
         self._set_busy(True, '正在拉工坊索引…')
 
-        def work():
-            count = refresh_workshop_codes()
-            return count, build_catalog()
-
-        def done(result, error):
+        def done(count, error):
             self._set_busy(False)
             if error is not None:
                 show_toast(self.window(), f'工坊连不上: {error}', title='刷新失败', tone='danger')
-                self._replan()
                 return
-            count, self.catalog = result
-            self.catalog_stamp = workshop_cache_stamp()
             show_toast(self.window(), f'工坊里有 {count} 份队伍代码', title='刷新好了', tone='success')
-            self._replan()
 
-        self._run_in_background(work, done)
+        self._run_in_background(refresh_workshop_codes, done)
 
     def _download_needed(self):
         if self.busy or self.plan is None:
@@ -2264,16 +2271,13 @@ class EndgameTab(CustomTab):
             else:
                 with ThreadPoolExecutor(max_workers=min(4, len(needed)), thread_name_prefix='EndgameFetch') as pool:
                     results = list(pool.map(_fetch, needed))
-            return results, build_catalog()
+            return results
 
-        def done(result, error):
+        def done(results, error):
             self._set_busy(False)
             if error is not None:
                 show_toast(self.window(), str(error), title='下载失败', tone='danger')
-                self._replan()
                 return
-            results, self.catalog = result
-            self.catalog_stamp = workshop_cache_stamp()
             failed = [f'{entry.title}: {problem}' for entry, _copy, problem in results if problem is not None]
             ok_count = len(results) - len(failed)
             if failed:
@@ -2282,7 +2286,6 @@ class EndgameTab(CustomTab):
             else:
                 show_toast(self.window(), f'下好 {ok_count} 份, 都放在存档库里, 正在生效的队伍代码没动',
                            title='下载好了', tone='success')
-            self._replan()
 
         self._run_in_background(work, done)
 

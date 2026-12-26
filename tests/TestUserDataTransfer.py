@@ -3,6 +3,7 @@ import hashlib
 import json
 import shutil
 import tempfile
+import time
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -33,7 +34,16 @@ class UserDataTransferTest(unittest.TestCase):
         (self.working / 'logs' / 'ok-script.log').write_text('log', encoding='utf-8')
 
     def tearDown(self):
-        self._tmp.cleanup()
+        # Windows can still have pending deletions when rmdir runs immediately
+        # after a restore. Retry only ERROR_DIR_NOT_EMPTY and surface persistent errors.
+        for attempt in range(3):
+            try:
+                self._tmp.cleanup()
+                return
+            except OSError as error:
+                if getattr(error, 'winerror', None) != 145 or attempt == 2:
+                    raise
+                time.sleep(0.05)
 
     def test_login_state_is_opt_in(self):
         archive = self.working.parent / 'default.zip'
@@ -301,6 +311,112 @@ class UserDataTransferTest(unittest.TestCase):
         result = udt.import_config(self.working, archive, include_login=True)
         self.assertIn('cache/playwright', result['dirs'])
         self.assertGreater(result['files'], 0)
+
+    def test_old_or_incomplete_inventory_merges_and_reports_local_extras(self):
+        root = self.working / 'configs/custom_teams/T'
+        root.mkdir(parents=True)
+        extra = root / 'B.py'
+        extra.write_text('local', encoding='utf-8')
+        archive = self.working.parent / 'archive.zip'
+        for manifest in ({}, {'version': 2}, {'version': 3, 'complete_team_roots': {
+                'configs/custom_teams': ['configs/custom_teams/T/A.py', 'configs/custom_teams/T/B.py']}}):
+            with self.subTest(manifest=manifest):
+                with zipfile.ZipFile(archive, 'w') as zf:
+                    zf.writestr(udt.MANIFEST_NAME, json.dumps(dict(manifest, dirs=['configs'])))
+                    zf.writestr('configs/custom_teams/T/A.py', 'restored')
+                result = udt.import_config(self.working, archive)
+                self.assertEqual('local', extra.read_text(encoding='utf-8'))
+                self.assertEqual('restored', (root / 'A.py').read_text(encoding='utf-8'))
+                self.assertEqual(['configs/custom_teams'], result['merged_team_roots'])
+
+    def test_partial_team_restore_never_deletes_skipped_original_or_extras(self):
+        archive = self.working.parent / 'archive.zip'
+        team = self.working / 'configs/custom_teams/T'
+        variant = self.working / 'configs/custom_team_variants/T/v1'
+        for folder in (team, variant):
+            folder.mkdir(parents=True)
+            for member in ('A.py', 'B.py'):
+                (folder / member).write_bytes(b'archive')
+        udt.export_config(self.working, archive)
+        self.assertEqual(udt.inspect_archive(archive)['version'], 3)
+        real_replace = udt.os.replace
+        real_copy = udt.shutil.copy2
+        for stage in ('restore', 'backup'):
+            with self.subTest(stage=stage):
+                (team / 'B.py').write_bytes(b'original')
+                for folder in (team, variant):
+                    (folder / 'extra.py').write_bytes(b'local')
+                (variant / 'notes.txt').write_bytes(b'notes')
+                (variant / 'old.tmp').write_bytes(b'temp')
+
+                def replace(src, dst):
+                    if stage == 'restore' and dst == team / 'B.py':
+                        raise OSError('test write error')
+                    return real_replace(src, dst)
+
+                def copy(src, dst):
+                    if stage == 'backup' and src == team / 'B.py':
+                        raise OSError('test backup error')
+                    return real_copy(src, dst)
+
+                with patch.object(udt.os, 'replace', replace), patch.object(udt.shutil, 'copy2', copy):
+                    result = udt.import_config(self.working, archive)
+                self.assertTrue(result['skipped'])
+                self.assertEqual((team / 'B.py').read_bytes(), b'original')
+                self.assertEqual((team / 'A.py').read_bytes(), b'archive')
+                self.assertTrue((team / 'extra.py').exists())
+                self.assertFalse((variant / 'extra.py').exists())
+                self.assertTrue((variant / 'notes.txt').exists())
+                self.assertTrue((variant / 'old.tmp').exists())
+
+    def test_incomplete_variant_export_keeps_local_files_on_import(self):
+        archive = self.working.parent / 'partial.zip'
+        root = self.working / 'configs/custom_team_variants/T/v1'
+        root.mkdir(parents=True)
+        (root / 'A.py').write_bytes(b'first')
+        (root / 'B.py').write_bytes(b'second')
+        write = zipfile.ZipFile.write
+
+        def skip_one(zf, path, name):
+            if path == root / 'B.py':
+                raise PermissionError('unavailable')
+            return write(zf, path, name)
+
+        with patch.object(zipfile.ZipFile, 'write', skip_one):
+            self.assertTrue(udt.export_config(self.working, archive)['skipped'])
+        self.assertNotIn('configs/custom_team_variants', udt.inspect_archive(archive)['complete_team_roots'])
+        result = udt.import_config(self.working, archive)
+        self.assertEqual(['configs/custom_team_variants'], result['merged_team_roots'])
+        self.assertEqual(b'second', (root / 'B.py').read_bytes())
+
+    def test_unreadable_directory_forces_merge_on_both_export_and_backup(self):
+        root = self.working / 'configs/custom_teams'
+        (root / 'ok').mkdir(parents=True)
+        (root / 'ok/A.py').write_bytes(b'restored')
+        denied = root / 'locked'
+        denied.mkdir()
+        (denied / 'B.py').write_bytes(b'keep')
+        archive = self.working.parent / 'complete.zip'
+        partial = self.working.parent / 'partial.zip'
+        udt.export_config(self.working, archive)
+        scan = udt.os.scandir
+
+        def deny_one(path):
+            if Path(path) == denied:
+                raise PermissionError(13, 'test: directory unavailable', str(denied))
+            return scan(path)
+
+        with patch.object(udt.os, 'scandir', deny_one):
+            exported = udt.export_config(self.working, partial)
+            self.assertTrue(any('locked' in message for message in exported['skipped']))
+            self.assertNotIn('configs/custom_teams', udt.inspect_archive(partial)['complete_team_roots'])
+            (root / 'ok/extra.py').write_bytes(b'local')
+            (root / 'ok/A.py').write_bytes(b'changed')
+            result = udt.import_config(self.working, archive)
+            self.assertEqual(['configs/custom_teams'], result['merged_team_roots'])
+            self.assertTrue((root / 'ok/extra.py').exists())
+            self.assertEqual(b'restored', (root / 'ok/A.py').read_bytes())
+            self.assertEqual(b'keep', (denied / 'B.py').read_bytes())
 
     def test_echodesk_extra_data_and_transient_filtering(self):
         (self.working / 'cache' / 'endgame').mkdir(parents=True, exist_ok=True)

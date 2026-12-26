@@ -189,9 +189,8 @@ catch {
     Write-Host "`n更新已停止：$($_.Exception.Message)" -ForegroundColor Red
 }
 finally {
-    if ($transcribing) { $null = Stop-Transcript }
-    $logsDir = Join-Path $projectPath 'logs'
-    if (Test-Path -LiteralPath $logsDir -PathType Container) {
+    if ($transcribing) {
+        $null = Stop-Transcript
         Get-ChildItem -LiteralPath $logsDir -File -Filter 'desktop-update-*.log' -ErrorAction SilentlyContinue |
             Sort-Object LastWriteTime -Descending |
             Select-Object -Skip 10 |

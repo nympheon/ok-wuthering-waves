@@ -3073,3 +3073,53 @@ msgstr "デイリータスクの開始時に毎回、ログインボーナスな
 
 msgid "Claim Version Rewards"
 msgstr "バージョン報酬を受け取る"
+
+msgid "Include sensitive cloud login data in this export"
+msgstr "今回のエクスポートにクラウドゲームのログイン情報（機密）を含める"
+
+msgid "Restore sensitive cloud login data in this import"
+msgstr "今回のインポートでクラウドゲームのログイン情報（機密）を復元する"
+
+msgid "Enable login data for this import before opening this backup."
+msgstr "このバックアップを開く前に、今回のインポートでログイン情報を復元する設定を有効にしてください。"
+
+msgid "Extra local teams and saved variants will be kept."
+msgstr "バックアップにないローカルのチームと保存済みの別バージョンは保持されます。"
+
+msgid "Complete team folders will replace their local copies after backup."
+msgstr "自動バックアップ後、完全なチームフォルダーはローカルの内容を置き換え、余分なチームコードを削除します。"
+
+msgid "Skipped {count} files."
+msgstr "{count} 件のファイルをスキップしました。"
+
+msgid "Text detection"
+msgstr "文字検出"
+
+msgid "Text recognition"
+msgstr "文字認識"
+
+msgid "{name} · {scheduling_mode} · {threads} threads · {precision}"
+msgstr "{name} · {scheduling_mode} · {threads} スレッド · {precision}"
+
+msgid "OCR: CPU (mixed scheduling)"
+msgstr "OCR：CPU（混合スケジューリング）"
+
+msgid "OCR: CPU (E-Core)"
+msgstr "OCR：CPU（E コア）"
+
+msgid "OCR: CPU"
+msgstr "OCR：CPU"
+
+msgid "OCR: Initializing"
+msgstr "OCR を初期化中"
+
+msgid ""
+"Changes apply before the next action in regular combat and from the next "
+"fight in endgame."
+msgstr "通常戦闘では次の行動前に、高難度コンテンツの自動戦闘では次の戦闘から変更が反映されます。"
+
+msgid "Video unavailable. Open video.mp4 in the recording folder."
+msgstr "動画を再生できません。録画フォルダーの video.mp4 を開いてください。"
+
+msgid "Kept extra files in {folders}."
+msgstr "{folders} にある追加のローカルファイルを保持しました。"

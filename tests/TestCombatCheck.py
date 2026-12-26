@@ -89,6 +89,7 @@ class TestCombatCheck(TaskTestCase):
         task.config = {'Auto Target': True}
         task.target_enemy_error_notified = False
         task.find_one = lambda *args, **kwargs: False
+        task.tr = str
         task.log_info = lambda *args, **kwargs: None
         task.is_browser = lambda: False
         order = []
@@ -129,7 +130,8 @@ class TestCombatCheck(TaskTestCase):
         calls = []
         task.target_enemy = lambda wait, time_out, check_health: calls.append((wait, time_out, check_health)) or True
 
-        result = task.do_check_in_combat(False)
+        with patch('time.monotonic', return_value=1000.0):
+            result = task.do_check_in_combat(False)
         self.assertTrue(result)
         self.assertEqual(calls, [(True, 30, True)])
 
@@ -153,7 +155,8 @@ class TestCombatCheck(TaskTestCase):
         calls = []
         task.target_enemy = lambda wait, time_out, check_health: calls.append((wait, time_out, check_health)) or False
 
-        result = task.do_check_in_combat(False)
+        with patch('time.monotonic', return_value=1000.0):
+            result = task.do_check_in_combat(False)
         self.assertFalse(result)
         self.assertEqual(calls, [(True, 3, False)])
 
@@ -349,7 +352,7 @@ class TestRetargetFrameOrder(unittest.TestCase):
         task.target_enemy = wrapped_target_enemy
         task.next_frame = lambda: now.__setitem__(0, now[0] + 0.5)
 
-        with patch('time.time', side_effect=lambda: now[0]):
+        with patch('time.time', side_effect=lambda: now[0]), patch('time.monotonic', side_effect=lambda: now[0]):
             self.assertTrue(task.in_combat())
 
         self.assertEqual(max_depth[0], 1)

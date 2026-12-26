@@ -91,7 +91,7 @@ from src.coco.endgame.planner import (
 from src.coco.endgame.roster import load_roster
 from src.coco.endgame.settings import is_auto, load_settings, matrix_stable, mode_style, plan_options, style_label
 from src.coco.endgame.team_code import (
-    build_overrides, code_tag, ensure_local_copy, note_program_f_press, put_opener_on_field, use_team_code,
+    code_tag, ensure_local_copy, note_program_f_press, prepare_team_code, put_opener_on_field, use_team_code,
 )
 from src.task.BaseCombatTask import BaseCombatTask, CharDeadException, NotInCombatException
 from src.coco.team_refresh import TeamChangedException
@@ -369,7 +369,7 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         self._over_checked = 0.0
         self.slot_info = None  # 这个位置编队页读到的(队号、怪抗什么); 换队重打时挑队用
         self.retrying = False  # 正在重打(结算页被按过去时不能按总积分差算分)
-        self.code_tags = {}  # 这次每份轴的代码指纹(code_of 记的, 一次只算一遍)
+        self.code_tags = {}  # 同一轮配队时复用, 开战时按实际代码重算
         self.fight_code = ''  # 这一局用的代码的指纹(记进学习记录)
 
     # ---------------- 入口 ----------------
@@ -752,7 +752,10 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
                            templates=self.templates_for, fixed=self.fixed_lineups, code_of=self.code_of)
 
     def code_of(self, entry):
-        """这份轴现在的代码指纹(team_code.code_tag; 还没下到本地的 ''), 一次跑只算一遍。"""
+        """配队预估使用的代码指纹。开战后的学习记录使用本局冻结的指纹。"""
+        if self._char_reload_requested.is_set():
+            self._char_reload_requested.clear()
+            self.code_tags.clear()
         key = tuple(entry.members), entry.local_folder or '', entry.runs_custom_code
         if key not in self.code_tags:
             self.code_tags[key] = code_tag(entry)
@@ -1560,13 +1563,14 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
 
     def fight_team(self, job):
         """点前往 → 场内打 → 结算页。返回 MatrixResult; 没打成返回 None(已记, 已尽量退回矩阵页面)。"""
+        self.fight_code = ''
         try:
             local = ensure_local_copy(job.entry)
-            overrides = build_overrides([local])
+            overrides = prepare_team_code([local])
         except Exception as e:  # noqa: BLE001 下载失败就停
             self.record(job, '失败', f'轴下载不下来: {e}')
             return None
-        self.fight_code = self.code_of(local)
+        self.code_tags.clear()
         self.info_set(self.name, f'{job.label} 开打')
         with use_team_code(self, overrides):
             if not self.click_go():
@@ -1575,6 +1579,7 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
             outcome = self.fight_once(job)
         self.capture(f'{job.number}_result')
         if isinstance(outcome, MatrixResult):
+            self.fight_code = overrides[local.team_key].tag
             return outcome
         self.leave_after_failure()
         self.record(job, '失败', str(outcome))

@@ -8,6 +8,8 @@ from bisect import bisect_right
 import cv2
 import numpy as np
 
+from .video import VideoReader
+
 
 FRAME_NAME = re.compile(r'frame_\d+\.jpg')
 CROP_NAME = re.compile(r'read_\d+\.png')
@@ -69,6 +71,7 @@ class ReplayMedia:
                        and (event.get('file') in images or 'index' in event and self.video_path)]
         self.times = [event['t'] for event in self.frames]
         self.capture = None
+        self.video_unavailable = False
         self.video_index = -1
         self.frame_index = -1
 
@@ -76,6 +79,7 @@ class ReplayMedia:
         if self.capture is not None:
             self.capture.release()
             self.capture = None
+        self.video_index = -1
 
     def frame_at(self, seconds):
         return max(0, bisect_right(self.times, seconds) - 1) if self.frames else -1
@@ -86,13 +90,18 @@ class ReplayMedia:
         event = self.frames[index]
         if 'file' in event:
             return local_image(self.folder, event['file'], FRAME_NAME), event
-        if self.capture is None:
-            self.capture = cv2.VideoCapture(str(self.video_path))
-        if not self.capture.isOpened():
+        if self.video_unavailable:
             return None, event
+        if self.capture is None:
+            self.capture = VideoReader(self.video_path)
         wanted = event['index']
-        if wanted != self.video_index + 1:
-            self.capture.set(cv2.CAP_PROP_POS_FRAMES, wanted)
-        ok, image = self.capture.read()
-        self.video_index = wanted if ok else -1
-        return image if ok else None, event
+        try:
+            image = self.capture.read(wanted, wanted == self.video_index + 1)
+        except (cv2.error, OSError):
+            image = None
+        if image is None:
+            self.close()
+            self.video_unavailable = True
+        else:
+            self.video_index = wanted
+        return image, event

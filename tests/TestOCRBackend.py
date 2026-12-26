@@ -51,6 +51,10 @@ class FakeCore:
         def get_prop(prop):
             if prop == 'EXECUTION_DEVICES':
                 return [actual]
+            if prop == 'INFERENCE_PRECISION_HINT':
+                return options['INFERENCE_PRECISION_HINT']
+            if prop == 'SCHEDULING_CORE_TYPE':
+                return options.get(prop, ocr.ov.properties.hint.SchedulingCoreType.ANY_CORE)
             if prop == 'INFERENCE_NUM_THREADS':
                 return threads
             return None
@@ -110,6 +114,7 @@ class TestOCRBackend(unittest.TestCase):
         self.assertEqual([device for device, _ in core.compiled], ['CPU', 'CPU'])
         for _, opts in core.compiled:
             self.assertEqual(opts['PERFORMANCE_HINT'], 'LATENCY')
+            self.assertEqual(opts['INFERENCE_PRECISION_HINT'], ocr.ov.Type.f32)
             self.assertEqual(opts['CPU_RUNTIME_CACHE_CAPACITY'], '64')
             self.assertEqual(opts['SCHEDULING_CORE_TYPE'], ocr.ov.properties.hint.SchedulingCoreType.ECORE_ONLY)
         self.assertTrue(all(device == 'CPU' for device, _ in core.probed_devices))
@@ -140,6 +145,33 @@ class TestOCRBackend(unittest.TestCase):
         core = FakeCore(wrong_execution='GPU.0')
         with fake_backend(core):
             with self.assertRaisesRegex(RuntimeError, 'OCR 执行设备不匹配'):
+                ocr.CpuEcoreOCR(logger=Mock())
+
+    def test_accepted_hint_is_not_mistaken_for_actual_recognizer_scheduling(self):
+        class MixedCore(FakeCore):
+            def compile_model(self, model, device, options):
+                if len(self.compiled) == 1:
+                    options = dict(options)
+                    options.pop('SCHEDULING_CORE_TYPE')
+                return super().compile_model(model, device, options)
+
+        logger = Mock()
+        with fake_backend(MixedCore()):
+            engine = ocr.CpuEcoreOCR(logger=logger)
+        self.assertEqual(engine.scheduling_mode, 'MIXED')
+        status = ocr.get_ocr_backend_status()
+        text = ocr.ocr_model_summary(status, str)
+        self.assertIn('Text detection · ECORE_ONLY · 16 threads · FP32', text)
+        self.assertIn('Text recognition · ANY_CORE · 24 threads · FP32', text)
+        self.assertIn('rec=ANY_CORE', str(logger.info.call_args))
+
+    def test_rejects_unexpected_compiled_precision(self):
+        class LowPrecisionCore(FakeCore):
+            def compile_model(self, model, device, options):
+                return super().compile_model(model, device, dict(options, INFERENCE_PRECISION_HINT=ocr.ov.Type.f16))
+
+        with fake_backend(LowPrecisionCore()):
+            with self.assertRaisesRegex(RuntimeError, 'FP32'):
                 ocr.CpuEcoreOCR(logger=Mock())
 
     def test_static_input_model_is_rejected(self):

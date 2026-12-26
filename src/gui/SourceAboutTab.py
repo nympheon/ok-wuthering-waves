@@ -18,8 +18,12 @@ from ok.ui.qt.kit.theme import theme
 from ok.util.config import Config
 
 from src.identity import DISPLAY_NAME
-from src.ocr import get_ocr_backend_status
+from src.ocr import get_ocr_backend_status, ocr_model_summary
 from src.user_data_transfer import default_export_path, export_config, import_config, inspect_archive
+
+
+def _tr(text):
+    return og.app.tr(text) if og.app else text
 
 
 class SourceAboutTab(QWidget):
@@ -93,11 +97,17 @@ class SourceAboutTab(QWidget):
             '悬浮按键学习及自定义脚本。云游戏登录态默认不包含，需单独勾选。',
             'caption', transfer_card, word_wrap=True,
         ))
-        login_row = QHBoxLayout()
-        self.include_login_switch = Switch(False, transfer_card)
-        login_row.addWidget(self.include_login_switch)
-        login_row.addWidget(Label('导出/导入时包含云游戏浏览器登录态（敏感隐私数据）', 'secondary', transfer_card), 1)
-        transfer_layout.addLayout(login_row)
+        self.export_login_switch = Switch(False, transfer_card)
+        self.import_login_switch = Switch(False, transfer_card)
+        for switch, caption in (
+            (self.export_login_switch, _tr('Include sensitive cloud login data in this export')),
+            (self.import_login_switch, _tr('Restore sensitive cloud login data in this import')),
+        ):
+            login_row = QHBoxLayout()
+            switch.setAccessibleName(caption)
+            login_row.addWidget(switch)
+            login_row.addWidget(Label(caption, 'secondary', transfer_card, word_wrap=True), 1)
+            transfer_layout.addLayout(login_row)
         btn_row = QHBoxLayout()
         self.export_button = Button('导出配置备份', 'export', variant='primary', parent=transfer_card)
         self.export_button.clicked.connect(self._export_user_data)
@@ -122,11 +132,9 @@ class SourceAboutTab(QWidget):
         if not ocr_info['ready']:
             self.runtime_info.setText('OCR 后端：初始化中')
             return
-        mode = '仅能效核 E-Core' if ocr_info['scheduling_mode'] == 'ECORE_ONLY' else '全核心'
-        threads = f"（{ocr_info['threads']} 线程）" if ocr_info['threads'] else ''
         ocr_line = f"OCR 后端：{ocr_info['device']}（{ocr_info['device_name']}）"
         detail_line = (
-            f"调度策略：{mode}{threads} · FP32 动态输入 · 形状缓存 {ocr_info['cache_capacity']} · "
+            f"{ocr_model_summary(ocr_info, _tr)}\n动态输入 · 形状缓存 {ocr_info['cache_capacity']} · "
             '核显/独显/NPU 禁用'
         )
         self.runtime_info.setText(f'{ocr_line}\n{detail_line}')
@@ -137,6 +145,8 @@ class SourceAboutTab(QWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.resolve())))
 
     def _export_user_data(self):
+        include_login = self.export_login_switch.isChecked()
+        self.export_login_switch.setChecked(False)
         working = Path.cwd()
         default_path = default_export_path(working)
         target, _ = QFileDialog.getSaveFileName(
@@ -144,22 +154,23 @@ class SourceAboutTab(QWidget):
         )
         if not target:
             return
-        include_login = self.include_login_switch.isChecked()
         try:
             stats = export_config(working, Path(target), include_login=include_login)
         except Exception as error:
             show_toast(self.window(), str(error), title='导出失败', tone='danger')
             return
         skipped = stats.get('skipped') or []
-        note = f'（跳过 {len(skipped)} 个被占用文件）' if skipped else ''
+        note = _tr('Skipped {count} files.').format(count=len(skipped)) if skipped else ''
         show_toast(
             self.window(),
             f"已导出 {stats['files']} 个文件（{stats['bytes'] / (1024 * 1024):.2f} MB）{note}",
             title='导出成功',
-            tone='success',
+            tone='warning' if skipped else 'success',
         )
 
     def _import_user_data(self):
+        include_login = self.import_login_switch.isChecked()
+        self.import_login_switch.setChecked(False)
         working = Path.cwd()
         source, _ = QFileDialog.getOpenFileName(
             self, '选择 EchoDesk 配置备份', str(Path.home() / 'Desktop'), 'Zip Archive (*.zip)',
@@ -171,12 +182,11 @@ class SourceAboutTab(QWidget):
         except Exception as error:
             show_toast(self.window(), str(error), title='无法读取备份', tone='danger')
             return
-        include_login = self.include_login_switch.isChecked()
         has_login = bool(manifest.get('includes_login'))
         if has_login and not include_login:
             show_toast(
                 self.window(),
-                '该备份包含云游戏登录态，请先打开「包含云游戏浏览器登录态」开关后再导入。',
+                _tr('Enable login data for this import before opening this backup.'),
                 title='需要显式确认',
                 tone='warning',
             )
@@ -188,6 +198,12 @@ class SourceAboutTab(QWidget):
             f"包含云游戏登录态：{'是' if has_login else '否'}\n\n"
             '导入前会自动备份当前配置；导入完成后建议重启 EchoDesk 让所有页面生效。'
         )
+        complete = manifest.get('complete_team_roots')
+        if not complete:
+            summary += '\n' + _tr('Extra local teams and saved variants will be kept.')
+        else:
+            summary += '\n' + _tr('Complete team folders will replace their local copies after backup.')
+            summary += '\n' + ', '.join(sorted(complete))
         dialog = Dialog(self.window(), '确认导入配置备份', summary, ok_text='确认导入', width=520)
         try:
             if not dialog.exec():
@@ -200,12 +216,14 @@ class SourceAboutTab(QWidget):
             show_toast(self.window(), str(error), title='导入失败', tone='danger')
             return
         skipped = result.get('skipped') or []
-        note = f'（跳过 {len(skipped)} 个被占用文件）' if skipped else ''
+        note = _tr('Skipped {count} files.').format(count=len(skipped)) if skipped else ''
+        if merged := result.get('merged_team_roots'):
+            note += ' ' + _tr('Kept extra files in {folders}.').format(folders=', '.join(merged))
         show_toast(
             self.window(),
-            f"已导入 {result['files']} 个文件{note}，建议重启 EchoDesk。",
+            f"已导入 {result['files']} 个文件，建议重启 EchoDesk。{note}",
             title='导入完成',
-            tone='success',
+            tone='warning' if skipped else 'success',
         )
 
     def choose_update_source(self):

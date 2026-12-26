@@ -71,6 +71,27 @@ class TestCon(TaskTestCase):
                 self.assertGreaterEqual(con, low)
                 self.assertLessEqual(con, high)
 
+    def test_con_arc_from_native_4k_screens(self):
+        # The fire ring in 48 has a short grey gap below the right tick.
+        # 55 and 56 are continuous including the portion around that tick.
+        cases = [
+            ('ok_templates/48.png', Elements.FIRE, 0.90, 0.97),
+            ('ok_templates/55.png', Elements.WIND, 1, 1),
+            ('ok_templates/56.png', Elements.ELECTRIC, 1, 1),
+            ('ok_templates/57.png', Elements.ELECTRIC, 0.20, 0.27),
+            ('tests/images/angle_130.png', Elements.WIND, 0.36, 0.45),
+            ('tests/images/echo2.png', Elements.ICE, 1, 1),
+        ]
+        for path, element, low, high in cases:
+            with self.subTest(path=path):
+                self.set_image(path)
+                frame = self.task.frame
+                self.assertEqual((2160, 3840), frame.shape[:2])
+                ring = self.task.get_con_box().crop_frame(frame)
+                value = self.task.measure_con_arc(ring, element)
+                self.assertGreaterEqual(value, low)
+                self.assertLessEqual(value, high)
+
     def test_con_full6(self):
         self.task.do_reset_to_false()
         self.set_image('tests/images/con_full2.png')

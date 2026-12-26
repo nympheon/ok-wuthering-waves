@@ -3259,3 +3259,44 @@ msgid ""
 "Read local Client.log (plaintext or XOR-obfuscated) from disk to annotate "
 "hits and skills without reading game memory."
 msgstr "仅只读本地磁盘 Client.log（支持明文与混淆日志）补充技能和普攻事件，不访问游戏内存。"
+
+msgid "Include sensitive cloud login data in this export"
+msgstr "本次导出包含云游戏登录态（敏感数据）"
+
+msgid "Restore sensitive cloud login data in this import"
+msgstr "本次导入恢复云游戏登录态（敏感数据）"
+
+msgid "Enable login data for this import before opening this backup."
+msgstr "请先勾选本次导入恢复云游戏登录态，再打开此备份。"
+
+msgid "Extra local teams and saved variants will be kept."
+msgstr "将保留备份中没有的本地队伍和同队存档。"
+
+msgid "Complete team folders will replace their local copies after backup."
+msgstr "完整的队伍目录会在自动备份后覆盖本地副本，并清理多出的队伍代码。"
+
+msgid "Skipped {count} files."
+msgstr "已跳过 {count} 个文件。"
+
+msgid "Text detection"
+msgstr "文字检测"
+
+msgid "Text recognition"
+msgstr "文字识别"
+
+msgid "{name} · {scheduling_mode} · {threads} threads · {precision}"
+msgstr "{name} · {scheduling_mode} · {threads} 线程 · {precision}"
+
+msgid "OCR: CPU (mixed scheduling)"
+msgstr "OCR：CPU（混合调度）"
+
+msgid ""
+"Changes apply before the next action in regular combat and from the next "
+"fight in endgame."
+msgstr "普通战斗将在下一次角色行动前应用更改，自动打本从下一局生效。"
+
+msgid "Video unavailable. Open video.mp4 in the recording folder."
+msgstr "无法播放视频，请在录制目录中打开 video.mp4。"
+
+msgid "Kept extra files in {folders}."
+msgstr "已保留以下目录中多出的本地文件：{folders}。"

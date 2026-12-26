@@ -91,6 +91,69 @@ class EndgameTabTest(unittest.TestCase):
         endgame.show_mode.assert_called_once_with(MODE_MATRIX)
         window.switch_to.assert_called_once_with(endgame)
 
+    def test_settings_can_start_key_bar_while_home_is_hidden(self):
+        from src.coco.gui.HomeTab import HomeTab, KEY_BAR_SHOW
+
+        basic = {KEY_BAR_SHOW: False}
+        app = mock.Mock(key_bar=None)
+        app.ensure_key_bar.side_effect = [None, object()]
+        with mock.patch('src.coco.gui.HomeTab.og.my_app', app), \
+                mock.patch.object(HomeTab, '_basic_config', return_value=basic):
+            home = HomeTab()
+            self.addCleanup(home.deleteLater)
+            self.assertFalse(home.timer.isActive())
+            home._key_bar_timer.timeout.emit()
+            app.ensure_key_bar.assert_not_called()
+            basic[KEY_BAR_SHOW] = True
+            home._key_bar_timer.timeout.emit()
+            self.assertTrue(home._key_bar_timer.isActive())
+            home._key_bar_timer.timeout.emit()
+            self.assertFalse(home._key_bar_timer.isActive())
+            self.assertEqual(app.ensure_key_bar.call_count, 2)
+
+    def test_catalog_reuses_unchanged_entries_and_detects_local_changes(self):
+        from src.char.CustomCharLoader import create_custom_team
+        from src.coco.endgame import axis_catalog
+        from src.coco.team_variants import get_variant_folder
+
+        tab = self.make_tab()
+        team = ('Chixia', 'Mortefi', 'Verina')
+        index = Path(self.temp.name) / 'workshop.json'
+        with mock.patch.object(axis_catalog, '_workshop_cache_path', return_value=index), \
+                mock.patch.object(tab, '_run_in_background', side_effect=lambda work, done: done(work(), None)), \
+                mock.patch.object(tab, '_replan'):
+            folder = create_custom_team(team)
+            tab._load_catalog()
+            first = tab.catalog
+            tab._load_catalog()
+            self.assertIs(tab.catalog, first)
+            self.assertFalse(any(entry.local_folder for entry in first))
+
+            (folder / 'Chixia.py').write_text('pass', encoding='utf-8')
+            tab._load_catalog()
+            self.assertTrue(any(entry.is_live for entry in tab.catalog))
+            variant = get_variant_folder(team, 'a' * 32)
+            variant.mkdir(parents=True)
+            for name in team:
+                (variant / f'{name}.py').write_text('pass', encoding='utf-8')
+            manifest = variant / 'team.json'
+            manifest.write_text('{"name":"v1"}', encoding='utf-8')
+            tab._load_catalog()
+            self.assertIn('v1', [entry.name for entry in tab.catalog])
+            stamp = manifest.stat().st_mtime_ns + 1_000_000_000
+            manifest.write_text('{"name":"v2"}', encoding='utf-8')
+            os.utime(manifest, ns=(stamp, stamp))
+            tab._load_catalog()
+            self.assertIn('v2', [entry.name for entry in tab.catalog])
+            (variant / 'Chixia.py').unlink()
+            tab._load_catalog()
+            self.assertFalse(any(entry.variant_id for entry in tab.catalog))
+
+            self.assertFalse(tab._has_workshop_cache)
+            index.write_text('[]', encoding='utf-8')
+            tab._load_catalog()
+            self.assertTrue(tab._has_workshop_cache)
+
     @staticmethod
     def use(tab, *names):
         """用人里勾上这些人(测试里省得一格格点)。"""

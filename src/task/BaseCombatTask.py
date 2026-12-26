@@ -1,6 +1,7 @@
 import re
 import time
 import unicodedata
+from threading import Event
 
 import cv2
 import numpy as np
@@ -10,7 +11,7 @@ from ok import safe_get
 from src import text_white_color
 from src.char import BaseChar
 from src.char.BaseChar import SwitchPriority, dot_color  # noqa
-from src.char.CharFactory import DOUBT_SCORE, apply_team_char_classes, char_names, get_char_by_pos
+from src.char.CharFactory import DOUBT_SCORE, apply_team_char_classes, char_names, get_char_by_pos, has_team_snapshots
 from src.coco.characters.base import switch_priority as coco_switch_priority
 from src.coco.combat_timing import (check_rotation, forget_held_input, release_paused_input,
                                     remember_held_input, set_direct_mouse_release)
@@ -35,6 +36,10 @@ FIGHT_OVER_INTERVAL = 1.0
 class NotInCombatException(Exception):
     """未处于战斗状态异常。"""
     pass
+
+
+class CombatInterrupted(NotInCombatException):
+    """An action aborted while combat was still active."""
 
 
 class CharDeadException(NotInCombatException):
@@ -77,6 +82,7 @@ class BaseCombatTask(CombatCheck):
         """
         super().__init__(*args, **kwargs)
         self.chars = [None, None, None]  # 角色列表
+        self._char_reload_requested = Event()
         self.char_texts = ['char_1_text', 'char_2_text', 'char_3_text']  # 角色文本标识符列表
         self.mouse_pos = None  # 当前鼠标位置
         self.combat_start = 0  # 战斗开始时间戳
@@ -212,11 +218,12 @@ class BaseCombatTask(CombatCheck):
         ]
         if dropped and can_sample_next_frame(self):
             self.next_frame()
+            # Only the suspect slots are re-read. Age the other values to the
+            # new frame before giving the whole row one shared timestamp.
+            elapsed = max(0.0, self.time_elapsed_accounting_for_freeze(read_at))
             read_at = time.time()
-            for name in dropped:
-                rechecked = self.read_skill_cd(name)
-                if rechecked > 0.2:
-                    new_cds[name] = rechecked
+            for name, value in new_cds.items():
+                new_cds[name] = self.read_skill_cd(name) if name in dropped else max(0.0, value - elapsed)
         cds['time'] = read_at
         cds.update(new_cds)
         self.scene.cd_refreshed = True
@@ -407,9 +414,10 @@ class BaseCombatTask(CombatCheck):
 
         Args:
             message (str): 异常信息。
-            exception_type (Exception, optional): 要抛出的异常类型。默认为 NotInCombatException。
         """
-        exception_type = None
+        # Ordinary loss of the target clears _in_combat before reaching here.
+        # A failed switch or stalled action forces the reset itself.
+        exception_type = CombatInterrupted if self._in_combat else NotInCombatException
         logger.info(message)
         if self.wait_feature('revive_confirm_hcenter_vcenter', threshold=0.8, time_out=2):
             self.log_info(self.tr('raise_not_in_combat char dead'))
@@ -424,8 +432,6 @@ class BaseCombatTask(CombatCheck):
                 self.info_set('Revive', 'Failed')
         elif self.reset_to_false(reason=message):
             logger.error(f'重置战斗状态失败：{message}')
-        if exception_type is None:
-            exception_type = NotInCombatException
         raise exception_type(message)
 
     def do_reset_to_false(self):
@@ -672,21 +678,26 @@ class BaseCombatTask(CombatCheck):
             current = 0
         return current
 
-    def combat_once(self, wait_combat_time=200, raise_if_not_found=True, target=False):
+    def combat_once(self, wait_combat_time=200, raise_if_not_found=True, target=False, *, require_completed=False):
         """执行一次完整的战斗流程。
 
         Args:
             wait_combat_time (int, optional): 等待进入战斗状态的超时时间 (秒)。默认为 200。
             raise_if_not_found (bool, optional): 如果未找到战斗状态是否抛出异常。默认为 True。
+            require_completed (bool): 只统计确认进战并正常结束的战斗，中断时交由调用方重试。
         """
-        if wait_combat_time > 0:
-            result = self.wait_combat(target=target, time_out=wait_combat_time, raise_if_not_found=raise_if_not_found)
+        result = (self.wait_combat(target=target, time_out=wait_combat_time, raise_if_not_found=raise_if_not_found)
+                  if wait_combat_time > 0 else self.in_combat())
+        if require_completed and not result:
+            return False
         if self.switch_healer_enabled():
             self.load_chars()
             self.switch_healer()
-        self.info['Combat Count'] = self.info.get('Combat Count', 0) + 1
+        if not require_completed:
+            self.info['Combat Count'] = self.info.get('Combat Count', 0) + 1
         try:
             while self.in_combat():
+                self._reload_before_action()
                 logger.debug(f'执行一轮战斗，当前队伍 {self.chars}')
                 self.get_current_char().perform()
             revive_popup = 'revive_confirm_hcenter_vcenter'
@@ -694,14 +705,21 @@ class BaseCombatTask(CombatCheck):
                 self.next_frame()
                 if self.find_one(revive_popup, threshold=0.8) and not self.in_team()[0]:
                     self.raise_not_in_combat('combat_once ended with revive popup')
-        except CharDeadException as e:
-            raise e
+        except CharDeadException:
+            raise
         except NotInCombatException as e:
+            if require_completed and isinstance(e, CombatInterrupted):
+                raise
             logger.info(f'已退出战斗，结束战斗循环：{e}')
+        if require_completed and self._in_combat:
+            # A failed recognition pass can return None without confirming combat end.
+            raise CombatInterrupted('战斗中断，未确认脱战')
         self.combat_end()
         if self.switch_healer_enabled():
             self.switch_healer()
         self.wait_in_team_and_world(time_out=10, raise_if_not_found=False)
+        if require_completed:
+            self.info['Combat Count'] = self.info.get('Combat Count', 0) + 1
         return result
 
     def run_in_circle_to_find_echo(self, circle_count=3):
@@ -1290,9 +1308,29 @@ class BaseCombatTask(CombatCheck):
             if isinstance(char, char_cls):
                 return char
 
+    def _reload_before_action(self):
+        """Apply pending code only between actions, after the last switch completed."""
+        pending = getattr(self, '_char_reload_requested', None)
+        if pending is not None and pending.is_set() and not has_team_snapshots(self):
+            pending.clear()
+            self.chars[:] = apply_team_char_classes(self, list(self.chars))
+
     def load_chars(self):
         """加载队伍中的角色信息。"""
         self.load_hotkey()
+        if not has_team_snapshots(self):
+            return self._load_chars()
+        # A fading HUD must not reuse a missing portrait from the previous half.
+        for attempt in range(2):
+            self.chars = [None, None, None]
+            if attempt:
+                self.next_frame()
+            if self._load_chars():
+                return True
+        self.chars = [None, None, None]
+        return False
+
+    def _load_chars(self):
         in_team, current_index, count = self.in_team()
         if not in_team:
             return
@@ -1314,7 +1352,8 @@ class BaseCombatTask(CombatCheck):
                 logger.info('队伍人数变为 2')
 
         self._drop_doubted_chars(old_chars)
-        apply_team_char_classes(self, self.chars)
+        if apply_team_char_classes(self, self.chars) is None:
+            return False
 
         for char in self.chars:
             if char is not None:

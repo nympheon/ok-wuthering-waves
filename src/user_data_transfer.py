@@ -1,12 +1,15 @@
-"""Export and import OK-WW user data (task configs, optional cloud login state).
+"""Export and import EchoDesk user data (task configs, optional cloud login state).
 
 A downloaded green package never contains personal data on purpose. Moving to a
 new package otherwise means copying user data over by hand. This module makes
 that a single zip export/import, with a safety backup before overwriting.
 
-Scope (official OK-WW only):
+Scope:
 
     configs/**               task settings, MultiAccountConfig.json, key calibration
+    ok_tasks/**              custom tasks
+    cache/keybar/**          key bar history
+    cache/endgame/           matrix learning and last runs only
     cache/playwright/**      CDP browser profile (login cookies) -- OPT-IN ONLY
 
 Privacy: login state is NOT exported by default. Callers must explicitly pass
@@ -34,7 +37,7 @@ LOGIN_DIRS = ('cache/playwright',)
 MANIFEST_NAME = 'userdata-manifest.json'
 _SKIP_DIR_NAMES = frozenset(('__pycache__',))
 _SKIP_SUFFIXES = ('.pyc', '.pyo', '.tmp', '.okww-tmp', '.part')
-_SYNC_CLEAN_PREFIXES = ('configs/custom_teams/', 'configs/custom_team_variants/')
+_TEAM_ROOTS = (Path('configs/custom_teams'), Path('configs/custom_team_variants'))
 
 
 @contextmanager
@@ -91,6 +94,45 @@ def _should_skip_export_file(rel: Path) -> bool:
     return name.endswith(_SKIP_SUFFIXES)
 
 
+def _data_files(working: Path, base: Path, skipped, sync_roots):
+    """Keep readable siblings but never mirror a partially scanned tree."""
+    if base.is_file():
+        yield base
+        return
+
+    def scan_failed(error):
+        relative = Path(error.filename or base).relative_to(working)
+        skipped.append(f'{relative.as_posix()} (scan: {error.strerror or error})')
+        for root in _TEAM_ROOTS:
+            if relative.is_relative_to(root) or root.is_relative_to(relative):
+                sync_roots.discard(root)
+
+    for folder, dirs, names in base.walk(on_error=scan_failed):
+        for name in dirs:
+            _check_local_path(working, (folder / name).relative_to(working))
+        for name in sorted(names):
+            path = folder / name
+            _check_local_path(working, path.relative_to(working))
+            yield path
+
+
+def _team_root(path):
+    return next((root for root in _TEAM_ROOTS if path.is_relative_to(root)), None)
+
+
+def _complete_team_roots(info, members):
+    """Only a v3 inventory matching the actual ZIP members permits deletion."""
+    inventories = info.get('complete_team_roots') if info.get('version') == 3 else None
+    if not isinstance(inventories, dict):
+        return set()
+    complete = set()
+    for root in _TEAM_ROOTS:
+        files = sorted(p.as_posix() for p in members if p.is_relative_to(root))
+        if files and inventories.get(root.as_posix()) == files:
+            complete.add(root)
+    return complete
+
+
 def _all_non_login_entries() -> tuple[str, ...]:
     root = _config_root_rel()
     entries = [root] if root not in CONFIG_DIRS else []
@@ -137,27 +179,36 @@ def export_config(working: Path, archive_path: Path, *, include_login=False,
         target = working / rel
         if target.is_dir() and archive_path.resolve().is_relative_to(target.resolve()):
             raise ValueError('choose an export destination outside the data directories')
+    sync_roots = set(_TEAM_ROOTS)
     with _staged_write(archive_path, '.zip.tmp') as dst:
         with zipfile.ZipFile(dst, 'w', compression=zipfile.ZIP_DEFLATED,
                              compresslevel=6) as zf:
             for rel in dirs:
                 base = working / rel
-                iter_paths = [base] if base.is_file() else sorted(base.rglob('*'))
-                for path in iter_paths:
-                    if not path.is_file() or path.is_symlink():
-                        continue
+                for path in _data_files(working, base, skipped, sync_roots):
                     rel_path = path.relative_to(working)
                     if _should_skip_export_file(rel_path):
                         continue
-                    _check_local_path(working, rel_path)
+                    name = rel_path.as_posix()
                     try:
-                        zf.write(path, rel_path.as_posix())
-                        files += 1
-                        total += path.stat().st_size
+                        zf.write(path, name)
                     except OSError as exc:
-                        skipped.append(f'{rel_path.as_posix()} (export: {exc.strerror or exc})')
+                        # A failure mid-stream can leave a truncated but CRC-valid
+                        # member. Discard the staged archive in that case.
+                        if name in zf.namelist():
+                            raise
+                        sync_roots.discard(_team_root(rel_path))
+                        skipped.append(f'{name} (export: {exc.strerror or exc})')
+                        continue
+                    files += 1
+                    total += zf.getinfo(name).file_size
+            inventories = {}
+            for root in _TEAM_ROOTS:
+                names = sorted(name for name in zf.namelist() if Path(name).is_relative_to(root))
+                if names and root in sync_roots:
+                    inventories[root.as_posix()] = names
             zf.writestr(MANIFEST_NAME, json.dumps({
-                'version': 2,
+                'version': 3, 'complete_team_roots': inventories,
                 'created_at': datetime.datetime.now().isoformat(timespec='seconds'),
                 'dirs': dirs, 'files': files, 'bytes': total,
                 'includes_login': bool(include_login),
@@ -174,6 +225,7 @@ def inspect_archive(archive_path: Path) -> dict:
     if not archive_path.is_file():
         raise ValueError(f'export file does not exist: {archive_path}')
     with zipfile.ZipFile(archive_path, 'r') as zf:
+        members = {Path(item.filename) for item in zf.infolist() if not item.is_dir()}
         try:
             data = json.loads(zf.read(MANIFEST_NAME).decode('utf-8'))
         except (KeyError, ValueError):
@@ -183,6 +235,11 @@ def inspect_archive(archive_path: Path) -> dict:
     # Validate against the full allowlist here; import_config re-checks with the
     # manifest's includes_login flag so an old archive cannot smuggle login data.
     _validate_dirs(data.get('dirs'), True)
+    if 'complete_team_roots' in data:
+        data['complete_team_roots'] = {
+            root.as_posix(): data['complete_team_roots'][root.as_posix()]
+            for root in _complete_team_roots(data, members)
+        }
     return data
 
 
@@ -227,6 +284,8 @@ def import_config(working: Path, archive_path: Path, *, include_login: bool = Fa
         if zf.testzip() is not None:
             raise zipfile.BadZipFile('damaged export member')
 
+    archived = {Path(member.filename) for member in members}
+    sync_roots = _complete_team_roots(info, archived)
     stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
     backup_root = Path(tempfile.mkdtemp(dir=working.parent, prefix=f'_userdata_backup_{stamp}_'))
     # Phase 2: back up existing files one by one. A running browser locks
@@ -234,32 +293,22 @@ def import_config(working: Path, archive_path: Path, *, include_login: bool = Fa
     # and recorded. Only originals successfully backed up may be overwritten
     # in phase 3.
     skipped = []
-    backed_up = set()  # resolved original paths we could back up
+    backed_up = {}
     for rel in effective_dirs:
         target = working / rel
         if not target.exists():
             continue
-        keeper = backup_root / rel
-        keeper.parent.mkdir(parents=True, exist_ok=True)
-        if target.is_dir():
-            for path in target.rglob('*'):
-                if not path.is_file():
-                    continue
-                _check_local_path(working, path.relative_to(working))
-                dst = keeper / path.relative_to(target)
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                try:
-                    shutil.copy2(path, dst)
-                    backed_up.add(path.resolve())
-                except OSError as exc:
-                    skipped.append(f'{path.relative_to(working).as_posix()} '
-                                   f'(backup: {exc.strerror or exc})')
-        else:
+        for path in _data_files(working, target, skipped, sync_roots):
+            relative = path.relative_to(working)
+            keeper = backup_root / relative
+            keeper.parent.mkdir(parents=True, exist_ok=True)
             try:
-                shutil.copy2(target, keeper)
-                backed_up.add(target.resolve())
+                stat = path.stat()
+                shutil.copy2(path, keeper)
+                backed_up[relative] = (stat.st_mtime_ns, stat.st_size)
             except OSError as exc:
-                skipped.append(f'{rel} (backup: {exc.strerror or exc})')
+                sync_roots.discard(_team_root(relative))
+                skipped.append(f'{relative.as_posix()} (backup: {exc.strerror or exc})')
         if progress:
             progress(f'backed up {rel}')
 
@@ -269,12 +318,12 @@ def import_config(working: Path, archive_path: Path, *, include_login: bool = Fa
     # only after the write completes, so a mid-write I/O error cannot truncate
     # the original config.
     files = 0
-    restored_rel = set()
     with zipfile.ZipFile(archive_path, 'r') as zf:
         for member in members:
             rel = Path(member.filename)
             target = working / rel
-            if target.exists() and target.resolve() not in backed_up:
+            if target.exists() and rel not in backed_up:
+                sync_roots.discard(_team_root(rel))
                 skipped.append(f'{member.filename} (no backup, left unchanged)')
                 continue
             try:
@@ -282,37 +331,45 @@ def import_config(working: Path, archive_path: Path, *, include_login: bool = Fa
                 with zf.open(member) as src, _staged_write(target, '.okww-tmp') as dst:
                     shutil.copyfileobj(src, dst)
                 files += 1
-                restored_rel.add(rel.as_posix())
             except OSError as exc:
+                sync_roots.discard(_team_root(rel))
                 skipped.append(f'{member.filename} (restore: {exc.strerror or exc})')
 
     # Clean stale team/variant files that were backed up when the archive
     # explicitly restores those subtrees, so deleted teams don't linger.
-    for prefix in _SYNC_CLEAN_PREFIXES:
-        if not any(name.startswith(prefix) for name in restored_rel):
+    merged = set()
+    empty_candidates = set()
+    for rel in backed_up.keys() - archived:
+        root = _team_root(rel)
+        if root is None or _should_skip_export_file(rel):
             continue
-        root = working / prefix.rstrip('/')
-        if not root.is_dir():
+        if root not in sync_roots:
+            merged.add(root.as_posix())
             continue
-        for existing in sorted(root.rglob('*'), reverse=True):
-            if existing.is_file():
-                rel_posix = existing.relative_to(working).as_posix()
-                if rel_posix not in restored_rel and existing.resolve() in backed_up:
-                    try:
-                        existing.unlink(missing_ok=True)
-                    except OSError:
-                        pass
-            elif existing.is_dir() and existing != root:
-                try:
-                    existing.rmdir()
-                except OSError:
-                    pass
+        if rel.suffix.lower() != '.py' and rel.name.lower() != 'team.json':
+            continue
+        existing = working / rel
+        try:
+            _check_local_path(working, rel)
+            stat = existing.stat()
+            if (stat.st_mtime_ns, stat.st_size) != backed_up[rel]:
+                skipped.append(f'{rel.as_posix()} (changed since backup)')
+                continue
+            existing.unlink()
+            empty_candidates.update(p for p in rel.parents if p != root and p.is_relative_to(root))
+        except OSError as exc:
+            skipped.append(f'{rel.as_posix()} (cleanup: {exc.strerror or exc})')
+    for folder in sorted(empty_candidates, key=lambda p: len(p.parts), reverse=True):
+        try:
+            (working / folder).rmdir()
+        except OSError:
+            pass  # The directory may contain local notes or transient files.
 
     _clear_runtime_caches()
     if progress:
         progress(f'imported {files} files')
     return {'files': files, 'backup': str(backup_root), 'dirs': effective_dirs,
-            'skipped': skipped}
+            'skipped': skipped, 'merged_team_roots': sorted(merged)}
 
 
 def _clear_runtime_caches():

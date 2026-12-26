@@ -3202,3 +3202,66 @@ msgstr ""
 
 msgid "Claim Version Rewards"
 msgstr "Reclamar recompensas de versión"
+
+msgid "Include sensitive cloud login data in this export"
+msgstr ""
+"Incluir los datos confidenciales de acceso al juego en la nube en esta "
+"exportación"
+
+msgid "Restore sensitive cloud login data in this import"
+msgstr ""
+"Restaurar los datos confidenciales de acceso al juego en la nube en esta "
+"importación"
+
+msgid "Enable login data for this import before opening this backup."
+msgstr ""
+"Activa la restauración de los datos de acceso para esta importación antes de"
+" abrir la copia."
+
+msgid "Extra local teams and saved variants will be kept."
+msgstr ""
+"Se conservarán los equipos locales y las variantes guardadas que no figuren "
+"en la copia."
+
+msgid "Complete team folders will replace their local copies after backup."
+msgstr ""
+"Tras la copia automática, las carpetas completas sustituirán a las locales y"
+" se eliminará el código de equipo sobrante."
+
+msgid "Skipped {count} files."
+msgstr "Se omitieron {count} archivos."
+
+msgid "Text detection"
+msgstr "Detección de texto"
+
+msgid "Text recognition"
+msgstr "Reconocimiento de texto"
+
+msgid "{name} · {scheduling_mode} · {threads} threads · {precision}"
+msgstr "{name} · {scheduling_mode} · {threads} hilos · {precision}"
+
+msgid "OCR: CPU (mixed scheduling)"
+msgstr "OCR en CPU (planificación mixta)"
+
+msgid "OCR: CPU (E-Core)"
+msgstr "OCR en CPU (núcleos E)"
+
+msgid "OCR: CPU"
+msgstr "OCR en CPU"
+
+msgid "OCR: Initializing"
+msgstr "Inicializando OCR"
+
+msgid ""
+"Changes apply before the next action in regular combat and from the next "
+"fight in endgame."
+msgstr ""
+"Los cambios se aplican antes de la siguiente acción en combate normal y a "
+"partir del próximo combate en los desafíos finales."
+
+msgid "Video unavailable. Open video.mp4 in the recording folder."
+msgstr ""
+"No se puede reproducir el vídeo. Abre video.mp4 en la carpeta de grabación."
+
+msgid "Kept extra files in {folders}."
+msgstr "Se han conservado los archivos adicionales en {folders}."

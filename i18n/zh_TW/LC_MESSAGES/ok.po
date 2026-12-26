@@ -3292,3 +3292,44 @@ msgstr "跑軸記錄"
 
 msgid "Offline Cache"
 msgstr "離線快取"
+
+msgid "Include sensitive cloud login data in this export"
+msgstr "本次匯出包含雲端遊戲登入狀態（敏感資料）"
+
+msgid "Restore sensitive cloud login data in this import"
+msgstr "本次匯入還原雲端遊戲登入狀態（敏感資料）"
+
+msgid "Enable login data for this import before opening this backup."
+msgstr "請先勾選本次匯入還原雲端遊戲登入狀態，再開啟此備份。"
+
+msgid "Extra local teams and saved variants will be kept."
+msgstr "將保留備份中沒有的本機隊伍和同隊存檔。"
+
+msgid "Complete team folders will replace their local copies after backup."
+msgstr "完整的隊伍目錄會在自動備份後覆蓋本機副本，並清理多出的隊伍程式碼。"
+
+msgid "Skipped {count} files."
+msgstr "已略過 {count} 個檔案。"
+
+msgid "Text detection"
+msgstr "文字偵測"
+
+msgid "Text recognition"
+msgstr "文字辨識"
+
+msgid "{name} · {scheduling_mode} · {threads} threads · {precision}"
+msgstr "{name} · {scheduling_mode} · {threads} 執行緒 · {precision}"
+
+msgid "OCR: CPU (mixed scheduling)"
+msgstr "OCR：CPU（混合排程）"
+
+msgid ""
+"Changes apply before the next action in regular combat and from the next "
+"fight in endgame."
+msgstr "一般戰鬥將在下一次角色行動前套用變更，自動挑戰從下一局生效。"
+
+msgid "Video unavailable. Open video.mp4 in the recording folder."
+msgstr "無法播放影片，請在錄製目錄中開啟 video.mp4。"
+
+msgid "Kept extra files in {folders}."
+msgstr "已保留下列目錄中多出的本機檔案：{folders}。"

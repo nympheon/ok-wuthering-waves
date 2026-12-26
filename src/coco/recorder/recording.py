@@ -16,12 +16,12 @@ from time import monotonic
 import cv2
 
 from . import gamelog
+from .video import VIDEO_FPS, open_writer
 
 
 RUN_FOLDER = re.compile(r'\d{8}_\d{6}_\d{6}')
 MEDIA_FILE = re.compile(r'(?:frame_\d+\.jpg|read_\d+\.png|video\.mp4)')
 QUALITY = {'Standard': (960, 82), 'High': (1600, 92), 'Original': (None, 97)}
-VIDEO_FPS = 12
 logger = logging.getLogger('ok')
 _WRITERS_LOCK = threading.Lock()
 _WRITING = set()
@@ -72,17 +72,25 @@ def party_snapshot(task):
 
 
 def _team_code_snapshot(task, members):
-    from src.char.CustomCharLoader import TEAM_MANIFEST_FILE, get_custom_team_folder, is_team_char_class
+    from src.char.CustomCharLoader import (
+        TEAM_MANIFEST_FILE, TeamCodeSnapshot, get_custom_team_folder, get_team_key, is_team_char_class,
+    )
 
-    # Only a loaded team implementation identifies a matched team code. Character defaults
-    # and manual-only recordings have no team-code version to report.
-    team_chars = [char for char in getattr(task, 'chars', None) or ()
-                  if char is not None and is_team_char_class(type(char))]
-    if len(members) != 3 or not team_chars:
+    if len(members) != 3:
         return {}
-
     team = [member['class'] for member in members]
     if len(set(team)) != 3:
+        return {}
+    overrides = getattr(task, 'team_code_overrides', None)
+    if isinstance(overrides, dict):
+        snapshot = overrides.get(get_team_key(team))
+        if isinstance(snapshot, TeamCodeSnapshot):
+            return {'team_dir': snapshot.name, 'team_ver': snapshot.version, 'code_tag': snapshot.tag}
+
+    # Outside endgame, only a loaded team implementation identifies a team version.
+    team_chars = [char for char in getattr(task, 'chars', None) or ()
+                  if char is not None and is_team_char_class(type(char))]
+    if not team_chars:
         return {}
     folder = None
     for char in team_chars:
@@ -264,20 +272,22 @@ class Recording:
                             if event['kind'] == 'frame':
                                 source_height, source_width = image.shape[:2]
                                 image = _fit_width(_game_frame(image), width, even=video_requested)
-                                if video_requested and video is None:
-                                    size = image.shape[1], image.shape[0]
-                                    video = cv2.VideoWriter(str(self.path / 'video.mp4'),
-                                                            cv2.VideoWriter_fourcc(*'mp4v'), VIDEO_FPS, size)
-                                    if not video.isOpened():
-                                        video.release()
-                                        video = None
+                                if video_requested:
+                                    if video is None:
+                                        size = image.shape[1::-1]
+                                        video = open_writer(self.path / 'video.mp4', size)
+                                    if video is not None:
+                                        try:
+                                            video.write(cv2.resize(image, size) if image.shape[1::-1] != size else image)
+                                        except (OSError, cv2.error):
+                                            video.release()
+                                            video = None
+                                    if video is None:
                                         video_requested = False
+                                        self.settings = {**self.settings, 'media': 'Images'}
                                         self._json_line(handle, {'kind': 'note', 't': event['t'],
                                                                  'message': 'Video encoder unavailable. Saving images instead.'})
                                 if video is not None:
-                                    if image.shape[1::-1] != size:
-                                        image = cv2.resize(image, size)
-                                    video.write(image)
                                     event['index'] = frame_index
                                 else:
                                     filename = f'frame_{frame_index:06d}.jpg'
@@ -296,7 +306,9 @@ class Recording:
                             self.pending_frames.release()
                     ending = event['kind'] == 'end'
                     if ending and video is not None:
-                        video.release()
+                        if video.release():
+                            self._json_line(handle, {'kind': 'note', 't': event['t'],
+                                                     'message': 'Video encoder failed to finalize the recording.'})
                         video = None
                     self._json_line(handle, event)
                     if ending:

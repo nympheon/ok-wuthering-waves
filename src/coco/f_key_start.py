@@ -210,7 +210,8 @@ class FStartCombatTask(TriggerTask):
     @property
     def f_start_delay(self):
         task = self._auto_combat()
-        return task.f_start_delay if task is not None else 0.0
+        # Workshop opener gates and programmatic starts must read the same delay.
+        return task.f_start_delay if task is not None and task.f_start_enabled else 0.0
 
     @property
     def grace_limit(self):

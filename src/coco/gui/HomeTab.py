@@ -25,7 +25,7 @@ from src.coco.gui.EndgameTab import EndgameTab
 from src.coco.keybar import SHOW as KEY_BAR_SHOW
 from src.coco.recorder.recording import party_snapshot
 from src.gui.CharacterCodeTab import CharacterCodeTab
-from src.ocr import get_ocr_backend_status
+from src.ocr import get_ocr_backend_status, ocr_model_summary
 
 
 FARM_MODE = 'farm'
@@ -129,10 +129,11 @@ class HomeTab(CustomTab):
         self.timer.setInterval(500)
         self.timer.timeout.connect(self.refresh)
         self.quick_tabs.current_changed.connect(self._on_quick_mode_changed)
-        basic = self._basic_config()
-        if basic is not None and basic.get(KEY_BAR_SHOW):
-            if ensure := getattr(getattr(og, 'my_app', None), 'ensure_key_bar', None):
-                ensure()
+        # Settings can enable the overlay while Home is hidden and its refresh timer is stopped.
+        self._key_bar_timer = QTimer(self)
+        self._key_bar_timer.timeout.connect(self._ensure_key_bar)
+        self._key_bar_timer.start(1000)
+        self._ensure_key_bar()
 
     def _card(self, title, trigger, settings):
         card = Card()
@@ -220,14 +221,10 @@ class HomeTab(CustomTab):
         if not info['ready']:
             self.ocr_status.setText(self.tr('OCR: Initializing'))
             self.ocr_status.setToolTip('')
-        elif info['scheduling_mode'] == 'ECORE_ONLY':
-            self.ocr_status.setText(self.tr('OCR: CPU (E-Core)'))
-            threads = f" · {info['threads']} 线程" if info['threads'] else ''
-            self.ocr_status.setToolTip(f"{info['device_name']} · E-Core{threads}")
         else:
-            self.ocr_status.setText(self.tr('OCR: CPU'))
-            threads = f" · {info['threads']} 线程" if info['threads'] else ''
-            self.ocr_status.setToolTip(f"{info['device_name']}{threads}")
+            label = {'ECORE_ONLY': 'OCR: CPU (E-Core)', 'MIXED': 'OCR: CPU (mixed scheduling)'}
+            self.ocr_status.setText(self.tr(label.get(info['scheduling_mode'], 'OCR: CPU')))
+            self.ocr_status.setToolTip(f"{info['device_name']}\n{ocr_model_summary(info, self.tr)}")
 
     def _show_daily(self, task, window, executor):
         self.daily_button.setEnabled(task is not None and window is not None)
@@ -268,9 +265,6 @@ class HomeTab(CustomTab):
         basic = self._basic_config()
         self.key_bar_toggle.setEnabled(basic is not None)
         checked = bool(basic.get(KEY_BAR_SHOW)) if basic is not None else False
-        if checked and key_bar is None:
-            if ensure := getattr(getattr(og, 'my_app', None), 'ensure_key_bar', None):
-                ensure()
         if self.key_bar_toggle.isChecked() != checked:
             self.key_bar_toggle.blockSignals(True)
             self.key_bar_toggle.setChecked(checked)
@@ -384,14 +378,23 @@ class HomeTab(CustomTab):
         global_config = getattr(executor, 'global_config', None)
         return global_config.get_config('Basic Options') if global_config is not None else None
 
+    def _ensure_key_bar(self):
+        app = getattr(og, 'my_app', None)
+        if getattr(app, 'key_bar', None) is not None:
+            self._key_bar_timer.stop()
+            return
+        basic = self._basic_config()
+        if basic is not None and basic.get(KEY_BAR_SHOW) and (ensure := getattr(app, 'ensure_key_bar', None)):
+            if ensure() is not None:
+                self._key_bar_timer.stop()
+
     def _toggle_key_bar(self, checked):
         basic = self._basic_config()
         if basic is None:
             return
         basic[KEY_BAR_SHOW] = bool(checked)
         if checked:
-            if ensure := getattr(getattr(og, 'my_app', None), 'ensure_key_bar', None):
-                ensure()
+            self._ensure_key_bar()
         window = getattr(og, 'main_window', None)
         setting_tab = getattr(window, 'setting_tab', None)
         settings_page = (setting_tab.page() if setting_tab is not None and callable(getattr(setting_tab, 'is_built', None))

@@ -98,14 +98,52 @@ class LoaderOverrideTest(TempConfigCase):
         self.assertTrue(loader.is_team_char_class(type(chars[0]), TEAM))
         self.assertEqual(self.snapshot(), self.live_bytes)
 
+    def test_snapshot_compiles_utf8_bom_like_the_regular_loader(self):
+        path = self.variant / 'Hsin.py'
+        path.write_text(custom_code('Hsin', 'bom'), encoding='utf-8-sig')
+        chosen = entry(local_folder=str(self.variant))
+        frozen = team_code.prepare_team_code([chosen])
+        self.assertEqual(self.apply({KEY: str(self.variant)})[0].MARK, 'bom')
+        self.assertEqual(self.apply(frozen)[0].MARK, 'bom')
+        self.assertEqual(frozen[KEY].tag, team_code.code_tag(chosen))
+
+    def test_snapshot_rejects_unknown_duplicate_or_other_team_without_live_lookup(self):
+        frozen = team_code.prepare_team_code([entry(local_folder=str(self.variant))])
+        task, chars = fake_task_and_chars(frozen)
+        other_key, other_cls = builtin('Mortefi')
+        other = other_cls(task, 2, char_name=other_key)
+        for third in (None, types.SimpleNamespace(char_name='unknown'), chars[0], other):
+            with self.subTest(third=third), mock.patch.object(CharFactory, 'source_preferences') as prefs, \
+                    mock.patch.object(CharFactory, 'get_custom_team_folder') as folder:
+                self.assertIsNone(CharFactory.apply_team_char_classes(task, [*chars[:2], third]))
+                prefs.assert_not_called()
+                folder.assert_not_called()
+
+    def test_incomplete_snapshot_retries_once_before_using_the_confirmed_team(self):
+        from src.task.BaseCombatTask import BaseCombatTask
+        task = BaseCombatTask.__new__(BaseCombatTask)
+        task._app, task.char_config = None, {}
+        task.chars = make_chars(task)
+        task.team_code_overrides = team_code.prepare_team_code([entry(local_folder=str(self.variant))])
+        task.in_team = mock.Mock(side_effect=[(True, 0, 2), (True, 1, 3)])
+        for name in ('load_hotkey', 'get_box_by_name', 'next_frame', 'info_set', 'log_info'):
+            setattr(task, name, mock.Mock())
+        with mock.patch('src.task.BaseCombatTask.get_char_by_pos',
+                        side_effect=make_chars(task)[:2] + make_chars(task)) as identify:
+            self.assertTrue(task.load_chars())
+        task.next_frame.assert_called_once()
+        self.assertTrue(all(call.args[-1] is None for call in identify.call_args_list))
+        self.assertEqual(task.chars[0].MARK, 'variant')
+        self.assertIs(task.get_current_char(), task.chars[1])
+
     def test_builtin_override(self):
         chars = self.apply({KEY: loader.TEAM_CODE_OVERRIDE_BUILTIN})
         for char, class_name in zip(chars, TEAM):
             self.assertIs(type(char), builtin(class_name)[1])
 
-    def test_builtin_override_and_code_tag_follow_default_source_preference(self):
+    def test_builtin_override_and_code_tag_ignore_default_source_preference(self):
         from src.coco.characters.defaults import COCO, NATIVE, set_source
-        from src.coco.characters.anna import Anna as CocoAnna
+        from src.coco.recorder.recording import _team_code_snapshot, party_snapshot
         anna_key, anna_cls = builtin('Anna')
         lupa_key, lupa_cls = builtin('Lupa')
         mornye_key, mornye_cls = builtin('Mornye')
@@ -122,10 +160,14 @@ class LoaderOverrideTest(TempConfigCase):
         try:
             set_source('Anna', COCO)
             resolved = CharFactory.apply_team_char_classes(task, chars)
-            self.assertIs(type(resolved[0]), CocoAnna)
-            self.assertEqual(resolved[0]._echodesk_code_source, 'coco')
+            self.assertIs(type(resolved[0]), anna_cls)
+            self.assertEqual(resolved[0]._echodesk_code_source, '原生')
             coco_tag = team_code.code_tag(native_entry)
-            self.assertNotEqual(coco_tag, native_tag)
+            self.assertEqual(coco_tag, native_tag)
+            with team_code.use_team_code(task, team_code.prepare_team_code([native_entry])):
+                task.chars = CharFactory.apply_team_char_classes(task, chars)
+                self.assertIs(type(task.chars[0]), anna_cls)
+                self.assertEqual(_team_code_snapshot(task, party_snapshot(task))['code_tag'], native_tag)
         finally:
             set_source('Anna', NATIVE)
 
@@ -214,6 +256,83 @@ class CodeTagTest(TempConfigCase):
         (self.variant / 'Hsin.py').unlink()
         self.assertEqual(team_code.code_tag(entry(local_folder=str(self.variant))), native)
 
+    def test_both_halves_and_restart_keep_the_prepared_classes_and_version(self):
+        from src.coco.recorder.recording import _team_code_snapshot, party_snapshot
+        upper = entry(SOURCE_LOCAL, local_folder=str(self.live), is_live=True)
+        other = ('Chixia', 'Mortefi', 'Verina')
+        folder = Path(self.temp.name) / 'lower'
+        folder.mkdir()
+        (folder / 'Chixia.py').write_text(custom_code('Chixia', 'before'), encoding='utf-8')
+        manifest = folder / 'team.json'
+        manifest.write_text('{"name":"bottom","version":"1"}', encoding='utf-8')
+        lower = AxisEntry(members=other, source=SOURCE_LOCAL, kind=KIND_WHEELCHAIR, local_folder=str(folder))
+        frozen = team_code.prepare_team_code([upper, lower])
+        task, _ = fake_task_and_chars()
+        old_tag = team_code.code_tag(lower)
+        with self.assertRaisesRegex(RuntimeError, 'cancel'), team_code.use_team_code(task, frozen):
+            first = CharFactory.apply_team_char_classes(task, make_chars(task))
+            self.assertEqual(first[0].MARK, 'live')
+            self.assertEqual(first[0]._echodesk_code_source, '队伍代码')
+            (self.live / 'Hsin.py').write_text(custom_code('Hsin', 'updated'), encoding='utf-8')
+            (folder / 'Chixia.py').write_text(custom_code('Chixia', 'after'), encoding='utf-8')
+            manifest.write_text('{"name":"bottom","version":"2"}', encoding='utf-8')
+            loader.clear_team_char_cache()
+            again = CharFactory.apply_team_char_classes(task, make_chars(task))
+            self.assertIs(type(again[0]), type(first[0]))
+            chars = [builtin(name)[1](task, i, char_name=builtin(name)[0]) for i, name in enumerate(other)]
+            task.chars = CharFactory.apply_team_char_classes(task, chars)
+            self.assertEqual(task.chars[0].MARK, 'before')
+            self.assertEqual(task.chars[0]._echodesk_code_source, '打本变体')
+            self.assertEqual(_team_code_snapshot(task, party_snapshot(task)),
+                             {'team_dir': 'bottom', 'team_ver': '1', 'code_tag': old_tag})
+            raise RuntimeError('cancel')
+        self.assertIsNone(task.team_code_overrides)
+        new = team_code.prepare_team_code([upper, lower])
+        self.assertEqual(new[KEY].classes['Hsin'].MARK, 'updated')
+        self.assertEqual(new[lower.team_key].classes['Chixia'].MARK, 'after')
+        self.assertNotEqual(new[lower.team_key].tag, old_tag)
+        self.assertEqual(new[lower.team_key].tag, team_code.code_tag(lower))
+
+    def test_matrix_learns_with_actual_fight_code_even_if_planning_was_cached(self):
+        from src.coco.endgame.MatrixTask import MatrixTask
+        from src.coco.endgame.matrix_run import MatrixResult
+        chosen = entry(SOURCE_LOCAL, local_folder=str(self.live), is_live=True)
+        job = types.SimpleNamespace(label='test', number=1, entry=chosen)
+        task = mock.MagicMock(team_code_overrides=None)
+        task.code_of.return_value = 'stale'
+        tag = team_code.code_tag(chosen)
+
+        def fight(_job):
+            self.assertEqual(task.fight_code, '')
+            self.assertEqual(task.team_code_overrides[KEY].tag, tag)
+            (self.live / 'Hsin.py').write_text(custom_code('Hsin', 'new'), encoding='utf-8')
+            return MatrixResult(team_score=100)
+
+        task.fight_once.side_effect = fight
+        self.assertEqual(MatrixTask.fight_team(task, job).team_score, 100)
+        self.assertEqual(task.fight_code, tag)
+        self.assertNotEqual(team_code.code_tag(chosen), tag)
+        self.assertIsNone(task.team_code_overrides)
+
+    def test_unrecognized_matrix_team_never_starts_or_claims_a_code_tag(self):
+        from src.coco.endgame.MatrixTask import ARENA_MARKER, MatrixTask
+        task = MatrixTask.__new__(MatrixTask)
+        task.name, task.char_config, task.code_tags, task.fight_code = 'matrix', {}, {}, 'previous'
+        task.in_team = mock.Mock(return_value=(True, 0, 2))
+        task.wait_arena = mock.Mock(return_value=ARENA_MARKER)
+        for name in ('info_set', 'click_go', 'reset_combat_state', 'walk_to_box', 'load_hotkey', 'get_box_by_name',
+                     'next_frame', 'press_start', 'combat_loop', 'capture', 'leave_after_failure', 'record'):
+            setattr(task, name, mock.Mock())
+        job = types.SimpleNamespace(label='test', number=1, entry=entry(local_folder=str(self.variant)))
+        with mock.patch('src.task.BaseCombatTask.get_char_by_pos', side_effect=make_chars(task)[:2] * 2):
+            self.assertIsNone(task.fight_team(job))
+        task.record.assert_called_once_with(job, '失败', '认不出场上的队伍')
+        task.press_start.assert_not_called()
+        task.combat_loop.assert_not_called()
+        task.next_frame.assert_called_once()
+        self.assertEqual(task.fight_code, '')
+        self.assertIsNone(task.team_code_overrides)
+
 
 class EnsureLocalCopyTest(TempConfigCase):
     def archive(self, hsin_mark):
@@ -268,6 +387,22 @@ def gate_open(task, now, delay, last_opener=-1.0):
 
 
 class ProgramFTest(unittest.TestCase):
+    def test_opener_and_program_share_effective_f_delay(self):
+        from src.coco.f_key_start import FStartCombatTask
+        auto = types.SimpleNamespace(f_start_enabled=False, f_start_delay=0.3)
+        card = FStartCombatTask.__new__(FStartCombatTask)
+        card._auto_combat = lambda: auto
+        task, clock, slept, patch = self.clocked(0.3)
+        task.executor.trigger_tasks = [card]
+        with patch:
+            team_code.note_program_f_press(task)
+            self.assertEqual([], slept)
+            self.assertTrue(gate_open(task, clock[0], card.f_start_delay))
+            auto.f_start_enabled = True
+            team_code.note_program_f_press(task)
+            self.assertEqual([0.35], slept)
+            self.assertTrue(gate_open(task, clock[0], card.f_start_delay))
+
     def test_program_f_press_looks_like_a_physical_one(self):
         task = types.SimpleNamespace(_f_last_press=-1)
         now = team_code.note_program_f_press(task, now=123.5)

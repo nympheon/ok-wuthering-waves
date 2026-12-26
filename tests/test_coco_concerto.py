@@ -27,7 +27,9 @@ class TestCocoConcerto(unittest.TestCase):
         cases = [
             ('tint_fire_29', Elements.FIRE, 0.20, 0.40),
             ('tint_fire_83_flash', Elements.FIRE, 0.70, 0.95),
-            ('tint_fire_90', Elements.FIRE, 0.78, 0.85),
+            # The filename predates the one-sided tint check. The visible gap runs
+            # from 3 o'clock to about 5:20 (70 degrees), leaving ~81% of the arc.
+            ('tint_fire_90', Elements.FIRE, 57 / 72, 59 / 72),
             ('fire_21', Elements.FIRE, 0.15, 0.30),
             ('spectro_78', Elements.SPECTRO, 0.70, 0.86),
             ('ice_69', Elements.ICE, 0.60, 0.78),

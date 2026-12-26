@@ -9,6 +9,7 @@ import re
 import shutil
 import tempfile
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from ok import Logger
@@ -716,11 +717,57 @@ def _load_team_char_class_from_file(char_cls, team, path, from_override=False):
     cached = _team_class_cache.get(cache_key)
     if cached and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
         return cached[2]
-    custom_cls = _load_class_from_file(char_cls, path, f"{module_name}_{stat.st_mtime_ns}")
-    custom_cls._echodesk_code_source = "打本变体" if from_override else "队伍代码"
-    custom_cls._echodesk_code_folder = str(path.parent)
+    custom_cls = _load_team_class(char_cls, path, f"{module_name}_{stat.st_mtime_ns}", from_override)
     _team_class_cache[cache_key] = (stat.st_mtime_ns, stat.st_size, custom_cls)
     return custom_cls
+
+
+def _load_team_class(char_cls, path, module_name, from_override, source=None):
+    custom_cls = _load_class_from_file(char_cls, path, module_name, source)
+    custom_cls._echodesk_code_source = "打本变体" if from_override else "队伍代码"
+    custom_cls._echodesk_code_folder = str(path.parent)
+    return custom_cls
+
+
+@dataclass(frozen=True)
+class TeamCodeSnapshot:
+    classes: dict[str, type]
+    tag: str
+    name: str
+    version: str
+
+
+def team_code_sources(team, folder):
+    """Read the effective sources without executing code during endgame planning."""
+    classes = _team_char_classes(normalize_team(team))
+    if folder == TEAM_CODE_OVERRIDE_BUILTIN:
+        return {name: read_builtin_char_code(cls) for name, cls in classes.items()}
+    return {name: read_folder_char_code(folder, team, cls) for name, cls in classes.items()}
+
+
+def team_code_tag(sources):
+    digest = hashlib.md5()
+    for name, text in sorted(sources.items()):
+        digest.update(f"{name}\n{_normalize_code(text)}\n".encode("utf-8"))
+    return digest.hexdigest()[:10]
+
+
+def snapshot_team_code(team, folder, *, variant):
+    """Compile the exact text used for this fight's fingerprint, including the second half."""
+    sources = team_code_sources(team, folder)
+    classes = _team_char_classes(normalize_team(team))
+    name = version = ""
+    if folder != TEAM_CODE_OVERRIDE_BUILTIN:
+        folder = Path(folder)
+        manifest = _read_manifest_in(folder) or {}
+        name = manifest.get("name") or folder.name
+        version = manifest.get("version") or ""
+        for member, code in sources.items():
+            cls = classes[member]
+            if code != read_builtin_char_code(cls):
+                module = f"ok_ww_team_{get_team_key(team)}_{member}_fight"
+                classes[member] = _load_team_class(cls, folder / f"{member}.py", module, variant, code.encode("utf-8"))
+    return TeamCodeSnapshot(classes, team_code_tag(sources), name, version)
 
 
 def export_custom_team(team, destination, name, description, author, version, allow_builtin=False, details=None):
@@ -1033,14 +1080,16 @@ def _load_custom_char_class_from_file(char_cls, path):
     return custom_cls
 
 
-def _load_class_from_file(char_cls, path, module_name):
+def _load_class_from_file(char_cls, path, module_name, source=None):
     spec = importlib.util.spec_from_file_location(module_name, path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Cannot load custom char module: {path}")
 
     module = importlib.util.module_from_spec(spec)
     # Different snapshots can replace the same path within a single timestamp second.
-    exec(compile(path.read_bytes(), str(path), "exec", dont_inherit=True), module.__dict__)
+    if source is None:
+        source = path.read_bytes()
+    exec(compile(source, str(path), "exec", dont_inherit=True), module.__dict__)
     custom_cls = getattr(module, char_cls.__name__, None)
     if custom_cls is None:
         raise RuntimeError(f"Custom code must define class {char_cls.__name__}")

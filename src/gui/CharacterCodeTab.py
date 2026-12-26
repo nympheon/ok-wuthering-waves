@@ -32,7 +32,7 @@ from ok.ui.qt.tasks.PythonHighlighter import PythonHighlighter
 from ok.ui.qt.widget.CustomTab import CustomTab
 from src.char.BaseChar import CharType
 from src.gui.team_details_i18n import TEAM_DETAILS_TRANSLATIONS
-from src.char.CharFactory import apply_team_char_classes, char_dict
+from src.char.CharFactory import char_dict, request_char_reload
 from src.char.CustomCharLoader import (
     TEAM_CODE_MODE_BUILTIN, TEAM_CODE_MODE_IMPORT, TEAM_CODE_STATE_NONE,
     changed_import_members, create_custom_team, team_runs_custom_code, delete_custom_team, drifted_team_members,
@@ -1931,6 +1931,7 @@ class CharacterCodeTab(CustomTab):
             dialog.deleteLater()
         try:
             create_custom_team(team)
+            self._reload_live_team_code(team)
             self._refresh_team_list(team)
             show_info_bar(self.window(), self.tr("Team created."), title=self.tr("Success"))
         except Exception as e:
@@ -1992,12 +1993,12 @@ class CharacterCodeTab(CustomTab):
             if state == TEAM_CODE_MODE_BUILTIN and not self._confirm_replace_import(team, codes):
                 return False
             save_team_code_as_import(team, codes)
-            reloaded = self._reload_live_team_code(team)
+            pending = self._reload_live_team_code(team)
             self.clean_code = code
-            self.status_label.setText(self.tr("Saved and reloaded"))
+            self.status_label.setText(self.tr("Team character code saved."))
             message = self.tr("Team character code saved.")
-            if reloaded:
-                message = self.tr("Team character code saved and reloaded for the matching team.")
+            if pending:
+                message += " " + self._reload_notice()
             if state == TEAM_CODE_STATE_NONE:
                 message += " " + translate_ui("The whole team's current code is now its imported code.")
             show_info_bar(self.window(), message, title=self.tr("Success"))
@@ -2182,10 +2183,10 @@ class CharacterCodeTab(CustomTab):
                 keep_drifted_code_as_import(team)
             if team_code_state(team) != target:
                 switch_team_code_mode(team, target)
-            reloaded = self._reload_live_team_code(team)
+            pending = self._reload_live_team_code(team)
             message = translate_ui("Switched to {target}.").format(target=target_text)
-            if reloaded:
-                message = translate_ui("Switched to {target} and reloaded for the matching team.").format(target=target_text)
+            if pending:
+                message += " " + self._reload_notice()
             show_info_bar(self.window(), message, title=self.tr("Success"))
             self.logger.info(f"已将角色代码切换为 {target} 模式，队伍 {team}")
         except Exception as e:
@@ -2558,10 +2559,10 @@ class CharacterCodeTab(CustomTab):
         try:
             stashed = import_active_team_variant(info)
             self._refresh_team_list(info["team"])
-            reloaded = self._reload_live_team_code(info["team"])
+            pending = self._reload_live_team_code(info["team"])
             message = self.tr("Team imported.")
-            if reloaded:
-                message = self.tr("Team imported and reloaded for the matching team.")
+            if pending:
+                message += " " + self._reload_notice()
             if stashed:
                 message += " " + translate_ui("The previous version was saved.")
             show_info_bar(self.window(), message, title=self.tr("Success"))
@@ -2571,24 +2572,10 @@ class CharacterCodeTab(CustomTab):
             return False
 
     def _reload_live_team_code(self, team):
-        if self.executor is None:
-            return 0
-        reloaded = 0
-        expected_team = normalize_team(team)
-        tasks = list(getattr(self.executor, "onetime_tasks", [])) + list(getattr(self.executor, "trigger_tasks", []))
-        for task in tasks:
-            chars = getattr(task, "chars", None)
-            if not chars or len(chars) != 3 or any(char is None for char in chars):
-                continue
-            infos = [char_dict.get(char.char_name) for char in chars]
-            if any(info is None for info in infos):
-                continue
-            if normalize_team(info["cls"] for info in infos) != expected_team:
-                continue
-            old_types = tuple(type(char) for char in chars)
-            apply_team_char_classes(task, chars)
-            reloaded += sum(old is not type(char) for old, char in zip(old_types, chars))
-        return reloaded
+        return request_char_reload(self.executor, team)
+
+    def _reload_notice(self):
+        return self.tr("Changes apply before the next action in regular combat and from the next fight in endgame.")
 
     def _highlight_changed_lines(self):
         if self.current_char_cls is None:

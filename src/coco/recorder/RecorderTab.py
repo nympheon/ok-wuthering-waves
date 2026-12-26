@@ -3,11 +3,12 @@
 from bisect import bisect_left, bisect_right
 from collections import OrderedDict
 from datetime import datetime
+from functools import partial
 import shutil
-import threading
 from time import monotonic
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import (QAbstractTableModel, QModelIndex, QObject, QPointF, QRectF, Qt, QThread,
+                            QThreadPool, QTimer, QUrl, Signal)
 from PySide6.QtGui import QColor, QDesktopServices, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHeaderView, QHBoxLayout, QLabel,
                                QSlider, QStackedWidget, QTableView, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
@@ -22,14 +23,14 @@ from ok.ui.qt.kit.tabs import TabStrip
 from ok.ui.qt.kit.theme import theme
 from ok.ui.qt.widget.CustomTab import CustomTab
 
-from src.coco.thread_priority import set_background_thread_priority
 from .diagnostics import analyze_run, comparison_rows, diagnostic_text, team_names
 from .hooks import recorder_for
 from .gamelog import game_text, load_game_log
 from .recording import recordings, run_directory
-from .replay import CROP_NAME, ReplayMedia, local_image, read_header, read_recording
+from .replay import CROP_NAME, FRAME_NAME, ReplayMedia, local_image, read_header, read_recording
 
 REPLAY_FRAME_CACHE_LIMIT = 48
+REPLAY_FRAME_CACHE_BYTES = 192 * 1024 * 1024
 
 
 LANES = (('field', 'On field'), ('input', 'Inputs'), ('action', 'Actions'), ('read', 'Recognition'), ('log', 'Logs'),
@@ -292,9 +293,17 @@ class EventModel(QAbstractTableModel):
         return event_text(event, self.team)
 
 
+class _FrameReader(QObject):
+    """Read one independent JPEG. Qt disconnects the receiver if the page is destroyed."""
+    decoded = Signal(int, int, object)
+
+    def read(self, folder, name, generation, index):
+        image = _image(local_image(folder, name, FRAME_NAME))
+        self.decoded.emit(generation, index, image)
+
+
 class AxisRecorderTab(CustomTab):
     icon = 'play'
-    _frame_decoded = Signal(int, int, object)
 
     @property
     def name(self):
@@ -321,8 +330,14 @@ class AxisRecorderTab(CustomTab):
         self._last_tick = 0.0
         self._decode_generation = 0
         self._frame_cache = OrderedDict()
-        self._media_lock = threading.Lock()
-        self._frame_decoded.connect(self._on_frame_decoded)
+        self._frame_cache_bytes = 0
+        self._prefetch_targets = []
+        self._prefetching = None
+        self._prefetch_pool = QThreadPool(self)
+        self._prefetch_pool.setMaxThreadCount(1)
+        self._prefetch_pool.setThreadPriority(QThread.Priority.LowPriority)
+        self._reader = _FrameReader()
+        self._reader.decoded.connect(self._on_frame_decoded, Qt.ConnectionType.QueuedConnection)
 
         controls = QHBoxLayout()
         self.run_picker = ComboBox(parent=self)
@@ -504,9 +519,7 @@ class AxisRecorderTab(CustomTab):
     def hideEvent(self, event):
         self._pause()
         self.refresh_timer.stop()
-        if self.media is not None:
-            self.media.close()
-        self.file_stamp = None
+        self._release_media()
         super().hideEvent(event)
 
     def refresh(self):
@@ -556,11 +569,8 @@ class AxisRecorderTab(CustomTab):
             return
         if folder != self.folder:
             self._reset()
-        elif self.media is not None:
-            with self._media_lock:
-                self.media.close()
-        self._decode_generation += 1
-        self._frame_cache.clear()
+        else:
+            self._release_media()
         self.folder, self.file_stamp = folder, stamp
         if header:
             self.headers[folder] = header
@@ -592,14 +602,20 @@ class AxisRecorderTab(CustomTab):
         self._update_buttons()
         self._fill_baselines()
 
+    def _release_media(self):
+        self._decode_generation += 1
+        self._prefetch_targets.clear()
+        self._frame_cache.clear()
+        self._frame_cache_bytes = 0
+        self.frame_view.image = QImage()
+        if self.media is not None:
+            self.media.close()
+        self.media = self.file_stamp = None
+
     def _reset(self):
         self._pause()
-        self._decode_generation += 1
-        self._frame_cache.clear()
-        if self.media is not None:
-            with self._media_lock:
-                self.media.close()
-        self.folder, self.file_stamp, self.media = None, None, None
+        self._release_media()
+        self.folder = None
         self.report = self.baseline_override = self.comparison_stamp = None
         self.status.setToolTip('')
         self.diagnostics_label.hide()
@@ -758,8 +774,6 @@ class AxisRecorderTab(CustomTab):
         self.slider.setValue(round(self.position * 1000))
         self.slider.blockSignals(False)
         self.position_text.setText(f'{clock(self.position)}  /  {clock(self.duration)}')
-        no_frame = self.tr('Video will be available after recording ends') if self.media and self.media.pending else self.tr('No recorded image at this time')
-        self.frame_view.message = no_frame
         frame_index = self.media.frame_at(self.position) if self.media else -1
         if self.media is None:
             self.frame_view.image = QImage()
@@ -772,51 +786,60 @@ class AxisRecorderTab(CustomTab):
                 self.frame_view.image = self._frame_cache[frame_index]
                 self._prefetch_neighbors(frame_index)
             else:
-                with self._media_lock:
-                    image, _frame = self.media.frame(frame_index)
+                image, _frame = self.media.frame(frame_index)
                 qimg = _image(image)
                 self._cache_frame(frame_index, qimg)
                 self.frame_view.image = qimg
                 self._prefetch_neighbors(frame_index)
+        if self.media and self.media.video_unavailable:
+            self.frame_view.message = self.tr('Video unavailable. Open video.mp4 in the recording folder.')
+        elif self.media and self.media.pending:
+            self.frame_view.message = self.tr('Video will be available after recording ends')
+        else:
+            self.frame_view.message = self.tr('No recorded image at this time')
         self.frame_view.mark = self.selected_event if self.selected_event and self.selected_event['kind'] == 'read' else None
         self.frame_view.update()
         self._show_details()
 
     def _cache_frame(self, index, qimg):
+        if qimg.isNull() or qimg.sizeInBytes() > REPLAY_FRAME_CACHE_BYTES:
+            return
+        previous = self._frame_cache.pop(index, None)
+        if previous is not None:
+            self._frame_cache_bytes -= previous.sizeInBytes()
         self._frame_cache[index] = qimg
-        self._frame_cache.move_to_end(index)
-        while len(self._frame_cache) > REPLAY_FRAME_CACHE_LIMIT:
-            self._frame_cache.popitem(last=False)
+        self._frame_cache_bytes += qimg.sizeInBytes()
+        while (len(self._frame_cache) > REPLAY_FRAME_CACHE_LIMIT
+               or self._frame_cache_bytes > REPLAY_FRAME_CACHE_BYTES):
+            _, evicted = self._frame_cache.popitem(last=False)
+            self._frame_cache_bytes -= evicted.sizeInBytes()
 
     def _prefetch_neighbors(self, center):
         media = self.media
-        if media is None or not media.frames or media.video is not None:
-            # Prefetch image-sequence neighbors in RAM (video uses a single cv2.VideoCapture cursor).
+        if media is None or media.video_path is not None:
+            # VideoCapture has one cursor, owned by the GUI thread.
             return
-        total = len(media.frames)
-        targets = [i for delta in (1, 2, 3, -1, 4, 5, -2)
-                   if 0 <= (i := center + delta) < total and i not in self._frame_cache]
-        if not targets:
+        # A seek replaces all queued work. At most one decoded frame can await delivery.
+        self._prefetch_targets = [i for delta in (1, 2, 3, -1, 4, 5, -2)
+                                  if 0 <= (i := center + delta) < len(media.frames) and i not in self._frame_cache]
+        self._prefetch_next()
+
+    def _prefetch_next(self):
+        if self._prefetching is not None or not self._prefetch_targets:
             return
-        generation = self._decode_generation
-
-        def worker():
-            set_background_thread_priority()
-            for idx in targets:
-                if generation != self._decode_generation or self.media is not media:
-                    return
-                with self._media_lock:
-                    if generation != self._decode_generation or self.media is not media:
-                        return
-                    img, _ = media.frame(idx)
-                self._frame_decoded.emit(generation, idx, _image(img))
-
-        threading.Thread(target=worker, name='ReplayPrefetch', daemon=True).start()
+        index = self._prefetch_targets[0]
+        self._prefetching = (self._decode_generation, index)
+        name = self.media.frames[index]['file']
+        self._prefetch_pool.start(partial(self._reader.read, self.media.folder, name, *self._prefetching))
 
     def _on_frame_decoded(self, generation, index, qimg):
-        if generation != self._decode_generation:
+        if self._prefetching != (generation, index):
             return
-        self._cache_frame(index, qimg)
+        self._prefetching = None
+        if generation == self._decode_generation and index in self._prefetch_targets:
+            self._prefetch_targets.remove(index)
+            self._cache_frame(index, qimg)
+        self._prefetch_next()
 
     def _show_details(self):
         event = self.selected_event

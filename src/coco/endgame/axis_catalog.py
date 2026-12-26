@@ -23,7 +23,7 @@ from ok import Logger
 from src.char.BaseChar import Elements
 from src.char.CharFactory import char_dict
 from src.char.CustomCharLoader import (
-    TEAM_MANIFEST_FILE, get_custom_team_folder, get_team_key, list_custom_teams, normalize_team,
+    TEAM_MANIFEST_FILE, get_custom_team_folder, get_custom_team_root, get_team_key, list_custom_teams, normalize_team,
     team_runs_custom_code,
 )
 from src.coco.endgame.characters import (
@@ -792,6 +792,29 @@ def workshop_cache_stamp(path=None):
         return Path(path if path is not None else _workshop_cache_path()).stat().st_mtime_ns
     except OSError:
         return None
+
+
+def catalog_stamp():
+    """Check the workshop index, live teams and saved variants without reading their contents."""
+    from ok.util.config import Config
+    from src.coco.team_variants import VARIANT_FOLDER
+
+    def stamp(path):
+        try:
+            stat = path.stat()
+        except FileNotFoundError:  # A team can be switched while the background scan runs.
+            return None
+        return path, stat.st_size, stat.st_mtime_ns
+
+    live = get_custom_team_root()
+    variants = Path(Config.config_folder) / VARIANT_FOLDER
+    local = []
+    for root, pattern in ((live, '*/*'), (variants, '*/*/*')):
+        for path in root.glob(pattern):
+            if path.suffix == '.py' or path.name == TEAM_MANIFEST_FILE:
+                if entry := stamp(path):
+                    local.append(entry)
+    return stamp(_workshop_cache_path()), tuple(sorted(local))
 
 
 def workshop_details(team, name, author, version, codes=None, description=None):

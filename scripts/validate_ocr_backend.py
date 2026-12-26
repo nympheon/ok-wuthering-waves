@@ -1,5 +1,6 @@
 """Check actual CPU E-Core dynamic-input OCR startup and ANY_CORE fallback using saved images."""
 
+import argparse
 import json
 import logging
 import sys
@@ -72,6 +73,9 @@ def startup(capture):
         actual = [actual] if isinstance(actual, str) else list(actual)
         assert actual == ['CPU'], actual
         assert component.session.inputs[0].partial_shape.is_dynamic
+        assert component.session.get_property('INFERENCE_PRECISION_HINT') == ocr.ov.Type.f32
+        assert component.session.get_property('SCHEDULING_CORE_TYPE').name == component.scheduling_mode
+        assert component.session.get_property('INFERENCE_NUM_THREADS') == component.threads > 0
         assert component.force_shape is None
         assert component.cpu_cache_capacity == ocr.CPU_RUNTIME_CACHE_CAPACITY
     summaries = [message for message in capture.messages if 'OCR 后端已就绪' in message]
@@ -97,13 +101,19 @@ def check_images(engine, cases):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--expect-ecore', action='store_true', help='Require ECORE_ONLY on a hybrid CPU')
+    args = parser.parse_args()
     capture = Capture()
     logger = logging.getLogger('ok')
     logger.addHandler(capture)
     try:
         report, cases = {}, load_cases()
         engine, summary = startup(capture)
+        if args.expect_ecore:
+            assert engine.scheduling_mode == 'ECORE_ONLY', engine.scheduling_mode
         report['normal_startup'] = dict(
+            models=ocr.get_ocr_backend_status()['models'],
             device=engine.device,
             device_name=engine.device_name,
             scheduling_mode=engine.scheduling_mode,
@@ -126,6 +136,7 @@ def main():
             fallback, fb_summary = startup(capture)
         assert fallback.scheduling_mode == 'ANY_CORE', fallback.scheduling_mode
         report['any_core_fallback'] = dict(
+            models=ocr.get_ocr_backend_status()['models'],
             device=fallback.device,
             device_name=fallback.device_name,
             scheduling_mode=fallback.scheduling_mode,
@@ -135,12 +146,29 @@ def main():
             cases=check_images(fallback, cases),
         )
 
+        if engine.scheduling_mode == 'ECORE_ONLY':
+            class RecognizerFallbackCore(base_core):
+                def compile_model(self, model, device, options=None):
+                    if ('SCHEDULING_CORE_TYPE' in (options or {})
+                            and model.inputs[0].partial_shape[2].is_static):
+                        raise RuntimeError('validation: recognizer rejects ECORE_ONLY')
+                    return super().compile_model(model, device, options)
+
+            with patch.object(ocr.ov, 'Core', RecognizerFallbackCore):
+                mixed, mixed_summary = startup(capture)
+            status = ocr.get_ocr_backend_status()
+            assert status['scheduling_mode'] == 'MIXED', status
+            assert status['models']['det']['scheduling_mode'] == 'ECORE_ONLY'
+            assert status['models']['rec']['scheduling_mode'] == 'ANY_CORE'
+            report['recognizer_fallback'] = dict(**status, summary=mixed_summary, cases=check_images(mixed, cases))
+            print('通过：单独模拟识别模型回退，检测 ECORE_ONLY、识别 ANY_CORE，命中 31/31 项。')
+
         output = ROOT / 'cache' / 'ocr-validation' / 'installed-backend-validation.json'
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
         print(f'通过：CPU ({engine.device_name}) 使用 {engine.scheduling_mode} ({engine.threads} 线程) '
               f'动态输入 FP32 模型（形状缓存 {engine.cpu_cache_capacity}），仅输出一条启动摘要，命中 31/31 项。')
-        print('通过：非混合架构 CPU 回退至 ANY_CORE 正常执行，命中 31/31 项。')
+        print('通过：模拟非混合架构 CPU 回退至 ANY_CORE 正常执行，命中 31/31 项。')
         print(f'验证结果已写入 {output}')
     finally:
         logger.removeHandler(capture)

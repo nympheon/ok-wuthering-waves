@@ -180,7 +180,7 @@ class TestOverworldRestartFallback(unittest.TestCase):
         task.send_key = Mock()
         task.handle_claim_button = Mock(return_value=False)
         task.check_boss_name = Mock()
-        task.combat_once = Mock()
+        task.combat_once = Mock(return_value=True)
         task.collect_echo_after_combat = Mock()
         task.go_to_boss_minimap = Mock()
         task.execute_treasure_hunt = Mock()
@@ -190,6 +190,7 @@ class TestOverworldRestartFallback(unittest.TestCase):
     def test_falls_back_to_minimap_when_treasure_and_f_missing_after_prior_treasure(self):
         task = self._make_overworld_task(repeat_count=2)
         task.walk_to_treasure_and_restart = Mock(side_effect=[True, None])
+        task.find_f_with_text.side_effect = [True, True, False, False, False]
 
         task.do_run()
 
@@ -200,6 +201,7 @@ class TestOverworldRestartFallback(unittest.TestCase):
     def test_skips_minimap_when_treasure_restart_succeeds(self):
         task = self._make_overworld_task(repeat_count=2)
         task.walk_to_treasure_and_restart = Mock(return_value=True)
+        task.find_f_with_text.side_effect = [True, True, False] * 2
 
         task.do_run()
 
@@ -208,13 +210,110 @@ class TestOverworldRestartFallback(unittest.TestCase):
         task.execute_treasure_hunt.assert_not_called()
 
     def test_skips_minimap_when_scroll_and_click_finds_f(self):
-        task = self._make_overworld_task(repeat_count=2)
-        task.walk_to_treasure_and_restart = Mock(side_effect=[True, None])
-        task.find_f_with_text = Mock(side_effect=[False, False, True, True, False])
+        task = self._make_overworld_task(repeat_count=1)
+        task.find_f_with_text.side_effect = [True, False]
 
         task.do_run()
 
-        self.assertTrue(task._has_treasure)
         task.go_to_boss_minimap.assert_not_called()
         task.execute_treasure_hunt.assert_not_called()
         task.send_key.assert_called_once_with('f')
+
+    def test_chest_without_f_falls_back_even_when_walk_reported_success(self):
+        for reached in (False, True, WaitFailedException()):
+            with self.subTest(reached=reached):
+                task = self._make_overworld_task(repeat_count=1)
+                task.find_treasure_icon.return_value = True
+                task.walk_to_box = Mock(side_effect=[reached])
+                task.do_run()
+                task.walk_to_box.assert_called_once()
+                task.send_key.assert_not_called()
+                task.go_to_boss_minimap.assert_called_once()
+                task.collect_echo_after_combat.assert_called_once()
+
+    def test_f_without_combat_waits_then_navigates_and_counts_only_the_fight(self):
+        task = self._make_overworld_task(repeat_count=1)
+        task.find_f_with_text.side_effect = [True, False]
+        task.combat_once.side_effect = [False, True]
+        task.do_run()
+        self.assertEqual(2, task.combat_once.call_count)
+        task.go_to_boss_minimap.assert_called_once()
+        task.collect_echo_after_combat.assert_called_once()
+
+    def test_no_combat_stops_after_three_failures_without_counting_or_switching(self):
+        task = self._make_overworld_task(repeat_count=1)
+        del task.combat_once  # Exercise the actual wait and early exit.
+        task.info = {}
+        task.wait_combat = Mock(return_value=False)
+        task.switch_healer_enabled = Mock(return_value=True)
+        task.switch_healer = Mock()
+        task.do_run()
+        self.assertEqual(3, task.wait_combat.call_count)
+        self.assertEqual(3, task.go_to_boss_minimap.call_count)
+        self.assertNotIn('Combat Count', task.info)
+        task.switch_healer.assert_not_called()
+        task.collect_echo_after_combat.assert_not_called()
+
+    def test_realm_no_combat_never_uses_overworld_fallback(self):
+        task = self._make_overworld_task(repeat_count=1)
+        task.in_realm.return_value = True
+        task.in_world.return_value = False
+        task.restart_in_realm = Mock()
+        task.combat_once.return_value = False
+        task.do_run()
+        task.go_to_boss_minimap.assert_not_called()
+        self.assertEqual(3, task.combat_once.call_count)
+        task.collect_echo_after_combat.assert_not_called()
+
+    def test_interrupted_actions_retry_until_a_confirmed_combat_end(self):
+        task = self._make_overworld_task(repeat_count=1)
+        del task.combat_once
+        task.info = {}
+        task.chars = []
+        task.switch_healer_enabled = Mock(return_value=False)
+        task.wait_feature = Mock(return_value=False)
+        task.find_one = Mock(return_value=False)
+        task.reset_to_false = Mock(side_effect=lambda reason: setattr(task, '_in_combat', False))
+        task.reset_combat_state = Mock(side_effect=lambda reason: setattr(task, '_in_combat', False))
+        task.combat_end = Mock()
+        task.wait_in_team_and_world = Mock()
+        def enter_combat(**kwargs):
+            task._in_combat = True
+            return True
+
+        task.wait_combat = Mock(side_effect=enter_combat)
+        # The second attempt loses a frame while still marked in combat.
+        task.in_combat.side_effect = lambda: None if task.wait_combat.call_count == 2 and task._in_combat else True
+        task.get_current_char = Mock()
+
+        def perform():
+            if task.wait_combat.call_count == 1:
+                task.raise_not_in_combat('switch interrupted')
+            task.reset_to_false(reason='target lost')
+            task.raise_not_in_combat('regular combat exit')
+
+        task.get_current_char.return_value.perform.side_effect = perform
+        task.do_run()
+        self.assertEqual(3, task.wait_combat.call_count)
+        self.assertEqual(2, task.reset_combat_state.call_count)
+        self.assertEqual(1, task.info['Combat Count'])
+        task.combat_end.assert_called_once()
+        task.collect_echo_after_combat.assert_called_once()
+        task.go_to_boss_minimap.assert_not_called()
+
+    def test_success_resets_consecutive_failure_limit(self):
+        task = self._make_overworld_task(repeat_count=2)
+        task.combat_once.side_effect = [False, False, True, False, False, True]
+        task.do_run()
+        self.assertEqual(6, task.combat_once.call_count)
+        self.assertEqual(2, task.collect_echo_after_combat.call_count)
+
+    def test_exception_reteleports_are_bounded_even_before_starting_combat(self):
+        task = self._make_overworld_task(repeat_count=1)
+        task.config['Teleport to Boss'] = 'Boss Challenge'
+        task._teleport_walk_result = 'combat'
+        task.teleport_to_configured_boss_and_prepare = Mock()
+        task.manage_boss_interactions = Mock(side_effect=RuntimeError('entry failed'))
+        task.do_run()
+        self.assertEqual(3, task.teleport_to_configured_boss_and_prepare.call_count)
+        task.collect_echo_after_combat.assert_not_called()

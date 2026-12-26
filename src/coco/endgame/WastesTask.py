@@ -38,7 +38,7 @@ from src.coco.endgame.planner import WASTES_HALVES, WASTES_LABELS, WASTES_LOWER,
 from src.coco.endgame.roster import load_roster
 from src.coco.endgame.settings import load_settings, mode_style, plan_options, style_label
 from src.coco.endgame.team_code import (
-    build_overrides, ensure_local_copy, note_program_f_press, put_opener_on_field, use_team_code,
+    ensure_local_copy, note_program_f_press, prepare_team_code, put_opener_on_field, use_team_code,
 )
 from src.coco.endgame.wastes_run import (
     CARRY_POINT, CLOSE_POINT, LEVEL_RE, MAP_DOWN, MAP_UP, MODE_BUTTON, MODE_TABS, MODES_TITLE_RE, MONSTER_TABS,
@@ -500,7 +500,7 @@ class WastesTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
             return
         try:
             entries = [ensure_local_copy(job.picks[half].entry) for half in WASTES_HALVES]
-            overrides = build_overrides(entries)
+            overrides = prepare_team_code(entries)
         except Exception as e:  # noqa: BLE001 下载失败、两半同一队选了不同代码: 只跳过这层
             self.record(job, '失败', f'队伍代码准备不了: {e}')
             self.close_detail()

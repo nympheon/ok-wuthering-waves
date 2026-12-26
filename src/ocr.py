@@ -71,15 +71,26 @@ def get_ocr_backend_status():
             'scheduling_mode': '',
             'threads': 0,
             'cache_capacity': CPU_RUNTIME_CACHE_CAPACITY,
+            'models': {},
         }
     return {
         'ready': True,
-        'device': getattr(backend, 'device', '') or 'CPU',
-        'device_name': getattr(backend, 'device_name', '') or '',
-        'scheduling_mode': getattr(backend, 'scheduling_mode', '') or 'ANY_CORE',
-        'threads': int(getattr(backend, 'threads', 0) or 0),
-        'cache_capacity': int(getattr(backend, 'cpu_cache_capacity', CPU_RUNTIME_CACHE_CAPACITY)),
+        'device': backend.device,
+        'device_name': backend.device_name,
+        'scheduling_mode': backend.scheduling_mode,
+        'threads': backend.threads,
+        'cache_capacity': backend.cpu_cache_capacity,
+        'models': {
+            key: dict(scheduling_mode=model.scheduling_mode, threads=model.threads, precision=model.precision)
+            for key, model in backend.models.items()
+        },
     }
+
+
+def ocr_model_summary(status, tr):
+    labels = {'det': tr('Text detection'), 'rec': tr('Text recognition')}
+    line = tr('{name} · {scheduling_mode} · {threads} threads · {precision}')
+    return '\n'.join(line.format(name=labels[key], **model) for key, model in status['models'].items())
 
 
 class _DynamicPredictor(PredictBase):
@@ -99,29 +110,27 @@ class _DynamicPredictor(PredictBase):
             raise RuntimeError(f'OCR 模型必须支持动态输入：{model_dir}')
         base_options = {
             'PERFORMANCE_HINT': 'LATENCY',
+            'INFERENCE_PRECISION_HINT': ov.Type.f32,
             'CPU_RUNTIME_CACHE_CAPACITY': str(self.cpu_cache_capacity),
         }
-        self.scheduling_mode = 'ANY_CORE'
-        ecore_type = getattr(getattr(getattr(ov, 'properties', None), 'hint', None), 'SchedulingCoreType', None)
-        if ecore_type is not None and hasattr(ecore_type, 'ECORE_ONLY'):
-            try:
-                self.session = self._core.compile_model(
-                    model, 'CPU', {**base_options, 'SCHEDULING_CORE_TYPE': ecore_type.ECORE_ONLY},
-                )
-                self.scheduling_mode = 'ECORE_ONLY'
-            except RuntimeError:
-                self.session = self._core.compile_model(model, 'CPU', base_options)
-        else:
+        try:
+            self.session = self._core.compile_model(model, 'CPU', {
+                **base_options, 'SCHEDULING_CORE_TYPE': ov.properties.hint.SchedulingCoreType.ECORE_ONLY,
+            })
+        except RuntimeError:
             self.session = self._core.compile_model(model, 'CPU', base_options)
 
         actual = self.session.get_property('EXECUTION_DEVICES')
         actual = [actual] if isinstance(actual, str) else list(actual)
         if actual != ['CPU']:
             raise RuntimeError(f'OCR 执行设备不匹配，指定设备 CPU，实际设备 {actual}')
-        try:
-            self.threads = int(self.session.get_property('INFERENCE_NUM_THREADS') or 0)
-        except Exception:
-            self.threads = 0
+        # A CPU plugin can accept the hint but choose a different core type.
+        self.scheduling_mode = self.session.get_property('SCHEDULING_CORE_TYPE').name
+        self.threads = int(self.session.get_property('INFERENCE_NUM_THREADS'))
+        precision = self.session.get_property('INFERENCE_PRECISION_HINT')
+        if precision != ov.Type.f32:
+            raise RuntimeError(f'OCR 模型需要 FP32，实际精度 {precision}：{model_dir}')
+        self.precision = 'FP32'
         self._async_queue = ov.AsyncInferQueue(self.session, jobs=openvino_num_requests)
         self._async_submit_lock = threading.Lock()
         self._async_queue.set_callback(self._on_openvino_complete)
@@ -172,8 +181,10 @@ class CpuEcoreOCR(ONNXPaddleOcr):
         self.text_recognizer = _Recognizer(self.args, self._core)
         self.device = 'CPU'
         self.device_name = self._core.get_property('CPU', 'FULL_DEVICE_NAME')
-        self.scheduling_mode = self.text_detector.scheduling_mode
-        self.threads = self.text_detector.threads
+        det, rec = self.text_detector, self.text_recognizer
+        self.models = {'det': det, 'rec': rec}
+        self.scheduling_mode = det.scheduling_mode if det.scheduling_mode == rec.scheduling_mode else 'MIXED'
+        self.threads = det.threads if det.threads == rec.threads else 0
         self.cpu_cache_capacity = self.text_detector.cpu_cache_capacity
         self._smoke_test()
 
@@ -181,13 +192,16 @@ class CpuEcoreOCR(ONNXPaddleOcr):
         ov = _import_openvino()
         shapes = ', '.join(
             f'{label}={component.session.inputs[0].partial_shape}'
-            for label, component in (('det', self.text_detector), ('rec', self.text_recognizer))
+            for label, component in self.models.items()
         )
-        thread_info = f' ({self.threads} 线程)' if self.threads else ''
+        schedules = {key: f'{model.scheduling_mode} ({model.threads} 线程)' for key, model in self.models.items()}
+        schedule = schedules['det'] if schedules['det'] == schedules['rec'] else (
+            f"det={schedules['det']}, rec={schedules['rec']}"
+        )
         self.logger.info(
             f'OCR 后端已就绪 | 设备={self.device} | 名称={self.device_name} '
-            f'| 调度={self.scheduling_mode}{thread_info} | 输入=动态 ({shapes}) '
-            f'| 精度=FP32 | 形状缓存={self.cpu_cache_capacity} | 核显/独显/NPU=禁用 '
+            f'| 调度={schedule} | 输入=动态 ({shapes}) '
+            f'| 精度={self.text_detector.precision} | 形状缓存={self.cpu_cache_capacity} | 核显/独显/NPU=禁用 '
             f'| 自检=通过 | OpenVINO={ov.__version__}'
         )
 

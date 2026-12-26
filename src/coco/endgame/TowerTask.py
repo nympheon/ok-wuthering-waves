@@ -50,7 +50,7 @@ from src.coco.endgame.planner import (
 from src.coco.endgame.roster import load_roster
 from src.coco.endgame.settings import is_auto, load_settings, mode_style, plan_options, style_label, tower_copy
 from src.coco.endgame.team_code import (
-    build_overrides, ensure_local_copy, note_program_f_press, put_opener_on_field, use_team_code,
+    ensure_local_copy, note_program_f_press, prepare_team_code, put_opener_on_field, use_team_code,
 )
 from src.coco.endgame.tower_model import TeamFit
 from src.coco.endgame.tower_run import (
@@ -413,7 +413,7 @@ class TowerTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
     def code_overrides(self, job):
         """这一层的队伍代码覆盖表: 工坊才有的先下到存档(要联网)。"""
         entry = ensure_local_copy(job.pick.entry)
-        return build_overrides([entry])
+        return prepare_team_code([entry])
 
     # ---------------- 主流程 ----------------
 

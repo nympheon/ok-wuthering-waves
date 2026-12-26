@@ -8,7 +8,7 @@ from ok import Logger, TaskDisabledException, WaitFailedException, color_range_t
 from src.task.BaseWWTask import RECHALLENGE_TEXT
 from src.coco import boss_book, boss_entry
 from src.coco.boss_health import boss_bar_has_health
-from src.task.BaseCombatTask import BaseCombatTask, CharDeadException, CharRevivedException, white_color
+from src.task.BaseCombatTask import BaseCombatTask, CharDeadException, CharRevivedException, CombatInterrupted, white_color
 from src.task.WWOneTimeTask import WWOneTimeTask
 from ok import find_boxes_by_name
 from src.task.task_icons import task_icon
@@ -109,8 +109,6 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
 
     def has_target(self, double_check=False):
         locked = super().has_target(double_check)
-        if locked:
-            self._echo_seen_since = None
         if locked and self._collecting_echo:
             # The boss can remain lockable while its defeat animation plays.
             return self.check_health_bar()
@@ -186,7 +184,7 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
         if self.teleport_to_boss_enabled():
             self.teleport_to_configured_boss_and_prepare()
         while count < self.config.get("Repeat Farm Count", 0):
-            round_start_count = count
+            reteleport = False
             try:
                 self.in_realm_check(60)
                 self.log_debug(f'开始刷取声骸，目标次数 {count}，处于异界 {self._in_realm}')
@@ -194,7 +192,7 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
                     self.manage_boss_interactions()
                 else:
                     self.is_revived = False
-                missed_overworld_restart = False
+                attempted_restart = False
                 if self._just_entered_boss_realm:
                     self._just_entered_boss_realm = False
                 elif not self.in_combat():
@@ -209,47 +207,58 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
                         if not self.in_combat():
                             self.log_info(self.tr('not in combat try click restart'))
                             if self.walk_to_treasure_and_restart():
-                                self.handle_boss_restart_after_treasure()
-                            elif not self.scroll_and_click_buttons():
-                                missed_overworld_restart = True
+                                attempted_restart = self.handle_boss_restart_after_treasure()
+                            else:
+                                attempted_restart = self.scroll_and_click_buttons()
 
-                count += 1
-                self.log_info(self.tr('start wait in combat'))
-                if not self._in_realm and (not self._has_treasure or missed_overworld_restart) and not self.in_combat():
-                    self.go_to_boss_minimap()
-                    self.execute_treasure_hunt()
-
-                self.sleep(self.combat_wait_time)
-                self.log_info(self.tr('combat_wait_time: {combat_wait_time}').format(combat_wait_time=self.combat_wait_time))
-                self.check_boss_name()
-
-                self.combat_once(wait_combat_time=5, raise_if_not_found=False)
-
-                self.collect_echo_after_combat()
+                if self._fight_after_restart(attempted_restart):
+                    count += 1
+                    recovery_retries = 0
+                    self.collect_echo_after_combat()
+                    continue
+            except CombatInterrupted as error:
+                self.reset_combat_state(str(error))
             except CharRevivedException:
                 if not self.is_revived and not self.teleport_to_boss_enabled():
                     raise
-                recovery_retries += 1
-                if recovery_retries >= max_recovery_retries:
-                    self.log_info(self.tr('farm 4c: exceeded recovery retries ({max_recovery_retries}), stop farming').format(max_recovery_retries=max_recovery_retries),
-                                  notify=True)
-                    return
-                count = round_start_count  # 死亡那一轮不计入刷取次数
-                if self.is_revived:
-                    continue
-                self.log_info(self.tr('farm 4c: death recovered, teleport to boss again'))
-                self.realm_entry_at_heal_point = True  # 恢复后站在信标上; 走大世界进本时会被重置
-                self.teleport_to_configured_boss_and_prepare()
-                continue
+                if not self.is_revived:
+                    self.log_info(self.tr('farm 4c: death recovered, teleport to boss again'))
+                    self.realm_entry_at_heal_point = True  # 恢复后站在信标上; 走大世界进本时会被重置
+                    reteleport = True
             except (TaskDisabledException, CharDeadException, RealmRestartError):
                 raise
             except Exception as e:
-                if self.should_reteleport_after_farm_exception():
-                    self.log_error(self.tr('Farm failed after walking into boss combat, teleporting again'), e)
-                    self.is_revived = False
-                    self.teleport_to_configured_boss_and_prepare()
-                    continue
-                raise
+                if not self.should_reteleport_after_farm_exception():
+                    raise
+                self.log_error(self.tr('Farm failed after walking into boss combat, teleporting again'), e)
+                self.is_revived = False
+                reteleport = True
+
+            recovery_retries += 1
+            if recovery_retries >= max_recovery_retries:
+                self.log_info(self.tr('farm 4c: exceeded recovery retries ({max_recovery_retries}), stop farming').format(max_recovery_retries=max_recovery_retries),
+                              notify=True)
+                return
+            if reteleport:
+                self.teleport_to_configured_boss_and_prepare()
+
+    def _fight_after_restart(self, attempted_restart):
+        # A chest or an F press alone does not prove that the boss spawned.
+        self.log_info(self.tr('start wait in combat'))
+        if self._in_realm or attempted_restart or self.in_combat():
+            if self._fight_if_ready():
+                return True
+        if self._in_realm or not self.in_world():
+            return False
+        self.go_to_boss_minimap()
+        self.execute_treasure_hunt()
+        return self._fight_if_ready()
+
+    def _fight_if_ready(self):
+        self.sleep(self.combat_wait_time)
+        self.log_info(self.tr('combat_wait_time: {combat_wait_time}').format(combat_wait_time=self.combat_wait_time))
+        self.check_boss_name()
+        return self.combat_once(wait_combat_time=5, raise_if_not_found=False, require_completed=True)
 
     def collect_echo_after_combat(self):
         self._collecting_echo = True
@@ -443,8 +452,8 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
         self.log_info(self.tr('_has_treasure = True'))
         if self.teleport_to_boss_enabled() and self._in_realm:
             self.enter_configured_boss_realm_from_f()
-        else:
-            self.scroll_and_click_buttons()
+            return True
+        return self.scroll_and_click_buttons()
 
     def manage_boss_parameters(self):
         boss = self.config.get('Boss')
@@ -765,9 +774,13 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
         return interacted
 
     def walk_to_treasure_and_restart(self):
-        if self.find_treasure_icon():
-            self.walk_to_box(self.find_treasure_icon, end_condition=self.find_f_with_text, y_offset=0.1)
-            return True
+        if not self.find_treasure_icon():
+            return False
+        try:
+            return bool(self.walk_to_box(self.find_treasure_icon, end_condition=self.find_f_with_text, y_offset=0.1))
+        except WaitFailedException:
+            # The marker can disappear before walk_to_box gets its first frame.
+            return False
 
     def choose_level(self, start):
         y = 0.17

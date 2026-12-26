@@ -11,7 +11,7 @@ from ok import find_color_rectangles, get_mask_in_color_range, is_pure_black
 from src import text_white_color
 from src.Labels import Labels
 from src.char.Roccia import Roccia
-from src.combat.frame_vote import confirm_state
+from src.combat.frame_vote import confirm_state, target_and_health
 from src.task.BaseWWTask import BaseWWTask
 
 logger = Logger.get_logger(__name__)
@@ -182,10 +182,11 @@ class CombatCheck(BaseWWTask):
             if not self.on_combat_check():
                 self.log_info(self.tr('on_combat_check failed'))
                 return self.reset_to_false(reason='on_combat_check failed')
-            if confirm_state(self, self.has_target, target=False, frames=2):
+            check_started = time.monotonic()
+            locked, has_health = target_and_health(self)
+            if locked:
                 self.last_in_realm_not_combat = 0
                 return self.scene.set_in_combat()
-            has_health = confirm_state(self, self.check_health_bar, target=False, frames=3, min_votes=2)
             if self.is_browser() and self.cloud_health_bar_grace(has_health):
                 # 云游戏: 未锁定但敌人血条仍在(或刚消失不久)即视为战斗中,
                 # 且要先于结束条件判断, 避免技能特效/血条闪烁让声骸识别误判战斗结束
@@ -194,7 +195,8 @@ class CombatCheck(BaseWWTask):
             end_status = self.check_combat_end(has_health)
             if end_status is not None:
                 return end_status
-            retarget_timeout = 30 if has_health else self.target_enemy_time_out
+            budget = 30 if has_health else self.target_enemy_time_out
+            retarget_timeout = max(0, budget - (time.monotonic() - check_started))
             if self.target_enemy(wait=True, time_out=retarget_timeout, check_health=has_health):
                 logger.debug('重新锁定敌人成功')
                 return self.scene.set_in_combat()
@@ -381,23 +383,23 @@ class CombatCheck(BaseWWTask):
         if not wait:
             self.middle_click()
             return
+        start = time.monotonic()
         if self.target_visible():
             return True
         timeout = self.target_enemy_time_out if time_out is None else time_out
         logger.info(f'丢失目标，尝试重新锁定，超时设为 {timeout} 秒')
-        start = time.time()
         health_lost_start = None
         is_browser = self.is_browser()
         if is_browser:
             interval, settle = CLOUD_RETARGET_INTERVAL, CLOUD_RETARGET_SETTLE
         else:
             interval, settle = RETARGET_CLICK_INTERVAL, RETARGET_SETTLE
-        while time.time() - start < timeout:
+        while time.monotonic() - start < timeout:
             # 点锁定键 -> 等游戏应用锁定 -> 刷新帧 -> 再判定。
             # 不能用点击前的旧帧判定后马上补点: 已锁定时再按中键会解除锁定。
             # 使用 BaseTask.sleep 避免经由 BaseWWTask.sleep -> check_for_monthly_card 重入 in_combat。
             if self.middle_click(interval=interval):
-                remaining = timeout - (time.time() - start)
+                remaining = timeout - (time.monotonic() - start)
                 if remaining > 0:
                     super(BaseWWTask, self).sleep(min(settle, remaining))
             self.next_frame()
@@ -407,8 +409,8 @@ class CombatCheck(BaseWWTask):
                 # 云游戏分支的 target_visible() 已在当前帧检查过 check_health_bar()，避免重复识图
                 if is_browser or not self.check_health_bar():
                     if health_lost_start is None:
-                        health_lost_start = time.time()
-                    elif time.time() - health_lost_start > 1.2:
+                        health_lost_start = time.monotonic()
+                    elif time.monotonic() - health_lost_start > 1.2:
                         logger.info('重新锁定目标时血条消失')
                         return False
                 else:

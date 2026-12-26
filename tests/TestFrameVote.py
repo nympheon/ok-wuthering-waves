@@ -1,6 +1,7 @@
 import time
 import unittest
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from src.Labels import Labels
 from src.combat.frame_vote import can_sample_next_frame, confirm_state
@@ -149,16 +150,35 @@ class TestFrameVote(unittest.TestCase):
         self.assertEqual(target_driver.next_calls, 1)
 
     def test_in_combat_single_frame_health_bar_loss_recovers_long_retarget_timeout(self):
-        # Target lost for 2 frames, then health bar flickers False on 1 frame before recovering.
-        task, _, _ = self._make_combat_check_task(
-            [False, False, False, False],
-            [True, False, True, True],
-        )
-        calls = []
-        task.target_enemy = lambda wait, time_out, check_health: calls.append((wait, time_out, check_health)) or True
+        task, target, _ = self._make_combat_check_task([False] * 3, [True, False, True])
+        task.target_enemy = Mock(return_value=True)
+        with patch('time.monotonic', side_effect=lambda: 10 + target.next_calls * 0.25):
+            self.assertTrue(task.do_check_in_combat(False))
+        self.assertEqual(2, target.next_calls)
+        task.target_enemy.assert_called_once_with(wait=True, time_out=29.5, check_health=True)
 
+    def test_missing_target_and_health_share_second_frame_and_retarget_budget(self):
+        task, target, _ = self._make_combat_check_task([False, False], [False, False])
+        task.target_enemy_time_out = 1.2
+        task.target_enemy = Mock(return_value=True)
+        with patch('time.monotonic', side_effect=lambda: 10 + target.next_calls * 0.25):
+            self.assertTrue(task.do_check_in_combat(False))
+        self.assertEqual(1, target.next_calls)
+        task.target_enemy.assert_called_once_with(wait=True, time_out=0.95, check_health=False)
+
+    def test_target_recovers_while_resolving_a_split_health_vote(self):
+        task, target, _ = self._make_combat_check_task([False, False, True], [True, False, False])
+        task.target_enemy = Mock()
         self.assertTrue(task.do_check_in_combat(False))
-        self.assertEqual(calls, [(True, 30, True)])
+        self.assertEqual(2, target.next_calls)
+        task.target_enemy.assert_not_called()
+
+    def test_steady_lock_does_not_check_health_or_advance(self):
+        task, target, _ = self._make_combat_check_task([True], [False])
+        task.check_health_bar = Mock()
+        self.assertTrue(task.do_check_in_combat(False))
+        self.assertEqual(0, target.next_calls)
+        task.check_health_bar.assert_not_called()
 
     def test_is_con_full_uses_single_frame_read(self):
         full = _FrameDriver([1.0, 0.92])
@@ -209,6 +229,20 @@ class TestFrameVote(unittest.TestCase):
         self.assertEqual(rechecked, ['liberation'])
         self.assertEqual(task.cds[0]['liberation'], 11.8)
         self.assertTrue(task.scene.cd_refreshed)
+
+    def test_refresh_cd_ages_unchanged_slots_and_rechecks_only_missing_ones(self):
+        prev = {'time': 99.9, 'resonance': 0.4, 'echo': 8.0, 'liberation': 12.0}
+        row = [SimpleNamespace(name='0.3', x=1, width=5)]
+        task, next_calls, rechecked = self._make_cd_task(prev, row, {'echo': 7.7, 'liberation': 11.7})
+        task.get_box_by_name = lambda name: SimpleNamespace(x=0 if name == 'box_resonance' else 10, width=10)
+        with patch('time.time', side_effect=lambda: 100.15 if next_calls else 100.0):
+            task.refresh_cd()
+            self.assertAlmostEqual(0.15, task.get_cd('resonance'))
+            self.assertFalse(task.has_cd('resonance'))
+            self.assertEqual(7.7, task.get_cd('echo'))
+            self.assertEqual(11.7, task.get_cd('liberation'))
+        self.assertEqual(1, len(next_calls))
+        self.assertCountEqual(['echo', 'liberation'], rechecked)
 
     def test_refresh_cd_accepts_confirmed_reset_and_skips_normal_expiry(self):
         # Confirmed reset: both frames read 0

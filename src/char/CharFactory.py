@@ -1,4 +1,5 @@
 import time
+from threading import Event
 
 from src.Labels import Labels
 from src.char.Aemeath import Aemeath
@@ -62,7 +63,7 @@ from src.char.Yuanwu import Yuanwu
 from src.char.Zani import Zani
 from src.char.Zhezhi import Zhezhi
 from src.char.CustomCharLoader import (
-    get_custom_team_folder, get_team_key, is_team_char_class, load_team_char_class, normalize_team,
+    TeamCodeSnapshot, get_custom_team_folder, get_team_key, is_team_char_class, load_team_char_class, normalize_team,
 )
 from src.coco.characters.base import CocoCharacter
 from src.coco.characters.defaults import resolve_default_class, source_preferences
@@ -261,7 +262,7 @@ def describe_char_code_source(char):
     """Return a concise Chinese label for the code implementation currently backing `char`."""
     if char is None:
         return ''
-    explicit = getattr(type(char), '_echodesk_code_source', None) or getattr(char, '_echodesk_code_source', None)
+    explicit = getattr(type(char), '_echodesk_code_source', None)
     if explicit:
         return str(explicit)
     if is_team_char_class(type(char)):
@@ -271,8 +272,38 @@ def describe_char_code_source(char):
     return '原生'
 
 
+def request_char_reload(executor, team=None):
+    """GUI changes only notify the task thread. Never replace a running character here."""
+    expected = set(normalize_team(team)) if team is not None else None
+    queued = False
+    for task in (*getattr(executor, 'onetime_tasks', ()), *getattr(executor, 'trigger_tasks', ())):
+        pending = getattr(task, '_char_reload_requested', None)
+        if not isinstance(pending, Event):
+            continue
+        if expected is not None and not hasattr(task, 'code_tags'):
+            members = {type(c).__name__ for c in task.chars if c is not None}
+            if members != expected:
+                continue
+        pending.set()
+        queued = True
+    return queued
+
+
+_COMBAT_STATE = (
+    'last_switch_time', 'last_switch_in_time', 'last_full_con_switch_time', 'last_buff_time',
+    'last_outro_time', 'last_perform', 'last_res', 'last_echo', 'last_liberation',
+    'has_intro', 'has_sub_dps_intro', 'current_con', 'has_tool_box',
+    '_liberation_available', '_resonance_available', '_echo_available',
+)
+
+
+def has_team_snapshots(task):
+    overrides = getattr(task, 'team_code_overrides', None)
+    return isinstance(overrides, dict) and any(isinstance(value, TeamCodeSnapshot) for value in overrides.values())
+
+
 def apply_team_char_classes(task, chars):
-    """Resolve a saved team's active code, or the default character implementation."""
+    """Resolve the recognized team, returning None if it misses a prepared endgame lineup."""
     infos = [char_dict.get(char.char_name) if char is not None else None for char in chars]
     recognized_team = None
     team = None
@@ -284,19 +315,25 @@ def apply_team_char_classes(task, chars):
             overrides = getattr(task, 'team_code_overrides', None)
             if isinstance(overrides, dict):
                 override = overrides.get(get_team_key(recognized_team))
-            folder = get_custom_team_folder(recognized_team)
-            if override is not None or any((folder / f'{member}.py').is_file() for member in recognized_team):
+            if override is not None:
                 team = recognized_team
-    preferences = source_preferences()
+    if has_team_snapshots(task) and not isinstance(override, TeamCodeSnapshot):
+        return None
+    if recognized_team is not None and override is None:
+        folder = get_custom_team_folder(recognized_team)
+        if any((folder / f'{member}.py').is_file() for member in recognized_team):
+            team = recognized_team
+    preferences = source_preferences() if team is None else {}
     for index, (char, info) in enumerate(zip(chars, infos)):
         if info is None:
             continue
         builtin_cls = info['cls']
-        if team is None:
+        if isinstance(override, TeamCodeSnapshot):
+            desired_cls = override.classes[builtin_cls.__name__]
+        elif team is None:
             desired_cls = resolve_default_class(builtin_cls, preferences)
         else:
-            loaded_cls = load_team_char_class(builtin_cls, team, override)
-            desired_cls = resolve_default_class(builtin_cls, preferences) if loaded_cls is builtin_cls else loaded_cls
+            desired_cls = load_team_char_class(builtin_cls, team, override)
         if type(char) is desired_cls:
             char._echodesk_code_source = describe_char_code_source(char)
             continue
@@ -311,12 +348,11 @@ def apply_team_char_classes(task, chars):
         )
         from_same_team = recognized_team is not None and is_team_char_class(type(char), recognized_team)
         reloading_team_code = from_same_team and is_team_char_class(desired_cls, recognized_team)
-        if not reloading_team_code and (isinstance(char, CocoCharacter) or isinstance(replacement, CocoCharacter)):
-            replacement.last_switch_time = char.last_switch_time
-            replacement.last_switch_in_time = char.last_switch_in_time
-            replacement.last_buff_time = char.last_buff_time
-        elif type(char) is builtin_cls or from_same_team:
+        if reloading_team_code and not isinstance(override, TeamCodeSnapshot):
             replacement.__dict__.update(char.__dict__)
+        else:
+            for field in _COMBAT_STATE:
+                setattr(replacement, field, getattr(char, field))
         replacement.is_current_char = char.is_current_char
         replacement._echodesk_code_source = describe_char_code_source(replacement)
         chars[index] = _apply_char_config(task, replacement, info)
