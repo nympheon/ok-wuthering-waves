@@ -1,3 +1,4 @@
+import logging
 import time
 import cv2
 import numpy as np
@@ -7,6 +8,8 @@ from src.char.BaseChar import BaseChar, SwitchPriority
 
 
 class Carlotta(BaseChar):
+    LIBERATION_STALL_TIMEOUT = 8.0
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.switch_lock = -1
@@ -38,13 +41,7 @@ class Carlotta(BaseChar):
         if self.heavy_click_forte(check_fun=self.is_mouse_forte_full):
             return self.switch_next_char()
         if self.liberation_available() and not self.need_fast_perform():
-            auto_dodge = -1
-            while self.liberation_available():
-                if auto_dodge != -1 and time.time() - auto_dodge > 0.5 and self.flying():
-                    self.shorekeeper_auto_dodge()
-                if self.click_liberation_1():
-                    auto_dodge = time.time()
-                self.check_combat()
+            self._repeat_liberation()
             self.click_echo()
             self.switch_lock = time.time()
             return self.switch_next_char()
@@ -61,19 +58,54 @@ class Carlotta(BaseChar):
     def click_liberation_1(self):
         if self.press_w == 1:
             self.task.send_key_down(key='w')
-            click = self.click_liberation()
-            self.task.send_key_up(key='w')
-            return click
-        else:
-            return self.click_liberation()
+            try:
+                return self.click_liberation()
+            finally:
+                self.task.send_key_up(key='w')
+        return self.click_liberation()
+
+    def _outro_remaining(self):
+        return max(0.0, 14 - self.time_elapsed_accounting_for_freeze(self.last_perform))
+
+    def _repeat_liberation(self, *, outro=False):
+        # 图标常亮时按连续失败时间退出。确认放出一段后，下一段重新计时。
+        cast = False
+        progress_at = time.monotonic()
+        while self.liberation_available():
+            elapsed = time.monotonic() - progress_at
+            if elapsed >= self.LIBERATION_STALL_TIMEOUT:
+                return cast, True
+            if outro and not self._outro_remaining():
+                break
+            if cast and elapsed > 0.5 and self.flying():
+                self.shorekeeper_auto_dodge()
+            if outro:
+                success = self.click_liberation(outro=True)
+            elif self.char_zhezhi is not None:
+                success = self.click_liberation()
+            else:
+                success = self.click_liberation_1()
+            if success:
+                cast = True
+                progress_at = time.monotonic()
+                if self.char_zhezhi is not None:
+                    self.liberation_ready = False
+                    if outro:
+                        self.forte = 0
+                    else:
+                        self.continue_liberation = False
+            self.check_combat()
+        return cast, False
 
     def click_liberation(self, con_less_than=-1, send_click=False, wait_if_cd_ready=0.1,
-                         animation_min_duration=0, click_f=True):
+                         animation_min_duration=0, click_f=True, *, outro=False):
         self.logger.debug('开始施放共鸣解放')
         start = time.time()
         last_click = 0
         clicked = False
         while self.liberation_available():  # clicked and still in team wait for animation
+            if outro and not self._outro_remaining():
+                return False
             self.logger.debug('共鸣解放可用，发送按键')
             now = time.time()
             if now - last_click > 0.1:
@@ -85,8 +117,14 @@ class Carlotta(BaseChar):
                 return False
             self.task.next_frame()
         if clicked:
-            if self.task.wait_until(lambda: not self.task.in_team()[0], time_out=0.4,
-                                    post_action=self.click_with_interval):
+            wait = min(0.4, self._outro_remaining()) if outro else 0.4
+            if wait:
+                animated = self.task.wait_until(
+                    lambda: not self.task.in_team()[0], time_out=wait,
+                    post_action=lambda: (not outro or self._outro_remaining()) and self.click_with_interval())
+            else:
+                animated = not self.task.in_team()[0]
+            if animated:
                 self.task.in_liberation = True
                 self.logger.debug('角色界面已隐藏，共鸣解放施放成功')
             else:
@@ -121,7 +159,7 @@ class Carlotta(BaseChar):
         return clicked
 
     def click_resonance(self, post_sleep=0, has_animation=False, send_click=True, animation_min_duration=0,
-                        check_cd=False, time_out=0):
+                        check_cd=False, time_out=0, *, outro=False):
         clicked = False
         self.logger.debug('开始施放共鸣技能')
         last_click = 0
@@ -129,8 +167,9 @@ class Carlotta(BaseChar):
         resonance_click_time = 0
         animated = False
         start = time.time()
-        last = start
         while True:
+            if outro and not self._outro_remaining():
+                break
             if time.time() - start > (time_out or 10):
                 self.task.in_liberation = False
                 self.alert_skill_failed()
@@ -138,13 +177,18 @@ class Carlotta(BaseChar):
             self.check_combat()
             now = time.time()
             current_resonance = self.current_resonance()
-            self.logger.debug(f'停止按共鸣技能键，当前能量 {current_resonance}')
+            debug = self.logger.logger.isEnabledFor(logging.DEBUG)
+            if debug:
+                self.logger.debug(f'停止按共鸣技能键，当前能量 {current_resonance}')
             if self.has_cd('resonance'):
                 self.logger.debug('共鸣技能不可用，停止按键')
                 break
-            self.logger.debug(f'共鸣技能可用，发送按键，当前能量 {current_resonance}')
+            if debug:
+                self.logger.debug(f'共鸣技能可用，发送按键，当前能量 {current_resonance}')
 
             if now - last_click > 0.1:
+                if outro and not self._outro_remaining():
+                    break
                 if send_click and (current_resonance == 0 or last_op == 'resonance'):
                     self.task.click()
                     last_op = 'click'
@@ -197,7 +241,9 @@ class Carlotta(BaseChar):
         return self.forte
 
     def get_ready(self):
-        self.logger.debug(f'珂莱塔当前状态，共鸣回路能量 {self.forte}，共鸣技能可用 {self.resonance_available()}')
+        available = self.resonance_available()
+        if self.logger.logger.isEnabledFor(logging.DEBUG):
+            self.logger.debug(f'珂莱塔当前状态，共鸣回路能量 {self.forte}，共鸣技能可用 {available}')
         return (self.forte > 2) or (self.resonance_available() and self.forte > 0) or self.liberation_ready
 
     def do_perform_interlock(self):
@@ -221,22 +267,13 @@ class Carlotta(BaseChar):
             self.liberation_ready = True
             return self.switch_next_char()
         if self.liberation_available() and self.continue_liberation:
-            auto_dodge = -1
-            while self.liberation_available():
-                if auto_dodge != -1 and time.time() - auto_dodge > 0.5 and self.flying():
-                    self.shorekeeper_auto_dodge()
-                if self.click_liberation():
-                    auto_dodge = time.time()
-                    self.continue_liberation = False
-                    self.liberation_ready = False
-                self.check_combat()
+            self._repeat_liberation()
         if self.echo_available():
             self.click_echo()
         self.continues_normal_attack(0.31)
         self.switch_next_char()
 
     def do_perform_outro(self):
-        res = True
         self.char_zhezhi.forte = 0
         self.get_forte()
         if not self.liberation_ready:
@@ -252,29 +289,25 @@ class Carlotta(BaseChar):
             self.liberation_ready = True
             self.forte = 0
         self.check_combat()
-        self._liberation_available == False
-        self._resonance_available == False
         click = False
         liber = False
+        stalled = False
         if self.liberation_ready:
-            while self.time_elapsed_accounting_for_freeze(self.last_perform) < 14:
-                if self.liberation_available() and not liber:
-                    auto_dodge = -1
-                    while self.liberation_available():
-                        if auto_dodge != -1 and time.time() - auto_dodge > 0.5 and self.flying():
-                            self.shorekeeper_auto_dodge()
-                        if self.click_liberation():
-                            self.liberation_ready = False
-                            liber = True
-                            self.forte = 0
-                            auto_dodge = time.time()
-                        self.check_combat()
-                    if liber:
-                        self.sleep(0.2)
-                if self.click_resonance()[0]:
-                    self.continues_normal_attack(0.8)
+            while self._outro_remaining() > 0:
+                if self.liberation_available() and not liber and not stalled:
+                    liber, stalled = self._repeat_liberation(outro=True)
+                    if liber and (remaining := self._outro_remaining()):
+                        self.sleep(min(0.2, remaining))
+                remaining = self._outro_remaining()
+                if not remaining:
+                    break
+                if self.click_resonance(time_out=min(10, remaining), outro=True)[0]:
+                    if remaining := self._outro_remaining():
+                        self.continues_normal_attack(min(0.8, remaining))
                     self.forte += 1
                     click = True
+                if not self._outro_remaining():
+                    break
                 self.click_with_interval(0.1)
                 if not self.liberation_available() and not self.resonance_available() and click:
                     break
