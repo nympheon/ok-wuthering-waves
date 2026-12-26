@@ -2,6 +2,7 @@
 
 在 coco-ww 根目录跑:  python\\python.exe -X utf8 -m unittest tests.test_team_details
 """
+import gettext
 import json
 import os
 import sys
@@ -21,14 +22,9 @@ from src.char.TeamDetails import (  # noqa: E402
     load_export_drafts, parse_legacy_description, read_details, save_export_draft,
 )
 from src.coco.endgame import axis_catalog  # noqa: E402
-from src.gui.team_details_i18n import TEAM_DETAILS_TRANSLATIONS  # noqa: E402
 
 TEAM = ['Danjin', 'Rover', 'ShoreKeeper']
-ZH = TEAM_DETAILS_TRANSLATIONS['zh_CN']
-
-
-def zh(message):
-    return ZH.get(message, message)
+zh = gettext.translation('ok', localedir=Path(__file__).resolve().parents[1] / 'i18n', languages=['zh_CN']).gettext
 
 
 def raw_details(**changes):

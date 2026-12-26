@@ -12,7 +12,6 @@ from ok.ui.qt.kit.cards import Card
 from ok.ui.qt.kit.labels import Label
 from ok.ui.qt.kit.theme import theme
 
-from .locale import localize as tr
 from .policy import DAMAGE_TIERS, RATE_TIERS, XP_COST, XP_REFUND
 
 
@@ -26,7 +25,7 @@ _SHORT = {'暴击伤害': '暴伤', '共鸣效率': '共效', '普攻伤害加�
 
 
 def format_amount(value):
-    return tr(f'{value / 10000:,.1f} 万') if value >= 100000 else f'{value:,.0f}'
+    return f'{value / 10000:,.1f} 万' if value >= 100000 else f'{value:,.0f}'
 
 
 def _motion_enabled():
@@ -79,7 +78,7 @@ def _stat(name, value, rules, stats):
                 grade, tag = 0, '总计不足'
             elif not {'暴击', '暴击伤害'} <= pair.keys():
                 tag = '待补齐双暴'
-    return tr(_SHORT.get(name, STAT_LABELS.get(name, name))), _value(name, value), grade, tr(detail), tr(tag)
+    return _SHORT.get(name, STAT_LABELS.get(name, name)), _value(name, value), grade, detail, tag
 
 
 def _label(role='body'):
@@ -96,7 +95,7 @@ class _Band(QWidget):
         self.stage = 0
         self.progress = 0.
         self.action = 'ready'
-        self.level_label = tr('强化等级')
+        self.level_label = '强化等级'
         self.kicker, self.headline = _label('caption'), _label('title')
         self.reason, self.next_cost = _label(), _label('caption')
         box = QVBoxLayout(self)
@@ -156,8 +155,8 @@ class _Track(QWidget):
     def __init__(self):
         super().__init__()
         self.setFixedHeight(91)
-        self.setAccessibleName(tr('已识别的强化进度'))
-        self.pending = tr('待开')
+        self.setAccessibleName('已识别的强化进度')
+        self.pending = '待开'
         self.progress = 0.
         self.rolls = []
         self.action = 'ready'
@@ -203,7 +202,7 @@ class _Track(QWidget):
             if roll and not current:
                 p.setPen(theme.color('text') if roll[2] else selected)
             _font(p, 11 if xstep < 64 else 13, True)
-            p.drawText(QRectF(rect.x(), 64, xstep, 20), Qt.AlignCenter, roll[1] if roll else '—')
+            p.drawText(QRectF(rect.x(), 64, xstep, 20), Qt.AlignCenter, roll[1] if roll else '')
 
 
 def _card():
@@ -261,7 +260,7 @@ class TuningProgress(QScrollArea):
         self.cells = []
         for i, items in enumerate((('资源', '已投入', '预计返还', '预计净耗'), ('调谐器', '', '', ''), ('经验', '', '', ''))):
             for col, text in enumerate(items):
-                cell = Label(tr(text), 'caption' if not i else 'strong' if col == 3 else 'body')
+                cell = Label(text, 'caption' if not i else 'strong' if col == 3 else 'body')
                 cell.setAlignment((Qt.AlignRight if col else Qt.AlignLeft) | Qt.AlignVCenter)
                 table.addWidget(cell, i, col)
                 if not text:
@@ -270,16 +269,19 @@ class TuningProgress(QScrollArea):
         self.refund = _label('caption')
         ledger.addWidget(self.refund)
         self.expected, estimate = _card()
-        estimate.addWidget(Label(tr('每件成品预计消耗'), 'strong'))
+        estimate.addWidget(Label('每件成品预计消耗', 'strong'))
         metrics = QGridLayout()
         self.estimates = []
+        self.estimate_labels = []
         for col, name in enumerate(('胚子', '净调谐器', '净经验')):
-            metrics.addWidget(Label(tr(name), 'caption'), 0, col)
-            number = Label('—', 'subtitle')
+            label = Label(name, 'caption')
+            metrics.addWidget(label, 0, col)
+            self.estimate_labels.append(label)
+            number = Label('', 'subtitle')
             self.estimates.append(number)
             metrics.addWidget(number, 1, col)
         estimate.addLayout(metrics)
-        estimate.addWidget(Label(tr('按当前成品要求估算，弃置后需自行回收。'), 'caption', word_wrap=True))
+        estimate.addWidget(Label('按当前成品要求估算，弃置后需自行回收。', 'caption', word_wrap=True))
         self.bottom = QGridLayout()
         self.bottom.setSpacing(10)
         self.bottom.addWidget(self.cost, 0, 0)
@@ -347,9 +349,13 @@ class TuningProgress(QScrollArea):
             self._draw(self.band.stage)
         if not status:
             return
-        warning = task.info.get('Error') or task.info.get('错误') or task.info.get('錯誤')
+        warning = task.info.get('Error') or task.info.get('错误')
         if status['action'] == 'review':
-            warning = warning or task.info.get('Warning')
+            review = getattr(task, 'resource_status', None) or {}
+            if review.get('action') == 'review' and review.get('reason') != status['reason']:
+                warning = warning or review['reason']
+            else:
+                warning = warning or task.info.get('Warning')
         if not task.enabled:
             warning = warning or task.info.get('Log')
         warning = warning or ''
@@ -388,36 +394,37 @@ class TuningProgress(QScrollArea):
             else:
                 goal = ' · '.join(f"{label} ≥ {rules[key]} 档" for name, label, key in
                                   (('暴击', '暴击', 'rate'), ('暴击伤害', '暴伤', 'damage')) if rules['stats'][name])
-        self.band.kicker.setText(tr(f"第 {data['index']} 件" + (f"　·　{goal}" if goal else "")))
+        self.band.kicker.setText(f"第 {data['index']} 件" + (f"　·　{goal}" if goal else ""))
         headline = {'ready': '正在核对标记' if stage else '准备强化', 'continue': f'继续到 +{(stage + 1) * 5}',
                     'lock': '达标 · 已锁定', 'discard': '已标记弃置', 'review': '等待复核'}[action]
         self.band.headline.setStyleSheet(f'color: {_color(action).name()};')
-        self.band.headline.setText(tr(headline))
+        self.band.headline.setText(headline)
         observed = dict(stats)
         missing = [k for k, v in rules['stats'].items() if v == 2 and k not in observed]
-        self.band.reason.setText(tr(data['reason']))
+        self.band.reason.setText(data['reason'])
         extra = ''
         if self._paused:
-            extra = '已暂停 · 等待继续'
+            review = getattr(self.task, 'resource_status', None) or {}
+            extra = '已暂停 · 等待继续' if review.get('can_resume', True) else '已暂停 · 请停止并人工核对'
         elif action == 'continue' or (action == 'ready' and not stage):
             amount = XP_COST[stage] - (XP_COST[stage - 1] if stage else 0)
             extra = f'下一阶段需 10 个调谐器、{amount:,} 经验'
-        self.band.next_cost.setText(tr(extra))
+        self.band.next_cost.setText(extra)
         self.band.next_cost.setVisible(bool(extra))
         summary = f"有效 {data['valid']} / {data['minimum']}  ·  剩余 {5-stage} 孔"
         if missing:
             summary += '  ·  还缺' + '、'.join(_SHORT.get(k, STAT_LABELS.get(k, k)) for k in missing)
-        self.summary.setText(tr(summary))
+        self.summary.setText(summary)
         self.latest.setVisible(bool(self.track.rolls))
         self.badge.setVisible(bool(self.track.rolls))
         if self.track.rolls:
             _, _, grade, title, tag = self.track.rolls[-1]
-            self.latest.setText(tr('新增') + f'　{title}')
+            self.latest.setText(f'新增　{title}')
             self.badge.setText(tag)
             tone = _color('lock' if grade else 'discard')
             self.badge.setStyleSheet(f'color: {tone.name()}; background: rgba({tone.red()}, {tone.green()}, '
                                      f'{tone.blue()}, 26); border-radius: 6px; padding: 3px 7px;')
-        self.counts.setText(tr(f"本批用量　·　锁定 {data['successes']}　弃置 {data['failures']}"))
+        self.counts.setText(f"本批用量　·　锁定 {data['successes']}　弃置 {data['failures']}")
         amounts = []
         for resource in ('tuners', 'xp'):
             spent, refund = data['spent_' + resource], data['refund_' + resource]
@@ -431,7 +438,12 @@ class TuningProgress(QScrollArea):
             msg = f'若此时回收，预计返还 {stage*3} 个调谐器和 {XP_REFUND[stage-1]:,} 经验。'
         else:
             msg = '仅计入已确认的用量和预计返还。'
-        self.refund.setText(tr(msg))
+        self.refund.setText(msg)
         estimate = data.get('estimate') or {}
-        for key, cell in zip(('bases', 'tuners', 'xp'), self.estimates):
-            cell.setText(format_amount(estimate[key]) if key in estimate else '—')
+        keys = ('bases', 'tuners', 'xp')
+        self.expected.setVisible(any(estimate.get(key) is not None for key in keys))
+        for key, label, cell in zip(keys, self.estimate_labels, self.estimates):
+            known = estimate.get(key) is not None
+            label.setVisible(known)
+            cell.setVisible(known)
+            cell.setText(format_amount(estimate[key]) if known else '')

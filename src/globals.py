@@ -25,7 +25,6 @@ class Globals:
                 monitor_cloud_cursor(exit_event)
 
     def ensure_key_bar(self):
-        # 换语言会重建主窗口, 悬浮按键框是另一个独立窗口, 只建一次
         if self.key_bar is not None:
             return self.key_bar
         executor = getattr(og, 'executor', None)

@@ -153,6 +153,12 @@ class DefaultCharacterTab(CustomTab):
             return COCO
         return NATIVE
 
+    def refresh_after_restore(self, paths):
+        if any(path.name == 'default_character_sources.json' for path in paths):
+            self.choices = source_preferences()
+            self._update_summary()
+            self._filter()
+
     def _update_summary(self):
         coco_available = len(self.versions[COCO])
         coco_selected = sum(1 for name in self.versions[COCO] if self.choices.get(name) == COCO)
@@ -205,18 +211,23 @@ class DefaultCharacterTab(CustomTab):
                 self.avatar.clear()
         else:
             self.avatar.clear()
-        active = self._source(character)
+        self.avatar.setVisible(self.avatar.pixmap() is not None and not self.avatar.pixmap().isNull())
+        self.current_source.setVisible(bool(character))
+        active = self.choices.get(character, NATIVE)
         self.current_source.setText(self.tr('Selected default: {source}').format(
             source=self.tr('coco Enhanced' if active == COCO else 'EchoDesk Native')) if character else '')
         for key, (date, button) in self.cards.items():
             versions = self.native_versions if key == NATIVE else self.versions[COCO]
             version = versions.get(character)
-            if version:
-                date.setText(self.tr('Code updated on {date}').format(date=version['date']))
-                date.setToolTip(version['commit'])
-            else:
-                date.setText(self.tr('coco version unavailable' if key == COCO else 'Update date unavailable'))
-                date.setToolTip('')
+            available = key == NATIVE or version is not None
+            date.parentWidget().setVisible(bool(character) and (available or active == key))
+            stamp = (version or {}).get('date')
+            text = self.tr('Code updated on {date}').format(date=stamp) if stamp else ''
+            if not available and active == key:
+                text = self.tr('coco version unavailable')
+            date.setText(text)
+            date.setVisible(bool(text))
+            date.setToolTip((version or {}).get('commit', ''))
             button.setText(self.tr('Selected' if character and active == key else 'Use as default'))
             button.set_variant('tonal' if active == key else 'primary')
             button.setEnabled(character is not None and active != key and (key == NATIVE or version is not None))

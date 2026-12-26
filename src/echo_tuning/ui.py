@@ -15,19 +15,19 @@ from ok.ui.qt.kit.switch import Switch
 from ok.ui.qt.kit.theme import theme
 from ok.ui.qt.tasks import tasks_page
 
-from .locale import localize as tr
+from src.gui.task_progress import TaskProgress, task_snapshot
 from .policy import DAMAGE_TIERS, RATE_TIERS, STATS, default_rules, solve, validate_rules
 from .progress import STAT_LABELS, TuningProgress, format_amount
 
 
 def _choices(name, items, changed, *, tiers=False):
-    """The group IDs are the persisted integers, independent of translated labels."""
+    """Persist the integer choice ID independently of its label."""
     group = QButtonGroup()
     for key, label in items:
-        button = QPushButton(tr(label))
+        button = QPushButton(label)
         button.setCheckable(True)
         button.setCursor(Qt.PointingHandCursor)
-        button.setAccessibleName(tr(f"{name} · {label.replace(chr(10), ' ')}"))
+        button.setAccessibleName(f"{name} · {label.replace(chr(10), ' ')}")
         button.setFixedHeight(48 if tiers else 28)
         button.setProperty("pick", "tier" if tiers else "option")
         group.addButton(button, key)
@@ -66,7 +66,7 @@ class TuningDialog(Dialog):
         title = '批量强化声骸 · 成品设置'
         if task.enabled and task.running:
             title += '（下批生效）'
-        super().__init__(parent, tr(title), ok_text=tr('保存'), cancel_text=tr('取消'), width=828)
+        super().__init__(parent, title, ok_text='保存', cancel_text='取消', width=828)
         self.task = task
         self._wide = None
         self._revision = 0
@@ -99,8 +99,8 @@ class TuningDialog(Dialog):
         self.top = QGridLayout()
         self.top.setHorizontalSpacing(14)
         self.top.setVerticalSpacing(6)
-        self.mode_row = _row(Label(tr('双暴判定'), 'strong'), _strip(self.mode), None)
-        self.minimum_row = _row(Label(tr('最低有效条数'), 'strong'), _strip(self.minimum))
+        self.mode_row = _row(Label('双暴判定', 'strong'), _strip(self.mode), None)
+        self.minimum_row = _row(Label('最低有效条数', 'strong'), _strip(self.minimum))
         self.top.addLayout(self.mode_row, 0, 0)
         rules.addLayout(self.top)
         self.each = QWidget()
@@ -114,7 +114,7 @@ class TuningDialog(Dialog):
             group = _choices(name, buttons, self._change, tiers=True)
             group.setParent(self.each)
             self.tier_groups[key] = group
-            self.tier_labels.append(Label(tr(name + ' ≥'), 'strong'))
+            self.tier_labels.append(Label(name + ' ≥', 'strong'))
         rules.addWidget(self.each)
         self.total_area = QWidget()
         total_layout = QVBoxLayout(self.total_area)
@@ -122,15 +122,15 @@ class TuningDialog(Dialog):
         self.total_slider = QSlider(Qt.Horizontal)
         self.total_slider.setRange(0, 14)
         self.total_slider.setPageStep(1)
-        self.total_slider.setAccessibleName(tr('最低双暴总计'))
+        self.total_slider.setAccessibleName('最低双暴总计')
         self.total_slider.valueChanged.connect(self._change)
         self.total_label = Label('', 'title')
         self.minus, self.plus = Button('−', size='small'), Button('+', size='small')
-        self.minus.setAccessibleName(tr('降低总计要求'))
-        self.plus.setAccessibleName(tr('提高总计要求'))
+        self.minus.setAccessibleName('降低总计要求')
+        self.plus.setAccessibleName('提高总计要求')
         self.minus.clicked.connect(lambda: self.total_slider.setValue(self.total_slider.value() - 1))
         self.plus.clicked.connect(lambda: self.total_slider.setValue(self.total_slider.value() + 1))
-        total_layout.addLayout(_row(Label(tr('暴击 + 暴伤 ÷ 2'), 'strong'), None,
+        total_layout.addLayout(_row(Label('暴击 + 暴伤 ÷ 2', 'strong'), None,
                                     self.minus, self.total_label, self.plus))
         total_layout.addWidget(self.total_slider)
         total_layout.addLayout(_row(Label('12.6', 'caption'), None, Label('16.8', 'caption'),
@@ -142,7 +142,7 @@ class TuningDialog(Dialog):
         section = QVBoxLayout(stats)
         section.setContentsMargins(14, 10, 14, 12)
         self.count = Label('', 'caption')
-        section.addLayout(_row(Label(tr('副词条'), 'strong'), None, self.count))
+        section.addLayout(_row(Label('副词条', 'strong'), None, self.count))
         self.grid = QGridLayout()
         self.grid.setHorizontalSpacing(26)
         self.grid.setVerticalSpacing(6)
@@ -153,8 +153,8 @@ class TuningDialog(Dialog):
             self.stats[name] = group
             for button in group.buttons():
                 button.setProperty("grade", group.id(button))
-            label = Label(tr(STAT_LABELS.get(name, name)), word_wrap=True)
-            label.setToolTip(tr(name))
+            label = Label(STAT_LABELS.get(name, name), word_wrap=True)
+            label.setToolTip(name)
             holder = QWidget()
             row = _row(label, None, _strip(group))
             row.setContentsMargins(0, 0, 0, 0)
@@ -167,10 +167,10 @@ class TuningDialog(Dialog):
         self.note.setProperty("estimate", True)
         self.body.addWidget(self.note)
         self.pause = Switch()
-        self.pause.setAccessibleName(tr('成功后暂停'))
-        self.reset = Button(tr('恢复默认'), size='small', variant='subtle')
+        self.pause.setAccessibleName('成功后暂停')
+        self.reset = Button('恢复默认', size='small', variant='subtle')
         self.reset.clicked.connect(lambda: self.load(default_rules()))
-        self._buttons.insertWidget(0, Label(tr('成功后暂停')))
+        self._buttons.insertWidget(0, Label('成功后暂停'))
         self._buttons.insertWidget(1, self.pause)
         self._buttons.insertWidget(2, self.reset)
         theme.changed.connect(self._style)
@@ -251,7 +251,7 @@ class TuningDialog(Dialog):
         self.plus.setEnabled(self.total_slider.value() < self.total_slider.maximum())
         required = sum(v == 2 for v in selected.values())
         valid = sum(bool(v) for v in selected.values())
-        self.count.setText(tr(f"必需 {required} 条 · 含必需共 {valid} 条"))
+        self.count.setText(f"必需 {required} 条 · 含必需共 {valid} 条")
         self._revision += 1
         try:
             validate_rules(rules)
@@ -260,7 +260,7 @@ class TuningDialog(Dialog):
             return
         self.ok_button.setEnabled(True)
         self.note.setStyleSheet('')
-        self.note.setText(tr('正在估算每件成品消耗…'))
+        self.note.setText('正在估算每件成品消耗…')
         self._timer.start()
 
     def _invalid(self, message):
@@ -268,7 +268,7 @@ class TuningDialog(Dialog):
         self.ok_button.setEnabled(False)
         bg = '#482d14' if theme.is_dark() else '#fff1de'
         self.note.setStyleSheet(f"background: {bg}; color: {theme.color('warning').name()};")
-        self.note.setText(tr(message))
+        self.note.setText(message)
 
     def _estimate(self):
         if self._solving or not self.isVisible():
@@ -297,10 +297,10 @@ class TuningDialog(Dialog):
                 self._estimate()
             return
         if estimate:
-            self.note.setText(tr(f"每件成品预计消耗　胚子 {estimate['bases']:,.0f} 个　·　"
-                                 f"净调谐器 {estimate['tuners']:,.0f} 个　·　净经验 {format_amount(estimate['xp'])}"))
+            self.note.setText(f"每件成品预计消耗　胚子 {estimate['bases']:,.0f} 个　·　"
+                              f"净调谐器 {estimate['tuners']:,.0f} 个　·　净经验 {format_amount(estimate['xp'])}")
         else:
-            self.note.setText(tr("暂时无法估算消耗。"))
+            self.note.setText("暂时无法估算消耗。")
 
     def validate(self):
         if not self.ok_button.isEnabled():
@@ -335,11 +335,15 @@ class TuningTaskDetail(tasks_page.TaskDetail):
         self._header = self.card.layout().itemAt(0).layout()
         self._original_reset = self.reset_button.text()
         self._compact = False
+        self.progress = None
+        self.empty_info = None
 
     def show_task(self, task, is_trigger):
+        if self.progress is not None:
+            self.progress.hide()
         super().show_task(task, is_trigger)
         if hasattr(task, 'tuning_status'):
-            self.description_label.setText(tr(task.description))
+            self.description_label.setText(task.description)
         self._arrange_header()
 
     def resizeEvent(self, event):
@@ -347,7 +351,7 @@ class TuningTaskDetail(tasks_page.TaskDetail):
         self._arrange_header()
 
     def _arrange_header(self):
-        compact = hasattr(self.task, 'tuning_status') and self.width() < 490
+        compact = self.width() < 490 and (hasattr(self.task, 'tuning_status') or task_snapshot(self.task) is not None)
         if compact == self._compact:
             return
         self._compact = compact
@@ -358,9 +362,31 @@ class TuningTaskDetail(tasks_page.TaskDetail):
         self.reset_button.setAccessibleName(self._original_reset)
 
     def _has_info(self):
-        return super()._has_info() or getattr(self.task, 'tuning_status', None) is not None
+        return (super()._has_info() or getattr(self.task, 'tuning_status', None) is not None
+                or task_snapshot(self.task) is not None)
+
+    def _show_progress(self, key):
+        data = task_snapshot(self.task) if key == 'info' and not hasattr(self.task, 'tuning_status') else None
+        if data is None:
+            if self.progress is not None and not self.progress.isHidden():
+                self.progress.hide()
+                self.description_label.setVisible(bool(self.description_label.text()))
+                if key == 'info' and self.pages.currentWidget() is self.empty_info:
+                    self.pages.setCurrentWidget(self.info_table)
+            return
+        if self.progress is None:
+            self.progress = TaskProgress()
+            self.empty_info = QWidget()
+            self.pages.addWidget(self.empty_info)
+            self.card.layout().insertWidget(self.card.layout().indexOf(self.pages), self.progress)
+        self.progress.bind(self.task, data)
+        self.progress.show()
+        self.description_label.hide()
+        self.pages.setCurrentWidget(self.info_table if self.task.info else self.empty_info)
+        self._arrange_header()
 
     def _show_tab(self, key):
+        self._show_progress(key)
         show_progress = key == 'info' and getattr(self.task, 'tuning_status', None) is not None
         if self.task is not None and hasattr(self.task, 'tuning_status'):
             self.description_label.setVisible(bool(self.description_label.text()) and not show_progress)
@@ -371,11 +397,14 @@ class TuningTaskDetail(tasks_page.TaskDetail):
             self.tuning.bind(self.task)
             self.pages.setCurrentWidget(self.tuning)
             self.reset_button.hide()
-        else:
+        elif self.progress is None or self.progress.isHidden() or self.task.info:
             super()._show_tab(key)
 
     def refresh(self):
         super().refresh()
+        snapshot = task_snapshot(self.task) or {}
+        if self.task is not None and self.task.enabled and self.task.paused and snapshot.get('can_resume') is False:
+            self.run_button.hide()
         if self.task is None or self.tabs.current_key() != 'info':
             return
         # The executor may have begun running before it published its first snapshot.
@@ -383,6 +412,8 @@ class TuningTaskDetail(tasks_page.TaskDetail):
             self._show_tab('info')
         elif self.tuning is not None and self.pages.currentWidget() is self.tuning:
             self._show_tab('info')
+        else:
+            self._show_progress('info')
 
 
 def install():
@@ -392,7 +423,7 @@ def install():
         original = tasks_page.display_name
 
         def display_name(task):
-            return tr('批量强化声骸') if hasattr(task, 'tuning_status') else original(task)
+            return '批量强化声骸' if hasattr(task, 'tuning_status') else original(task)
 
         tasks_page.display_name = display_name
         tasks_page.TaskDetail = TuningTaskDetail

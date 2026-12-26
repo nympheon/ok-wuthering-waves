@@ -1,5 +1,7 @@
 """The local source build About page: version/disclaimer, runtime OCR summary, and config backup/restore."""
 
+import json
+from functools import partial
 from importlib import import_module
 from pathlib import Path
 
@@ -15,6 +17,7 @@ from ok.ui.qt.kit.feedback import show_toast
 from ok.ui.qt.kit.labels import Label
 from ok.ui.qt.kit.switch import Switch
 from ok.ui.qt.kit.theme import theme
+from ok.ui.qt.settings.settings_page import SettingsPage
 from ok.util.config import Config
 
 from src.identity import DISPLAY_NAME
@@ -24,6 +27,46 @@ from src.user_data_transfer import default_export_path, export_config, import_co
 
 def _tr(text):
     return og.app.tr(text) if og.app else text
+
+
+def reload_restored_settings(working, restored, executor, window):
+    """Refresh existing Config instances in place so bound controls keep their references."""
+    if not restored or executor is None:
+        return []
+    from ok.ui.qt.tasks.config_form import ConfigForm
+    from ok.ui.qt.widget.CustomTab import CustomTab
+    from src.char.CharFactory import request_char_reload
+
+    paths = {(working / rel).resolve() for rel in restored}
+    tasks = executor.get_all_tasks()
+    configs = [task.config for task in tasks]
+    configs.extend(executor.global_config.configs.values())
+    failed, updated = [], set()
+    for config in configs:
+        if not isinstance(config, Config) or id(config) in updated:
+            continue
+        path = Path(config.config_file).resolve()
+        if path not in paths:
+            continue
+        try:
+            data = json.loads(path.read_text(encoding='utf-8-sig'))
+            if not isinstance(data, dict):
+                raise ValueError("Expected a settings object")
+            if config.verify_config(data, config.default):
+                config.save_file()
+            updated.add(id(config))
+        except (OSError, ValueError, TypeError):
+            failed.append(path.name)
+    if any(path.name == "default_character_sources.json" or "custom_teams" in path.parts for path in paths):
+        request_char_reload(executor)
+    if window is not None:
+        for form in window.findChildren(ConfigForm):
+            if id(form.config) in updated:
+                form.update_config()
+        for tab in window.findChildren(CustomTab):
+            if refresh := getattr(tab, 'refresh_after_restore', None):
+                refresh(paths)
+    return failed
 
 
 class SourceAboutTab(QWidget):
@@ -196,7 +239,7 @@ class SourceAboutTab(QWidget):
             f"文件数量：{manifest.get('files', 0)} 个\n"
             f"覆盖目录：{', '.join(manifest.get('dirs', ()))}\n"
             f"包含云游戏登录态：{'是' if has_login else '否'}\n\n"
-            '导入前会自动备份当前配置；导入完成后建议重启 EchoDesk 让所有页面生效。'
+            '导入前会自动备份当前配置。导入后刷新已加载的任务设置，其他设置建议重启后使用。'
         )
         complete = manifest.get('complete_team_roots')
         if not complete:
@@ -210,20 +253,34 @@ class SourceAboutTab(QWidget):
                 return
         finally:
             dialog.deleteLater()
+        executor = og.executor
+        if executor is not None and executor.current_task is not None:
+            show_toast(self.window(), _tr('Stop the current task before restoring settings.'), tone='warning')
+            return
+        paused_here = executor is not None and executor.pause()
         try:
+            if executor is not None and executor.current_task is not None:
+                show_toast(self.window(), _tr('Stop the current task before restoring settings.'), tone='warning')
+                return
             result = import_config(working, Path(source), include_login=include_login)
+            failed = reload_restored_settings(working, result.get('restored'), executor, self.window())
         except Exception as error:
             show_toast(self.window(), str(error), title='导入失败', tone='danger')
             return
+        finally:
+            if paused_here:
+                executor.start()
         skipped = result.get('skipped') or []
         note = _tr('Skipped {count} files.').format(count=len(skipped)) if skipped else ''
         if merged := result.get('merged_team_roots'):
             note += ' ' + _tr('Kept extra files in {folders}.').format(folders=', '.join(merged))
+        outcome = _tr('Some settings could not be reloaded. Restart EchoDesk.' if failed else
+                      'Settings reloaded. Restart EchoDesk for other changes.')
         show_toast(
             self.window(),
-            f"已导入 {result['files']} 个文件，建议重启 EchoDesk。{note}",
+            f"已导入 {result['files']} 个文件。{outcome} {note}",
             title='导入完成',
-            tone='warning' if skipped else 'success',
+            tone='warning' if skipped or failed else 'success',
         )
 
     def choose_update_source(self):
@@ -255,8 +312,22 @@ def _patch_default_startup_tab():
     MainWindow.startup_task_tab = startup_task_tab
 
 
+class SourceSettingsPage(SettingsPage):
+    def _add_appearance(self):
+        super()._add_appearance()
+        # The combo, its caption and its separator belong to the same SettingRow.
+        self.language_combo.parentWidget().hide()
+
+
 def install_source_ui():
+    from ok.core.translation import update_po_file
+    from ok.ui.qt.settings import settings_page
     from src.echo_tuning.ui import install as install_tuning_panel
+
+    settings_page.SettingsPage = SourceSettingsPage
+    if getattr(og.app, 'to_translate', None) is not None:
+        # The framework's debug command would recreate every language catalog.
+        og.app.gen_tr_po_files = partial(update_po_file, og.app.to_translate, 'zh_CN')
 
     # ok-script imports AboutTab inside MainWindow.__init__.
     # Replacing that factory avoids constructing its updater or starting checks.

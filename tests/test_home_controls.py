@@ -114,6 +114,46 @@ class HomeControlsTest(unittest.TestCase):
         self.assertIn(self.tab.tr('Progress {count}').format(count=1), details)
         self.assertNotIn('candidate', details)
 
+    def test_loaded_registry_hides_only_missing_rows_and_restores_them(self):
+        executor = home.og.executor
+        task = self.tasks.pop('FarmEchoTask')
+        self.tab.refresh()
+        row = self.tab.task_rows[home.FARM_MODE]
+        self.assertFalse(row.isHidden())
+        executor.onetime_tasks = list(self.tasks.values())
+        self.tab.refresh()
+        self.assertTrue(row.isHidden())
+        self.assertTrue(self.tab.dividers[home.FARM_MODE].isHidden())
+        self.assertTrue(self.tab.portraits.isHidden())
+        self.assertFalse(self.tab.workshop.isHidden())
+        self.tasks['FarmEchoTask'] = task
+        self.tab.refresh_after_restore(set())
+        self.assertFalse(row.isHidden())
+        self.assertFalse(self.tab.dividers[home.FARM_MODE].isHidden())
+
+    def test_default_code_without_date_keeps_native_and_hides_missing_alternative(self):
+        from src.coco.gui import DefaultCharacterTab as defaults
+        with patch.object(defaults, 'source_preferences', return_value={}):
+            tab = defaults.DefaultCharacterTab()
+        self.addCleanup(tab.deleteLater)
+        name = tab._selected
+        tab.native_versions = {}
+        tab.versions = {defaults.COCO: {}}
+        tab._update_details()
+        date, native = tab.cards[defaults.NATIVE]
+        other_date, other = tab.cards[defaults.COCO]
+        self.assertTrue(date.isHidden())
+        self.assertFalse(native.parentWidget().isHidden())
+        self.assertTrue(other.parentWidget().isHidden())
+        tab.choices = {name: defaults.COCO}
+        tab._update_details()
+        self.assertFalse(other.parentWidget().isHidden())
+        self.assertTrue(other_date.text())
+        self.assertTrue(native.isEnabled())
+        tab.choices.clear()
+        tab._update_details()
+        self.assertEqual('', other_date.text())
+
     def test_resizing_preserves_widgets_and_settings(self):
         controls = self.tab.options.switches.copy()
         form = self.window.tasks_page.detail.form

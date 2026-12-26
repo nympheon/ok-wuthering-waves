@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 from ok import Box, ConfigOption, Icon
+from ok.ui.qt.common.config import Language, cfg as ui_config
 from ok.util.GlobalConfig import create_basic_options
 from src.game_launcher import get_game_launch_arguments
 from src.coco.foreground_input import SendInput
@@ -13,6 +14,9 @@ from src.task.task_icons import task_icon
 from src.identity import DISPLAY_NAME, LOG_NAME
 from src.ocr import install_ocr_backend
 
+# The desktop reads this before creating Globals. Applying it in memory
+# leaves existing theme and window preferences untouched at startup.
+ui_config.language = Language.CHINESE_SIMPLIFIED
 install_ocr_backend()
 
 version = "dev"
@@ -183,6 +187,7 @@ cloud_config_option = ConfigOption('Cloud Game', {
 })
 
 config = {
+    'locale': 'zh_CN',
     'debug': False,  # Optional, default: False
     'custom_tasks': True,
     "gui": {
@@ -216,7 +221,7 @@ config = {
         'auto_simplify': True,
         'params': {
             'use_openvino': True,
-            'use_npu': False,  # src.ocr selects Intel integrated GPU, then CPU.
+            'use_npu': False,
         }
     },
     'plugin': False,

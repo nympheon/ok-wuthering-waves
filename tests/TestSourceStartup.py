@@ -1,5 +1,6 @@
 import importlib
 import os
+import runpy
 import tempfile
 import unittest
 from pathlib import Path
@@ -85,6 +86,56 @@ class TestSourceStartup(unittest.TestCase):
                 patch('src.gui.SourceAboutTab.install_source_ui') as install:
             Globals(None)
         install.assert_not_called()
+
+    def test_desktop_and_headless_use_simplified_chinese_without_saving_preferences(self):
+        from ok.ui.qt.common.config import Language, cfg
+
+        root = Path(__file__).resolve().parents[1]
+        with patch.object(cfg, 'language', Language.ENGLISH), patch.object(cfg, 'save') as save:
+            app_config = runpy.run_path(str(root / 'config.py'))['config']
+            self.assertEqual('zh_CN', app_config['locale'])
+            self.assertEqual('zh_CN', cfg.language.value.name())
+            save.assert_not_called()
+        for ext in ('po', 'mo'):
+            catalogs = list((root / 'i18n').glob(f'*/LC_MESSAGES/ok.{ext}'))
+            self.assertEqual(['zh_CN'], [path.parents[1].name for path in catalogs])
+
+    def test_settings_keep_theme_and_debug_generation_uses_one_catalog(self):
+        from ok.ui.qt.settings import settings_page
+        from src.gui.SourceAboutTab import install_source_ui
+
+        app = SimpleNamespace(to_translate={'Team Setup'}, tr=str)
+        with patch.object(og, 'app', app), patch.object(og, 'executor', None), \
+                patch.object(settings_page, 'SettingsPage', settings_page.SettingsPage), \
+                patch('ok.core.translation.update_po_file') as generate:
+            install_source_ui()
+            install_source_ui()
+            settings = settings_page.SettingsPage()
+            self.addCleanup(settings.deleteLater)
+            self.assertTrue(settings.language_combo.parentWidget().isHidden())
+            self.assertFalse(settings.theme_tabs.parentWidget().isHidden())
+            app.gen_tr_po_files()
+            generate.assert_called_once_with(app.to_translate, 'zh_CN')
+
+    def test_restored_task_and_global_settings_are_reloaded_in_place(self):
+        from ok.util.config import Config
+        from src.gui.SourceAboutTab import reload_restored_settings
+        with tempfile.TemporaryDirectory() as tmp:
+            defaults = {'enabled': False, 'count': 1}
+            a = Config('task', defaults, folder=tmp)
+            b = Config('global', defaults, folder=tmp)
+            c = Config('unchanged', defaults, folder=tmp)
+            tasks = [SimpleNamespace(config=cfg) for cfg in (a, c)]
+            executor = SimpleNamespace(get_all_tasks=lambda: tasks,
+                                       global_config=SimpleNamespace(configs={'global': b}))
+            for cfg in (a, b, c):
+                Path(cfg.config_file).write_text('{"enabled":false,"count":9}', encoding='utf-8')
+            failures = reload_restored_settings(Path(tmp), ['task.json', 'global.json'], executor, None)
+            self.assertFalse(failures)
+            for cfg in (a, b):
+                cfg['enabled'] = True
+                self.assertIn('"count": 9', Path(cfg.config_file).read_text(encoding='utf8'))
+            self.assertEqual(c['count'], 1)
 
     def test_partial_restore_names_the_folder_that_kept_local_files(self):
         module = importlib.import_module('src.gui.SourceAboutTab')

@@ -39,7 +39,7 @@ QUICK_TASKS = {
     DAILY_MODE: ('DailyTask', 'Daily', 'calendar'),
     FARM_MODE: ('FarmEchoTask', 'Farm 4C Echo', 'scan'),
     MODE_TOWER: ('TowerTask', 'Auto Tower', 'layers'),
-    MODE_MATRIX: ('MatrixTask', 'Matrix', 'grid'),
+    MODE_MATRIX: ('MatrixTask', '终焉矩阵', 'grid'),
     MODE_WASTES: ('WastesTask', 'Whimpering Wastes', 'pulse'),
 }
 COMBAT_OPTIONS = (
@@ -120,6 +120,7 @@ class _TaskRow(QWidget):
         paused = task is not None and task.enabled and task.paused
         status = task_status(task, executor) if task is not None and executor is not None else None
         text, tone, tip = status or (tr('Ready'), 'neutral', '')
+        self.status.setVisible(task is not None and executor is not None)
         self.status.setText(text)
         self.status.set_tone(tone)
         self.status.setToolTip(tip)
@@ -204,19 +205,23 @@ class HomeTab(CustomTab):
         self.ocr_status = Label('', 'caption')
         header.addWidget(self.ocr_status)
         self.addLayout(header)
-        self.add_widget(self._combat_card())
+        self.combat_card = self._combat_card()
+        self.add_widget(self.combat_card)
         self.add_widget(self._party_card())
 
         card = Card()
         rows = QVBoxLayout(card)
         rows.setContentsMargins(0, 0, 0, 0)
         rows.setSpacing(0)
+        self.quick_card = card
+        self.dividers = {}
         self.task_rows = {}
         self.farm_target = Button(self.tr('Farm target'), 'chevron-down', variant='subtle', size='small')
         self.farm_target.clicked.connect(self._farm_menu)
         for mode, (task_name, label, glyph) in QUICK_TASKS.items():
             if self.task_rows:
-                rows.addWidget(_divider())
+                self.dividers[mode] = _divider()
+                rows.addWidget(self.dividers[mode])
             row = _TaskRow(self.tr(label), glyph, partial(self._toggle_task, task_name),
                            partial(self._open_task_settings, mode), self.tr, self.farm_target if mode == FARM_MODE else None)
             self.task_rows[mode] = row
@@ -339,6 +344,10 @@ class HomeTab(CustomTab):
             self._last_runs_cache = (mtime, load_last_runs())
         return self._last_runs_cache[1]
 
+    def refresh_after_restore(self, paths):
+        self._endgame_settings_cache = self._last_runs_cache = (None, None)
+        self.refresh()
+
     def refresh(self):
         window = getattr(og, 'main_window', None)
         executor = self.executor or getattr(og, 'executor', None)
@@ -347,8 +356,17 @@ class HomeTab(CustomTab):
         self._show_party(party_snapshot(current) or party_snapshot(auto) or party_snapshot(self._task('FarmEchoTask')))
         self._show_ocr_status()
         self._show_combat(auto, current)
+        ready = bool(getattr(executor, 'onetime_tasks', None) or getattr(executor, 'trigger_tasks', None))
+        self.combat_card.setVisible(auto is not None or not ready)
+        self.combat_status.setVisible(auto is not None)
+        visible = False
         for mode, row in self.task_rows.items():
             task = self._task(QUICK_TASKS[mode][0])
+            show = task is not None or not ready
+            row.setVisible(show)
+            if mode in self.dividers:
+                self.dividers[mode].setVisible(show and visible)
+            visible |= show
             if task is None:
                 details = ''
             elif mode == DAILY_MODE:
@@ -358,6 +376,7 @@ class HomeTab(CustomTab):
             else:
                 details = self._endgame_details(mode, task)
             row.update_task(task, executor, window, details)
+        self.quick_card.setVisible(visible)
         self.farm_target.setEnabled(self._task('FarmEchoTask') is not None)
 
     def _show_party(self, members):
@@ -368,7 +387,10 @@ class HomeTab(CustomTab):
         complete = len(team) == len(set(team)) == 3 and registered.issuperset(team)
         self._party = team if complete else None
         self.workshop.setText(self.tr('Party workshop') if complete else self.tr('Team Workshop'))
-        self.party_icon.setVisible(not complete)
+        self.party_icon.setVisible(bool(members) and not complete)
+        self.party_label.setVisible(bool(members))
+        if not complete:
+            self.portraits.clear()
         self.portraits.setVisible(complete)
         if complete:
             ratio = self.devicePixelRatioF()
@@ -443,7 +465,7 @@ class HomeTab(CustomTab):
         if (stamina := info.get('current_stamina')) is not None:
             details.append(f"{self.tr('Stamina')}: {stamina}")
         for key in ('Daily Activity', 'Task Progress'):
-            if info.get(key):
+            if info.get(key) not in (None, ''):
                 details.append(f'{self.tr(key)}: {info[key]}')
         return '  ·  '.join(details)
 
@@ -456,7 +478,8 @@ class HomeTab(CustomTab):
             _, name_key, position_key = teleport
             option = task.config.get(name_key)
             if option == LIST_POSITION:
-                configs.append(f"#{task.config.get(position_key)}")
+                if task.config.get(position_key) is not None:
+                    configs.append(f"#{task.config[position_key]}")
             elif option:
                 configs.append(name_from_option(option))
         if boss and boss != 'Other':

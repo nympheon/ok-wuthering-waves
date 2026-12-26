@@ -154,7 +154,8 @@ class AccountTaskCard(Card):
             if reference == self.reference:
                 selected_index = self.task_combo.count() - 1
         if self.reference is not None and selected_index == 0:
-            self.task_combo.setPlaceholderText(f"任务不可用：{self.reference['class']}，请重新选择")
+            self.task_combo.setPlaceholderText('请重新选择任务')
+            self.task_combo.setToolTip(self.reference['class'])
             selected_index = -1
         self.task_combo.setCurrentIndex(selected_index)
         row = SettingRow('执行任务', '选择一次性任务；“无”仅测试切号。', control_width=320)
@@ -219,16 +220,17 @@ class AccountTaskCard(Card):
         try:
             stamp = datetime.fromisoformat(stamp).astimezone().strftime('%Y-%m-%d %H:%M:%S')
         except (TypeError, ValueError):
-            stamp = '时间未知'
+            stamp = ''
         symbol = '✓' if status == 'success' else '✗'
         label = {'success': '成功', 'failed': '失败', 'cancelled': '已停止'}.get(status, '未知')
-        self.result_label.setText(f'{symbol} {stamp}')
-        self.result_label.setToolTip(f'上次运行：{label}\n结束时间：{stamp}\n{result.get("message", "")}')
+        self.result_label.setText(f'{symbol} {stamp or label}')
+        self.result_label.setToolTip('\n'.join(filter(None, (label, stamp, result.get('message')))))
 
     def task_changed(self, index):
         # Retain unsaved edits when switching away and back within this card.
         # Qt's QVariant conversion can change dictionary insertion order.
         self.drafts[self.reference_key()] = deepcopy(dict(self.values))
+        self.task_combo.setToolTip('')
         self.reference = self.task_combo.itemData(index)
         self.values = self.drafts.get(self.reference_key(), {})
         self.render_config()
@@ -239,7 +241,7 @@ class AccountTaskCard(Card):
 
     def update_header(self, *_):
         self.title_label.setText(display_account(self.account_edit.text()) or '新账号')
-        self.description_label.setText(self.task_combo.currentText() or '任务不可用，请重新选择')
+        self.description_label.setText(self.task_combo.currentText() or '请重新选择任务')
 
     def snapshot(self):
         return {'account_key': self.account_edit.text(), 'task': deepcopy(self.reference),

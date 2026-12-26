@@ -217,22 +217,16 @@ class TestGameLauncher(unittest.TestCase):
                     alert.assert_called_once_with(game_launcher.GAME_ASSETS_QUALITY_ERROR, tray=True)
         global_config.get_config.assert_not_called()
 
-    def test_fallback_alert_is_translated_in_all_catalogs(self):
+    def test_fallback_alert_uses_simplified_chinese(self):
         i18n_folder = Path(__file__).resolve().parents[1] / 'i18n'
-        catalogs = list(i18n_folder.glob('*/LC_MESSAGES/ok.po'))
-        self.assertTrue(catalogs)
-        for catalog in catalogs:
-            locale = catalog.parents[1].name
-            with self.subTest(locale=locale):
-                translation = gettext.translation('ok', localedir=str(i18n_folder), languages=[locale])
-                message = translation.gettext(game_launcher.GAME_ASSETS_QUALITY_ERROR)
-                if not locale.startswith('en'):
-                    self.assertNotEqual(game_launcher.GAME_ASSETS_QUALITY_ERROR, message)
-                app = SimpleNamespace(tr=translation.gettext)
-                with patch.object(game_launcher, 'og', SimpleNamespace(app=app)), \
-                        patch.object(game_launcher, 'alert_error') as alert:
-                    self.assertEqual('-krqlv=hd', game_launcher.get_game_launch_arguments())
-                alert.assert_called_once_with(message, tray=True)
+        translation = gettext.translation('ok', localedir=i18n_folder, languages=['zh_CN'])
+        message = translation.gettext(game_launcher.GAME_ASSETS_QUALITY_ERROR)
+        self.assertNotEqual(game_launcher.GAME_ASSETS_QUALITY_ERROR, message)
+        app = SimpleNamespace(tr=translation.gettext)
+        with patch.object(game_launcher, 'og', SimpleNamespace(app=app)), \
+                patch.object(game_launcher, 'alert_error') as alert:
+            self.assertEqual('-krqlv=hd', game_launcher.get_game_launch_arguments())
+        alert.assert_called_once_with(message, tray=True)
 
 
 if __name__ == '__main__':

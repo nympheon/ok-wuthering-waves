@@ -170,6 +170,39 @@ class EndgameTabTest(unittest.TestCase):
         self.assertEqual((strip.width(), strip.height()), (width * 2, page.TEAM_HEAD_SIZE * 2))
         self.assertIsNot(page.head_pixmap('Rover', 32, 2.0, Elements.WIND), page.head_pixmap('Rover', 32, 2.0))
 
+    def test_missing_downloadable_and_local_codes_show_different_actions(self):
+        import src.coco.gui.EndgameTab as page
+        tab = self.make_tab()
+        entry = workshop(('Hsin', 'Lily', 'Suoming'), '心锁莉')
+        tab._has_workshop_cache = True
+        with mock.patch.object(page, 'code_status', side_effect=[
+                page.CODE_MISSING, page.CODE_DOWNLOAD, page.CODE_LIVE]):
+            tab._show_code_availability([entry])
+            self.assertTrue(tab.download_button.isHidden())
+            self.assertIn('缺少队伍代码', tab.catalog_label.text())
+            self.assertFalse(tab.refresh_button.isHidden())
+            tab._show_code_availability([entry])
+            self.assertFalse(tab.download_button.isHidden())
+            self.assertIn('1', tab.download_button.text())
+            self.assertTrue(tab.catalog_label.isHidden())
+            tab._show_code_availability([entry])
+            self.assertTrue(tab.download_button.isHidden())
+            self.assertEqual(tab.download_button.text(), '')
+
+    def test_restored_options_replace_pending_roster_and_resync_mode(self):
+        tab = self.make_tab()
+        tab.tiles['Hsin'].button.setChecked(True)
+        self.assertTrue(tab.save_timer.isActive())
+        options = Config('EndgameTab', tab.options.default)
+        options['mode'] = MODE_MATRIX
+        options['matrix_stable'] = True
+        with mock.patch.object(tab, '_load_catalog'):
+            tab.refresh_after_restore({Path(options.config_file).resolve(), Path('endgame_roster.json')})
+        self.assertFalse(tab.save_timer.isActive())
+        self.assertEqual(tab._current_mode(), MODE_MATRIX)
+        self.assertTrue(tab.stable_check.isChecked())
+        self.assertFalse(tab.tiles['Hsin'].button.isChecked())
+
     def test_roster_card(self):
         from PySide6.QtWidgets import QAbstractButton
         tab = self.make_tab()
@@ -218,9 +251,9 @@ class EndgameTabTest(unittest.TestCase):
         tab.mode_tabs.set_current(MODE_WASTES)  # 海墟下半也用轴: 工坊那几个按钮都在; 开打卡片换成自动海墟
         for widget in (tab.tower_card, tab.matrix_card):
             self.assertTrue(widget.isHidden())
-        for widget in (tab.wastes_card, tab.wastes_box, tab.advanced_check, tab.generic_check, tab.refresh_button,
-                       tab.download_button):
+        for widget in (tab.wastes_card, tab.wastes_box, tab.advanced_check, tab.generic_check, tab.refresh_button):
             self.assertFalse(widget.isHidden())
+        self.assertTrue(tab.download_button.isHidden())
         self.assertTrue(tab.tiles['Yangyang'].button.isChecked())
         tab.mode_tabs.set_current(MODE_TOWER)
         self.assertTrue(tab.tiles['Hsin'].button.isChecked())

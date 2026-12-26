@@ -1,6 +1,5 @@
 import os
 import json
-import tempfile
 import threading
 import time
 import unittest
@@ -23,6 +22,7 @@ from ok.ui.qt.kit.dialogs import Dialog
 from ok.ui.qt.kit.inputs import ComboBox
 from ok.ui.qt.kit.theme import theme
 
+from tests.helpers.team_temp import TeamTempDirectory
 from ok.util.config import Config
 from src.char.Chixia import Chixia
 from src.char.Aemeath import Aemeath
@@ -59,7 +59,7 @@ class TestCharacterCodeTab(unittest.TestCase):
 
     def setUp(self):
         self.old_config_folder = Config.config_folder
-        self.temp_dir = tempfile.TemporaryDirectory()
+        self.temp_dir = TeamTempDirectory()
         Config.config_folder = self.temp_dir.name
         clear_team_char_cache()
 

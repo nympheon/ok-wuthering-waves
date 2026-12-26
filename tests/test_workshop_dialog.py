@@ -1,9 +1,9 @@
 """Exercise the workshop with synthetic catalogues and an isolated local archive."""
 import os
-import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -11,6 +11,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication
+from tests.helpers.team_temp import TeamTempDirectory
 from ok.util.config import Config
 from shiboken6 import isValid
 
@@ -45,8 +46,9 @@ class WorkshopDialogTest(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        folder = self.enterContext(tempfile.TemporaryDirectory())
+        folder = self.enterContext(TeamTempDirectory())
         self.enterContext(patch.object(Config, 'config_folder', folder))
+        self.enterContext(patch('src.gui.workshop_dialog.cached_workshop_source', return_value=None))
         self.enterContext(patch('src.gui.CharacterCodeTab.show_info_bar'))
         self.enterContext(patch('src.char.Workshop.urlopen', side_effect=AssertionError('Unexpected network')))
         self.tab = CharacterCodeTab()
@@ -99,6 +101,65 @@ class WorkshopDialogTest(unittest.TestCase):
         self.assertEqual(dialog.filtered_codes, [package('wwlibrary', 2)])
         dialog.scene_filter_combo.setCurrentIndex(dialog.scene_filter_combo.findData('untagged'))
         self.assertEqual(dialog.filtered_codes, [package('wwlibrary', 0)])
+
+    def test_cached_download_is_available_while_other_source_is_still_loading(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def stale(request):
+            if request.source == 'coco':
+                return WorkshopResult(request, [package('coco', 2)], 'cached', 1735689600)
+
+        def online(request):
+            release.wait(3)
+            return WorkshopResult(request, [package(request.source, 2)], 'online')
+
+        self.enterContext(patch('src.gui.workshop_dialog.cached_workshop_source', side_effect=stale))
+        self.enterContext(patch('src.gui.CharacterCodeTab.fetch_workshop_source', side_effect=online))
+        dialog = WorkshopDialog(parent=self.tab, team=TEAM)
+        self.addCleanup(dialog.reject)
+        dialog.open()
+        self.wait(lambda: len(dialog.all_codes) == 1)
+        self.assertIn('Cached', dialog.source_status['coco'].text())
+        self.assertTrue(dialog.download_team_button.isEnabled())
+        self.assertTrue(dialog.save_only_button.isEnabled())
+        release.set()
+        self.wait(lambda: not dialog._pending)
+        self.assertEqual(dialog.selected_code()['package_id'], 'coco-2')
+        dialog.source_filter_combo.setCurrentIndex(2)
+        self.assertEqual(dialog.batch_codes(), (package('wwlibrary', 2),))
+        dialog.search_edit.setText('not present')
+        dialog._apply_filter()
+        self.assertTrue(dialog.save_only_button.isHidden())
+        self.assertTrue(dialog.activate_button.isHidden())
+        self.assertTrue(dialog.details.isHidden())
+
+    def test_stale_editor_can_save_a_separate_draft_or_reload(self):
+        create_custom_team(TEAM)
+        self.tab._refresh_team_list(TEAM)
+        name = self.tab.current_char_cls.__name__
+        live = get_custom_team_folder(TEAM) / f'{name}.py'
+        modified = live.read_text(encoding='utf8') + '\n# external edit\n'
+        draft = self.tab.editor.toPlainText() + '\n# unsaved\n'
+        self.tab.editor.setPlainText(draft)
+        live.write_text(modified, encoding='utf8')
+        path = Path(Config.config_folder) / 'saved-draft.py'
+        with patch('src.gui.CharacterCodeTab.resolve_editor_conflict', side_effect=['draft', 'reload']), \
+                patch('src.gui.CharacterCodeTab.QFileDialog.getSaveFileName', return_value=(str(path), '')):
+            self.assertFalse(self.tab._save_current())
+            self.assertEqual(path.read_text(encoding='utf8'), draft)
+            self.assertTrue(self.tab._has_unsaved_changes())
+            self.assertEqual(live.read_text(encoding='utf8'), modified)
+            self.assertFalse(self.tab._save_current())
+            self.assertFalse(self.tab._has_unsaved_changes())
+            self.assertEqual(self.tab.editor.toPlainText(), modified)
+
+    def test_member_diff_omits_unchanged_code(self):
+        from src.gui.team_code_details import code_differences
+        diff = code_differences({'A': 'old', 'B': 'keep'}, {'A': 'new', 'B': 'keep'})
+        self.assertIn('a/A.py', diff)
+        self.assertIn('-old\n+new', diff)
+        self.assertNotIn('B.py', diff)
 
     def test_narrow_details_escape_returns_to_selected_package(self):
         self.tab.resize(960, 680)

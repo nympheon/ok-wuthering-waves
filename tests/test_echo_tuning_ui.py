@@ -81,6 +81,47 @@ class TuningUITest(unittest.TestCase):
         self.addCleanup(detail.close)
         return detail
 
+    def test_resource_and_farm_status_clear_and_keep_zero_on_narrow_detail(self):
+        from src.task.FarmEchoTask import FarmEchoTask
+        detail = self.detail()
+        task = FarmEchoTask(self.executor, og.app)
+        task.load_config()
+        task._enabled = task.running = task._paused = True
+        task.resource_status = dict(step='体力奖励', target='第 1 次', reason='未确认到账', action='review',
+                                    sent=True, last=0, account='账号 2')
+        detail.show_task(task, False)
+        self.app.processEvents()
+        progress = detail.progress
+        self.assertTrue(progress.isVisible())
+        self.assertIs(detail.pages.currentWidget(), detail.empty_info)
+        self.assertIn('已暂停', progress.labels[0].text())
+        self.assertIn('0', progress.labels[2].text())
+        self.assertIn('只核对结果', progress.labels[3].text())
+        self.assertTrue(detail.run_button.isVisible() and detail.stop_button.isVisible())
+        self.assertLessEqual(progress.widget().width(), progress.viewport().width())
+        task.resource_status = dict(task.resource_status, can_resume=False, reason='未确认原账号，请停止并人工核对结果')
+        detail.refresh()
+        self.assertFalse(detail.run_button.isVisible())
+        self.assertTrue(detail.stop_button.isVisible())
+        self.assertEqual('', progress.labels[3].text())
+        task._paused = False
+        task.info['进度'] = 0
+        task.resource_status = None
+        task.farm_status = dict(phase='pickup', since=time.monotonic(), completed=4, total=12, echoes=0, uncertain=1)
+        detail.refresh()
+        self.assertIs(detail.pages.currentWidget(), detail.info_table)
+        self.assertIn('已吸收 0', progress.labels[2].text())
+        self.assertNotIn('每小时', progress.labels[2].text())
+        self.assertNotIn('账号', progress.labels[0].text())
+        detail._open_tab('settings')
+        self.assertFalse(progress.isVisible())
+        detail._open_tab('info')
+        task.info_clear()
+        detail.refresh()
+        self.assertFalse(progress.isVisible())
+        detail.show_task(self.task, False)
+        self.assertFalse(progress.isVisible())
+
     def test_actual_config_form_opens_without_exposing_dict_or_writing_on_cancel(self):
         detail = self.detail()
         self.assertEqual(detail.form.config_keys, ['强化目标'])
@@ -172,8 +213,7 @@ class TuningUITest(unittest.TestCase):
         self.assertEqual(len(worker_ids), 2)
         self.assertNotIn(threading.get_ident(), worker_ids)
 
-    def test_narrow_reflow_and_traditional_validation_keep_values(self):
-        og.app.locale = QLocale('zh_TW')
+    def test_narrow_reflow_keeps_values_and_validation_in_chinese(self):
         dialog = self.dialog()
         for w in (1200, 565, 960):
             self.window.resize(w, 680)
@@ -183,7 +223,7 @@ class TuningUITest(unittest.TestCase):
             self.assertTrue(dialog.panel.rect().contains(dialog.ok_button.geometry()))
         dialog.mode.button(1).click()
         dialog.stats['暴击'].button(1).click()
-        self.assertIn('暴擊', dialog.note.text())
+        self.assertIn('暴击', dialog.note.text())
 
     def test_task_status_is_observational_and_stops_animation_on_pause_or_hide(self):
         detail = self.detail()

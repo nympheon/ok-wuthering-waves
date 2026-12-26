@@ -1108,7 +1108,7 @@ msgid "🩺 Diagnosis"
 msgstr "🩺 诊断"
 
 msgid "⬆️ 批量强化声骸(游戏与回声语言必须为简体/繁体中文)"
-msgstr "⬆️ 批量强化声骸（游戏与回声语言必须为简体/繁体中文）"
+msgstr "⬆️ 批量强化声骸"
 
 msgid "🌀 Farm 4C Echo in Dungeon/World"
 msgstr "🌀 副本/大世界刷4C声骸"
@@ -1153,7 +1153,7 @@ msgid "点击B进入背包, 在过滤器中选择需要修改主属性的声骸,
 msgstr "点击B进入背包，在过滤器中选择需要修改主属性的声骸，并按等级从0开始排序后运行。"
 
 msgid "游戏与回声语言必须为简体/繁体中文,必须16:9分辨率,使用1600x900以上分辨率, 勾选需要的, 没勾的都会自动合成"
-msgstr "游戏与回声语言必须为简体/繁体中文，分辨率必须为16:9且不低于1600x900。勾选需要保留的声骸，未勾选的会自动合成。"
+msgstr "游戏语言需为简体或繁体中文，分辨率为 16:9 且不低于 1600×900。勾选需要保留的声骸，未勾选的会自动合成。"
 
 msgid "Author"
 msgstr "作者"
@@ -3318,7 +3318,7 @@ msgid "Endgame variant"
 msgstr "打本变体"
 
 msgid "Matrix"
-msgstr "终焉矩阵"
+msgstr "矩阵"
 
 msgid "Whimpering Wastes"
 msgstr "冥歌海墟"
@@ -3490,3 +3490,432 @@ msgstr "成品设置"
 
 msgid "设置必需词条、双暴要求和最低有效条数，启动任务时生效。"
 msgstr "设置必需词条、双暴要求和最低有效条数，启动任务时生效。"
+
+msgid "Switch delay · median of last 20"
+msgstr "切人耗时 · 最近 20 次中位数"
+
+msgid "Frame requests"
+msgstr "取帧请求"
+
+msgid "Frames returned"
+msgstr "成功取帧"
+
+msgid "Frame return → switch decision"
+msgstr "画面返回 → 切人判断"
+
+msgid "WGC readback timeouts"
+msgstr "WGC 读回超时"
+
+msgid "WGC slow readbacks"
+msgstr "WGC 慢读回"
+
+msgid "WGC last readback (bytes)"
+msgstr "WGC 最近读回（字节）"
+
+msgid "Confirmed handoffs"
+msgstr "已确认切人"
+
+msgid "First-press handoffs"
+msgstr "首按切人成功"
+
+msgid "First-press success (%)"
+msgstr "首按成功率（%）"
+
+msgid "Lock-on attempts"
+msgstr "尝试重锁"
+
+msgid "Lock-on recovered"
+msgstr "重锁成功"
+
+msgid "Liberation response not observed"
+msgstr "未观察到解放响应"
+
+msgid "Interrupted combat actions"
+msgstr "战斗动作中断"
+
+msgid "Counters"
+msgstr "次数统计"
+
+msgid "{count} switches"
+msgstr "切人 {count} 次"
+
+msgid "Combat checks"
+msgstr "战斗检查"
+
+msgid "Switch timeouts"
+msgstr "切人超时"
+
+msgid "Stop the current task before restoring settings."
+msgstr "请先停止当前任务，再恢复设置。"
+
+msgid "Code differences"
+msgstr "代码差异"
+
+msgid "Team files changed on disk."
+msgstr "队伍文件已在外部修改。"
+
+msgid "Reload from disk"
+msgstr "从磁盘重载"
+
+msgid "Save draft as…"
+msgstr "草稿另存为…"
+
+msgid "The draft was saved separately. The active team was not changed."
+msgstr "草稿已另存，当前队伍保持不变。"
+
+msgid "No code differences."
+msgstr "代码一致。"
+
+msgid "Refreshing…"
+msgstr "正在刷新…"
+
+msgid "Settings reloaded. Restart EchoDesk for other changes."
+msgstr "设置已重载，其余更改将在重启后生效。"
+
+msgid "Some settings could not be reloaded. Restart EchoDesk."
+msgstr "部分设置未能重载，请重启 EchoDesk。"
+
+msgid "Unconfirmed pickups"
+msgstr "未确认拾取"
+
+msgid "R{refine}"
+msgstr "{refine}精"
+
+msgid "Scene"
+msgstr "场景"
+
+msgid "All Scenes"
+msgstr "全部场景"
+
+msgid "Untagged"
+msgstr "未标注"
+
+msgid "Tower"
+msgstr "深塔"
+
+msgid "Wastes"
+msgstr "海墟"
+
+msgid "4C farming"
+msgstr "刷4C"
+
+msgid "General"
+msgstr "通用"
+
+msgid "Spectro Rover"
+msgstr "光主"
+
+msgid "Aero Rover"
+msgstr "风主"
+
+msgid "Havoc Rover"
+msgstr "暗主"
+
+msgid "Electro Rover"
+msgstr "雷主"
+
+msgid "Any weapon"
+msgstr "武器不限"
+
+msgid "Signature R{refine}"
+msgstr "专武{refine}精"
+
+msgid "{weapon} R{refine}"
+msgstr "{weapon} {refine}精"
+
+msgid "No requirement"
+msgstr "不要求"
+
+msgid "Scene: {value}"
+msgstr "场景：{value}"
+
+msgid "Sample: {value}"
+msgstr "样本：{value}"
+
+msgid "C{chain}R{refine} {name}"
+msgstr "{chain}{refine}{name}"
+
+msgid "Any order"
+msgstr "不限"
+
+msgid "Slot {slot} {name}"
+msgstr "{slot}号位{name}"
+
+msgid "Slots: {value}"
+msgstr "位置：{value}"
+
+msgid "Energy Regen: {value}"
+msgstr "共效：{value}"
+
+msgid "{name} {value}"
+msgstr "{name}{value}"
+
+msgid "Weapons: {value}"
+msgstr "武器：{value}"
+
+msgid "C{chain}"
+msgstr "{chain}链"
+
+msgid "ER {value}"
+msgstr "共效{value}"
+
+msgid "Team Setup"
+msgstr "队伍配置"
+
+msgid "Any slot order"
+msgstr "位置不限"
+
+msgid "Chain"
+msgstr "命座"
+
+msgid "Weapon"
+msgstr "武器"
+
+msgid "Rank"
+msgstr "精炼"
+
+msgid "Weapon name"
+msgstr "武器名"
+
+msgid "Signature"
+msgstr "专武"
+
+msgid "Any"
+msgstr "不限"
+
+msgid "Pick"
+msgstr "选择"
+
+msgid "Energy Regen"
+msgstr "共效"
+
+msgid "Notes"
+msgstr "说明"
+
+msgid "The first line shows in the workshop list"
+msgstr "第一行显示在工坊列表里"
+
+msgid "One line about this rotation\nTested: …\nReminder: …"
+msgstr "一句话介绍这条轴\n实测：…\n提醒：…"
+
+msgid "Preview"
+msgstr "预览"
+
+msgid "Workshop Preview"
+msgstr "工坊里显示的样子"
+
+msgid "Pick at least one scene"
+msgstr "至少选一个场景"
+
+msgid "Team details must list the 3 characters"
+msgstr "队伍配置要列出三个角色"
+
+msgid "Pick the Rover form"
+msgstr "选漂泊者的形态"
+
+msgid "Chain must be 0 to 6"
+msgstr "选命座"
+
+msgid "Pick a weapon"
+msgstr "选武器"
+
+msgid "Enter the weapon name"
+msgstr "填武器名"
+
+msgid "The weapon name is too long"
+msgstr "武器名太长了"
+
+msgid "Rank must be 1 to 5"
+msgstr "选精炼"
+
+msgid "Energy Regen must be a number"
+msgstr "共效填数字，不需要就选「不要求」"
+
+msgid "Write the notes"
+msgstr "写一下说明"
+
+msgid "The notes are too long"
+msgstr "说明太长了"
+
+msgid "Team details are missing"
+msgstr "队伍配置没填"
+
+msgid "{name}: {message}"
+msgstr "{name}：{message}"
+
+msgid "Search by team, character, author or description..."
+msgstr "搜索队伍、角色、作者或描述..."
+
+msgid "All Characters"
+msgstr "全部角色"
+
+msgid "Character:"
+msgstr "角色:"
+
+msgid "{count} configurations"
+msgstr "{count} 个配置"
+
+msgid "No shared code matches the search criteria."
+msgstr "未找到符合搜索条件的配置。"
+
+msgid "Configuration Details"
+msgstr "配置详情"
+
+msgid "Action"
+msgstr "操作"
+
+msgid "Switch to Built In Code"
+msgstr "切换为内置代码"
+
+msgid "Switch to Imported Code"
+msgstr "切换为导入代码"
+
+msgid "Switch Character Code"
+msgstr "切换角色代码"
+
+msgid "Switch the whole team to built in code?"
+msgstr "将整个队伍切换为内置代码？"
+
+msgid "Switch the whole team to imported code?"
+msgstr "将整个队伍切换为导入代码？"
+
+msgid "Switch"
+msgstr "切换"
+
+msgid "Switched to {target}."
+msgstr "已切换为{target}。"
+
+msgid "Switched to {target} and reloaded for the matching team."
+msgstr "已切换为{target}，并已为匹配的队伍重新加载。"
+
+msgid "built in code"
+msgstr "内置代码"
+
+msgid "imported code"
+msgstr "导入代码"
+
+msgid "Save and Switch"
+msgstr "保存并切换"
+
+msgid "Discard and Switch"
+msgstr "不保存并切换"
+
+msgid "Save the current character code changes before switching?"
+msgstr "切换前是否保存当前角色代码的更改？"
+
+msgid "Switch All to Built In Code"
+msgstr "切换全部队伍角色为内置代码"
+
+msgid "Switch All to Imported Code"
+msgstr "切换全部队伍角色为导入代码"
+
+msgid "Switch All Team Code"
+msgstr "切换所有队伍代码"
+
+msgid "Switch all teams to built in code?"
+msgstr "将所有队伍切换为内置代码？"
+
+msgid "Switch all teams to imported code?"
+msgstr "将所有队伍切换为导入代码？"
+
+msgid "No team has imported code to switch."
+msgstr "没有已导入代码的队伍可切换。"
+
+msgid "Switched {count} teams to {target}."
+msgstr "已将 {count} 个队伍切换为{target}。"
+
+msgid "Skipped {count} teams that never imported code."
+msgstr "已跳过 {count} 个未导入代码的队伍。"
+
+msgid "Failed {count} teams."
+msgstr "{count} 个队伍切换失败。"
+
+msgid "Switch every team between imported and built in code"
+msgstr "在所有队伍的导入代码与内置代码之间一键切换"
+
+msgid "Imported code is in effect"
+msgstr "生效代码：导入代码"
+
+msgid "Custom code is in effect without an imported copy"
+msgstr "正在使用自定义代码，尚无导入副本"
+
+msgid "Edited code is in effect in built-in mode"
+msgstr "正在使用内置模式下手动修改的代码"
+
+msgid "Built in code is in effect"
+msgstr "生效代码：内置代码"
+
+msgid "Never imported code, skipped by Switch All"
+msgstr "未导入过代码，切换全部时会跳过"
+
+msgid "The whole team's current code is now its imported code."
+msgstr "整个队伍的当前代码已成为导入代码。"
+
+msgid "Replace Imported Code"
+msgstr "替换导入代码"
+
+msgid "This team runs built in code. Saving makes the whole team's current code its imported code and replaces the imported code of: {names}"
+msgstr "该队伍当前使用内置代码。保存后，整个队伍的当前代码将成为导入代码，并替换以下角色的导入代码：{names}"
+
+msgid "The current code of {names} is neither the built in nor the imported code of this team and is lost when switching."
+msgstr "{names} 的当前代码既不是该队伍的内置代码，也不是导入代码，切换后将丢失。"
+
+msgid "Keep as Imported Code and Switch"
+msgstr "保存为导入代码并切换"
+
+msgid "Skipped {count} teams whose current code is not kept as imported code, switch them one by one."
+msgstr "已跳过 {count} 个当前代码未保存为导入代码的队伍，请逐个切换。"
+
+msgid "Partially Completed"
+msgstr "部分完成"
+
+msgid "Team versions"
+msgstr "队伍存档"
+
+msgid "Active: {version}"
+msgstr "生效中 · {version}"
+
+msgid "Download Team"
+msgstr "下载同队"
+
+msgid "Only selected team ({count})"
+msgstr "只看当前队伍（{count}）"
+
+msgid "Delete Saved Versions"
+msgstr "删除存档"
+
+msgid "Delete Selected"
+msgstr "删除勾选项"
+
+msgid "Select the saved versions to delete permanently."
+msgstr "请选择要永久删除的存档。"
+
+msgid "Current code"
+msgstr "当前代码"
+
+msgid "Loading Workshop…"
+msgstr "正在连接工坊…"
+
+msgid "Downloading…"
+msgstr "正在下载…"
+
+msgid "The workshop has no code for this team."
+msgstr "工坊暂无这支队伍的代码。"
+
+msgid "Added {added} versions. {existing} already saved."
+msgstr "已新增 {added} 份存档，已有 {existing} 份。"
+
+msgid "{count} downloads failed: {names}"
+msgstr "{count} 份下载失败：{names}"
+
+msgid "{count} versions deleted."
+msgstr "已删除 {count} 份存档。"
+
+msgid "Activated {version}. The previous version was saved."
+msgstr "已切换至「{version}」，原版本已存档。"
+
+msgid "The previous version was saved."
+msgstr "原版本已存档。"
+
+msgid "Saved versions will be available when you add this team again."
+msgstr "重新添加此队伍后，可以使用已保存的存档。"
