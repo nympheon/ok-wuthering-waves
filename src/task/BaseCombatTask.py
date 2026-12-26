@@ -13,18 +13,19 @@ from src import text_white_color
 from src.char import BaseChar
 from src.char.BaseChar import SwitchPriority, dot_color  # noqa
 from src.char.CharFactory import DOUBT_SCORE, apply_team_char_classes, char_names, get_char_by_pos, has_team_snapshots
-from src.coco.characters.base import switch_priority as coco_switch_priority
 from src.coco.combat_timing import (check_rotation, combat_sleep, forget_held_input, release_paused_input,
                                     remember_held_input, set_direct_mouse_release)
 from src.coco.concerto import con_colors, con_hud_visible, measure_con_arc
-from src.coco.recorder.timing import note_reuse, timed_task_method, timing_for
+from src.coco.recorder.timing import note_count, note_reuse, timed_task_method, timing_for
+from src.coco.team_refresh import resolve_roster
 from src.combat.CombatCheck import CombatCheck
+from src.combat.cooldown import CooldownReadings, cd_regex, convert_cd  # noqa: F401
 from src.combat.frame_vote import can_sample_next_frame
+from src.combat.switching import SwitchEvidence, SwitchSelection, MAX_SUPPORT_CHAIN_WITHOUT_INTRO  # noqa: F401
 from src.scene.WWScene import WWScene
-from src.task.BaseWWTask import isolate_white_text_to_black, isolate_dim_text_to_black, binarize_for_matching
+from src.task.BaseWWTask import binarize_for_matching
 
 logger = Logger.get_logger(__name__)
-cd_regex = re.compile(r'\d{1,2}\.\d')
 
 # 深塔、矩阵、海墟打着打着没锁到怪: 隔这么久点一下中键
 RELOCK_INTERVAL = 0.5
@@ -67,7 +68,7 @@ mismatched_names = {
 }
 
 
-class BaseCombatTask(CombatCheck):
+class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
     owns_switch_healer_config = False
     """基础战斗任务类，封装了游戏"鸣潮"中角色自动化操作的通用逻辑。"""
     CD_OCR_REFERENCE_ASPECT_RATIO = 16 / 9
@@ -106,6 +107,7 @@ class BaseCombatTask(CombatCheck):
         self.reset_to_false(reason)
         self.chars = [None, None, None]
         self.freeze_durations = []
+        self._short_party_at = None
 
     def add_freeze_duration(self, start, duration=-1.0, freeze_time=0.1):
         """添加冻结持续时间。用于精确计算技能冷却等。
@@ -200,27 +202,9 @@ class BaseCombatTask(CombatCheck):
             for name in ('resonance', 'echo', 'liberation'):
                 prev_remaining[name] = max(0.0, (cds.get(name) or 0) - elapsed)
         read_at = time.time()
-        new_cds = {'resonance': 0, 'liberation': 0, 'echo': 0}
         cd_x = self._cd_ocr_relative_x
         texts = self._cd_ocr_text(cd_x(0.82), 0.86, cd_x(0.97), 0.93)
-        if texts:
-            slots = {name: self.get_box_by_name(f'box_{name}') for name in ('resonance', 'echo', 'liberation')}
-            ambiguous = set()
-            resolved = set()
-            for text in texts:
-                overlaps = [name for name, box in slots.items()
-                            if text.x < box.x + box.width and text.x + text.width > box.x]
-                if len(overlaps) == 1:
-                    name = overlaps[0]
-                    new_cds[name] = convert_cd(text)
-                    resolved.add(name)
-                elif len(overlaps) > 1:
-                    ambiguous.update(overlaps)
-            # Liberation flashes can merge all three skills into one OCR box.
-            # Read only the affected slots which lack their own number.
-            for name in slots:
-                if name in ambiguous and name not in resolved:
-                    new_cds[name] = self.read_skill_cd(name)
+        new_cds = self._resolve_cooldowns(texts, prev_remaining)
         dropped = [
             name for name in ('resonance', 'echo', 'liberation')
             if prev_remaining.get(name, 0) > self.CD_DROP_CONFIRM_THRESHOLD and new_cds[name] <= 0.2
@@ -242,48 +226,6 @@ class BaseCombatTask(CombatCheck):
             timing.measure('cd_refresh', time.monotonic() - started)
         if logger.logger.isEnabledFor(logging.DEBUG):
             self.log_debug(f'技能冷却信息已刷新：{cds}，距记录时间 {time.time() - cds["time"]} 秒')
-
-    def read_skill_cd(self, name):
-        box = self.get_box_by_name(f'box_{name}')
-        processor = isolate_dim_text_to_black if getattr(self, '_cd_dim_text', False) else isolate_white_text_to_black
-        texts = self.ocr(box=box, frame=self.frame, frame_processor=processor, match=cd_regex)
-        return max((convert_cd(text) for text in texts), default=0.0)
-
-    def _cd_ocr_text(self, x1, y1, x2, y2):
-        """读取 CD 数字: 先按近白阈值, 一个数字都没有时再按暗态阈值补读。
-
-        技能图标冷却时会被整体压暗, CD 数字从纯白降到约 137 灰度(半透明白);
-        近白阈值(240)会把它们和背景一起抹掉, 于是 CD 读成 0、技能被误判为可用
-        而空按。命中暗态后记住状态, 稳态下每帧仍然只做一次 OCR。
-        """
-        dim = getattr(self, '_cd_dim_text', False)
-        if dim:
-            texts = self.ocr(x1, y1, x2, y2,
-                             frame_processor=isolate_dim_text_to_black, match=cd_regex)
-            if texts:
-                return texts
-            self._cd_dim_text = False
-            return self.ocr(x1, y1, x2, y2,
-                            frame_processor=isolate_white_text_to_black, match=cd_regex)
-        texts = self.ocr(x1, y1, x2, y2,
-                         frame_processor=isolate_white_text_to_black, match=cd_regex)
-        if texts:
-            return texts
-        dim_texts = self.ocr(x1, y1, x2, y2,
-                             frame_processor=isolate_dim_text_to_black, match=cd_regex)
-        if dim_texts:
-            self._cd_dim_text = True
-        return dim_texts
-
-    def _cd_ocr_relative_x(self, x):
-        """Translate a 16:9 HUD x-coordinate to the current screen width.
-
-        The skill row keeps its size relative to screen height, so ultrawide
-        displays add horizontal space outside the 16:9 HUD layout.
-        """
-        screen_width = self.width_of_screen(1)
-        reference_width = min(screen_width, self.height_of_screen(1) * self.CD_OCR_REFERENCE_ASPECT_RATIO)
-        return 1 - (1 - x) * reference_width / screen_width
 
     def get_cd(self, box_name, char_index=None):
         self.refresh_cd()
@@ -432,6 +374,8 @@ class BaseCombatTask(CombatCheck):
         # Ordinary loss of the target clears _in_combat before reaching here.
         # A failed switch or stalled action forces the reset itself.
         exception_type = CombatInterrupted if self._in_combat else NotInCombatException
+        if self._in_combat:
+            note_count(self, 'interrupted')
         logger.info(message)
         if self.wait_feature('revive_confirm_hcenter_vcenter', threshold=0.8, time_out=2):
             self.log_info(self.tr('raise_not_in_combat char dead'))
@@ -758,208 +702,20 @@ class BaseCombatTask(CombatCheck):
                         duration += step
 
                 if self.send_key_and_wait_f(direction, False, time_out=duration, running=True,
-                                            target_text=self.absorb_echo_text()):
-                    if self.pick_f():
+                                            target_text=self.absorb_echo_text(), check_combat=True):
+                    if self._in_combat:
+                        return False
+                    if self.pick_echo():
                         return True
+                    if getattr(self, '_pickup_interrupted', False) or getattr(self, '_pickup_pending', False):
+                        return False
                 total_index += 1
-
-    def _oldest_switch_target(self, chars):
-        chars = [char for char in chars if char is not None]
-        if not chars:
-            return None
-        return min(chars, key=lambda char: (char.last_switch_in_time, char.index))
-
-    def _unbuffed_support_target(self, candidates, allow_healer=True):
-        role_order = ('is_healer', 'is_sub_dps') if allow_healer else ('is_sub_dps',)
-        for role in role_order:
-            target = self._oldest_switch_target([
-                char for char in candidates
-                if getattr(char, role) and char.buff_time > 0 and not char.has_buff()
-            ])
-            if target:
-                return target
-        return None
-
-    def _switch_rule_3_target(self, candidates, allow_healer=True):
-        unbuffed_support = self._unbuffed_support_target(candidates, allow_healer)
-        if unbuffed_support:
-            return unbuffed_support
-
-        main_dps = [char for char in candidates if char.is_main_dps]
-        if main_dps:
-            return self._oldest_switch_target(main_dps)
-
-        return self._oldest_switch_target(candidates)
-
-    def _target_has_switch_cd(self, char):
-        return char.time_elapsed_accounting_for_freeze(char.last_switch_time) <= 1
-
-    def _log_switch_candidate(self, char, priority):
-        # Team code can override these reads. Only the formatting is optional.
-        buff_active = char.has_buff()
-        buff_remaining = self._buff_remaining(char) if buff_active else 0
-        switch_cd = char.last_switch_time >= 0 and self._target_has_switch_cd(char)
-        char_type = char.char_type
-        buff_time = char.buff_time
-        if not logger.logger.isEnabledFor(logging.DEBUG):
-            return
-        logger.debug(
-            f'切换候选角色 {char}，槽位 {char.index}，定位 {char_type}，'
-            f'优先级 {priority}，增益生效 {buff_active}，剩余 {buff_remaining:.2f} 秒，'
-            f'增益时长 {buff_time} 秒，上次获得增益的时间 {char.last_buff_time:.3f}，'
-            f'处于切换冷却 {switch_cd}，上次切换时间 {char.last_switch_time:.3f}')
-
-    def _log_switch_choice(self, current_char, target, has_intro, reason):
-        logger.info(
-            f'切换选择结果，当前角色 {current_char}（{current_char.char_type}），'
-            f'目标角色 {target}（{target.char_type}），触发变奏技能 {has_intro}，原因 {reason}')
-        return target
-
-    def _buff_remaining(self, char):
-        if char.buff_time <= 0 or not char.has_buff():
-            return 0
-        return max(0, char.buff_time - char.time_elapsed_accounting_for_freeze(char.last_buff_time))
-
-    def _lowest_buff_remaining_target(self, candidates):
-        buffers = [char for char in candidates if not char.is_main_dps and char.buff_time > 0]
-        if not buffers:
-            return None
-        return min(buffers, key=lambda char: (self._buff_remaining(char), char.last_switch_in_time, char.index))
-
-    def _unbuffed_non_main_target(self, current_char, candidates):
-        if current_char.is_main_dps or current_char.buff_time <= 0:
-            return None
-        unbuffed_non_main = [
-            char for char in candidates
-            if not char.is_main_dps and char.buff_time > 0
-               and not char.has_buff()
-        ]
-        return self._oldest_switch_target(unbuffed_non_main)
-
-    def _choose_intro_switch_target(self, candidates):
-        unbuffed_support = self._unbuffed_support_target(candidates)
-        if unbuffed_support:
-            return unbuffed_support
-
-        role_order = ('is_main_dps', 'is_sub_dps', 'is_healer')
-        for char_type in role_order:
-            target = self._oldest_switch_target([char for char in candidates if getattr(char, char_type)])
-            if target:
-                return target
-        return None
-
-    def _choose_switch_target_by_buff_time(self, current_char, candidates):
-        if not candidates:
-            return current_char
-
-        if current_char.is_main_dps:
-            lowest_buff_remaining = self._lowest_buff_remaining_target(candidates)
-            if lowest_buff_remaining:
-                return lowest_buff_remaining
-
-        if self._support_chain_limit_reached(current_char):
-            main_dps = [char for char in candidates if char.is_main_dps]
-            if main_dps:
-                return self._oldest_switch_target(main_dps)
-
-        unbuffed_non_main = self._unbuffed_non_main_target(current_char, candidates)
-        if unbuffed_non_main:
-            return unbuffed_non_main
-
-        if current_char.is_sub_dps or current_char.is_healer:
-            main_dps = [char for char in candidates if char.is_main_dps]
-            if main_dps:
-                return self._oldest_switch_target(main_dps)
-
-        return self._switch_rule_3_target(candidates)
-
-    def _support_chain_limit_reached(self, current_char):
-        """True when a support was itself reached by a support-to-support switch without intro.
-
-        Supports only count as buffed after leaving with full concerto. When they keep
-        leaving early, unbuffed supports would hand the field to each other and the
-        main DPS never gets a turn, so allow one such hand-off and then return.
-        """
-        return (not current_char.is_main_dps
-                and getattr(self, 'support_chain_without_intro', 0) >= MAX_SUPPORT_CHAIN_WITHOUT_INTRO)
-
-    def _record_switch_chain(self, current_char, switch_to, has_intro):
-        if has_intro or current_char.is_main_dps or switch_to.is_main_dps:
-            self.support_chain_without_intro = 0
-        else:
-            self.support_chain_without_intro = getattr(self, 'support_chain_without_intro', 0) + 1
-
-    def switchable(self, char):
-        return True
-
-    def _choose_switch_target(self, current_char, has_intro, target_low_con=False):
-        candidates = [
-            char for char in self.chars
-            if char is not None and char != current_char and self.switchable(char)
-        ]
-        if not candidates:
-            return current_char
-
-        prioritized_candidates = []
-        locked_healers = []
-        for char in candidates:
-            switch_priority = char.get_switch_priority(current_char=current_char, has_intro=has_intro,
-                                                       target_low_con=target_low_con)
-            switch_priority = coco_switch_priority(char, switch_priority, current_char)
-            if char.healer_full_con_switch_locked():
-                if switch_priority > SwitchPriority.NO:
-                    locked_healers.append(char)
-                switch_priority = SwitchPriority.NO
-            self._log_switch_candidate(char, switch_priority)
-            if switch_priority > SwitchPriority.NO:
-                prioritized_candidates.append((switch_priority, char))
-
-        if not prioritized_candidates:
-            if locked_healers and (not current_char.is_healer or has_intro):
-                target = min(locked_healers, key=lambda char: (
-                    char.HEALER_FULL_CON_SWITCH_LOCKOUT
-                    - char.time_elapsed_accounting_for_freeze(char.last_full_con_switch_time),
-                    char.last_switch_in_time, char.index))
-                return self._log_switch_choice(current_char, target, has_intro, '优先选择即将解除切换锁定的治疗角色')
-            return self._log_switch_choice(
-                current_char, current_char, has_intro, '没有可切换的队友')
-
-        highest_priority = max(priority for priority, _ in prioritized_candidates)
-        candidates = [char for priority, char in prioritized_candidates if priority == highest_priority]
-
-        if has_intro:
-            if highest_priority >= SwitchPriority.MUST:
-                target = self._oldest_switch_target(candidates) or current_char
-                return self._log_switch_choice(
-                    current_char, target, has_intro, f'候选角色的最高优先级为 {highest_priority}')
-            target = self._choose_intro_switch_target(candidates) or current_char
-            if target != current_char and not target.is_main_dps and not target.has_buff():
-                reason = '优先让增益已失效的辅助角色触发变奏技能'
-            else:
-                reason = '变奏技能就绪，按主输出、副输出、治疗角色的顺序选择'
-            return self._log_switch_choice(current_char, target, has_intro, reason)
-
-        candidates_without_switch_cd = [char for char in candidates if not self._target_has_switch_cd(char)]
-        if candidates_without_switch_cd:
-            candidates = candidates_without_switch_cd
-
-        chain_limited = self._support_chain_limit_reached(current_char)
-        target = self._choose_switch_target_by_buff_time(current_char, candidates)
-        if chain_limited and target.is_main_dps:
-            reason = '无变奏辅助交接已达上限，切回主输出角色'
-        elif target != current_char and not target.is_main_dps and not target.has_buff():
-            reason = '优先选择增益已失效的辅助角色'
-        elif current_char.is_main_dps and not target.is_main_dps:
-            reason = '选择增益剩余时间最短的辅助角色'
-        elif not current_char.is_main_dps and target.is_main_dps:
-            reason = '辅助增益仍在生效，切回主输出角色'
-        else:
-            reason = '按默认角色顺序选择'
-        return self._log_switch_choice(current_char, target, has_intro, reason)
 
     def _apply_intro_flags(self, current_char, switch_to, has_intro):
         if timing := timing_for(getattr(self, 'executor', None), self):
-            timing.decide(switch_to.index)
+            recorder = getattr(self.executor, '_axis_recording', None)
+            timing.decide(switch_to.index, await_handoff=bool(getattr(getattr(recorder, 'run', None), 'await_handoff', False)),
+                          frame=getattr(self.executor, '_frame', None))
         switch_to.has_intro = has_intro
         switch_to.has_sub_dps_intro = has_intro and current_char.is_sub_dps
 
@@ -1000,9 +756,11 @@ class BaseCombatTask(CombatCheck):
         from src.char.ShoreKeeper import ShoreKeeper
         last_click = 0
         start = time.time()
+        evidence = SwitchEvidence()
         while True:
-            in_team, current_index, _ = self.in_team()
-            already_switched = in_team and current_index == switch_to.index
+            team = self.in_team()
+            in_team, current_index, _ = team
+            already_switched = evidence.confirmed(self, team, switch_to.index)
             if not already_switched and not (isinstance(switch_to, ShoreKeeper) and has_intro):
                 self.check_combat()
             now = time.time()
@@ -1030,13 +788,18 @@ class BaseCombatTask(CombatCheck):
                     self.sleep(0.1)
                     continue
                 if now - last_click > 0.1:
+                    if not last_click:
+                        # An ambiguous pre-key HUD cannot confirm that this press took effect.
+                        evidence.candidate = None
                     self.send_key(switch_to.index + 1)
                     self.sleep(0.001)
                     last_click = now
                     self.log_debug('未检测到角色切换，点击鼠标')
                     self.click()
                     self.sleep(0.001)
-                in_team, current_index, _ = self.in_team()
+                team = self.in_team()
+                in_team, current_index, _ = team
+                already_switched = evidence.confirmed(self, team, switch_to.index)
             if not in_team:
                 logger.info(f'切换角色 {current_char} → {switch_to} 时未检测到队伍界面，已耗时 {now - start} 秒')
                 # if self.debug:
@@ -1044,12 +807,14 @@ class BaseCombatTask(CombatCheck):
                 # Intro animations can briefly hide the whole party HUD.
                 # Wait for it to return before deciding that combat ended.
                 if now - start > self.switch_char_time_out:
+                    note_count(self, 'switch_timeouts')
                     self.raise_not_in_combat(
                         f'切换角色 {current_char} → {switch_to} 超时失败，耗时 {now - start} 秒')
                 self.next_frame()
                 continue
-            if current_index != switch_to.index:
+            if not already_switched:
                 if now - start > 10:
+                    note_count(self, 'switch_timeouts')
                     if self.debug:
                         self.screenshot(f'switch_not_detected_{current_char}_to_{switch_to}')
                     self.raise_not_in_combat('切换角色失败')
@@ -1060,6 +825,7 @@ class BaseCombatTask(CombatCheck):
                 current_char.switch_out(con_full=has_intro)
                 switch_to.is_current_char = True
                 switch_to.last_switch_in_time = time.time()
+                self._confirm_switch(switch_to.index)
                 self._record_switch_chain(current_char, switch_to, has_intro)
                 if has_intro:
                     current_time = time.time()
@@ -1072,6 +838,9 @@ class BaseCombatTask(CombatCheck):
             logger.debug(f'执行切换后回调 {post_action}')
             post_action(switch_to, has_intro)
         logger.info(f'角色切换结束，耗时 {(current_char.last_switch_time - start):.3f} 秒')
+
+    def _confirm_switch(self, index):
+        """Handoff boundary shared by the battle recorder and arena observers."""
 
     def find_mouse_forte(self):
         return self.find_one('mouse_forte', horizontal_variance=0.025, vertical_variance=0.015, threshold=0.6,
@@ -1354,9 +1123,9 @@ class BaseCombatTask(CombatCheck):
         return False
 
     def _load_chars(self):
-        in_team, current_index, count = self.in_team()
+        in_team, current_index, count = resolve_roster(self, self.in_team())
         if not in_team:
-            return
+            return False
         old_chars = list(self.chars)
         previous_char_identity = self._char_identity(self.chars)
         # self.log_info('load chars')
@@ -1560,8 +1329,6 @@ white_color = {  # 用于检测UI元素可用状态的白色颜色范围。
     'b': (253, 255)  # Blue range
 }
 
-MAX_SUPPORT_CHAIN_WITHOUT_INTRO = 1  # support-to-support switches without intro before returning to main DPS
-
 con_templates = [  # 协奏值能量环的模板名称列表 (对应 `con_colors`)。
     'con_spectro',
     'con_electric',
@@ -1588,22 +1355,3 @@ con_full_templates = [  # 头像右边表示当前角色 协奏满
     'con_full_wind',  # 1
     'con_full_havoc',  # 3
 ]
-
-
-def convert_cd(text):
-    """
-    Strips a string to only keep the first part that matches the regex pattern.
-    Args:
-      text: The input string.
-      pattern: The regex pattern to match.
-    Returns:
-      The first matching substring, or None if no match is found.
-    """
-    try:
-        return float(text.name)
-    except ValueError:
-        match = re.search(cd_regex, text.name)
-        if match:
-            return float(match.group(0))
-        else:
-            return 1

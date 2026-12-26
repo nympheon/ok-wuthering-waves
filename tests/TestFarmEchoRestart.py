@@ -163,6 +163,9 @@ class TestExplorerRestart(RestartFixture):
 
 class TestOverworldRestartFallback(unittest.TestCase):
     def _make_overworld_task(self, repeat_count):
+        restart = patch('src.task.FarmEchoTask.prompt', return_value='restart')
+        restart.start()
+        self.addCleanup(restart.stop)
         task = object.__new__(FarmEchoTask)
         task.config = {'Boss': 'Other', 'Repeat Farm Count': repeat_count, 'Teleport to Boss': 'No', 'Combat Wait Time': 0}
         task.tr = str

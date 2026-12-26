@@ -8,7 +8,7 @@ from ok import find_boxes_by_name, Logger, calculate_color_percentage, TaskDisab
 from ok import find_color_rectangles, get_mask_in_color_range, is_pure_black
 from src import text_white_color
 from src.Labels import Labels
-from src.coco.recorder.timing import timed_task_method
+from src.coco.recorder.timing import note_count, timed_task_method
 from src.combat.frame_vote import confirm_state, target_and_health
 from src.combat.health_bar import local_health_bars
 from src.task.BaseWWTask import BaseWWTask
@@ -196,7 +196,9 @@ class CombatCheck(BaseWWTask):
                 return end_status
             budget = 30 if has_health else self.target_enemy_time_out
             retarget_timeout = max(0, budget - (time.monotonic() - check_started))
+            note_count(self, 'relock_attempts')
             if self.target_enemy(wait=True, time_out=retarget_timeout, check_health=has_health):
+                note_count(self, 'relock_recovered')
                 logger.debug('重新锁定敌人成功')
                 return self.scene.set_in_combat()
             if self.should_check_monthly_card() and self.handle_monthly_card():

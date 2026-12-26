@@ -321,6 +321,92 @@ class TestCombatPerformance(unittest.TestCase):
         self.assertEqual(report.timing['ms']['interval']['mean'], 100)
         self.assertEqual(report.timing, run.ending['timing'])
 
+    def test_same_switch_in_live_and_replay_with_and_without_timing(self):
+        for enabled in (False, True):
+            self.settings['timing'] = enabled
+            run = self.recorder.start(self.task)
+            run.started -= 2
+            run.add('field', run.started, slot=0)
+            for t in (1., 1.1):
+                run.add('input', run.started + t, action='key', key='2')
+            run.add('field', run.started + 1.15, slot=None)
+            run.add('field', run.started + 1.60, slot=0)
+            run.add('field', run.started + 1.70, slot=1)
+            self.assertEqual(run.snapshot()['confirmed_switches'], 1)
+            self.assertAlmostEqual(run.snapshot()['switch_delays'][0], .25)
+            self.recorder.stop('done')
+            run.worker.join(timeout=2)
+            report = analyze_run(*read_recording(run.path))
+            self.assertAlmostEqual(report.switch_average, .25)
+            self.assertEqual(report.switches[0].presses, 2)
+            self.assertEqual(bool(report.timing), enabled)
+
+    def test_handoff_waits_for_confirmation_even_without_timing(self):
+        run = self.recorder.start(self.task)
+        run.field(0)
+        self.task.chars = [object()] * 3
+        read = hooks._field_read(lambda task: (True, 1, 2))
+
+        @hooks._switch_call
+        def switch_next_char(task):
+            run.add('input', action='key', key='2')
+            read(task)
+            self.assertEqual(run.snapshot()['confirmed_switches'], 0)
+            hooks._handoff(task, 1)
+
+        switch_next_char(self.task)
+        self.assertEqual(run.snapshot()['confirmed_switches'], 1)
+        self.assertEqual(run.slot, 1)
+
+    def test_frame_request_and_decision_use_only_returned_frame(self):
+        stats = CombatTiming()
+        frame = np.zeros((1, 1, 3), np.uint8)
+        stats.frame_return(None, 1., 1.1)
+        stats.frame_return(frame, 1.2, 1.3)
+        with patch('src.coco.recorder.timing.monotonic', return_value=1.32):
+            stats.decide(1, frame=frame)
+            stats.decide(2, frame=frame.copy())
+        data = stats.summary()
+        self.assertEqual(data['counts']['frame_requests'], 2)
+        self.assertEqual(data['counts']['frames_returned'], 1)
+        self.assertEqual(data['ms']['frame_decision']['count'], 1)
+        self.assertEqual(data['ms']['frame_decision']['mean'], 20)
+        self.assertNotIn('source_fps', data['counts'])
+
+    def test_optional_readback_statistics_hidden_on_session_change(self):
+        self.settings['timing'] = True
+        method = self.executor.device_manager.capture_method = SimpleNamespace()
+        method.session = SimpleNamespace(stats=Mock(side_effect=[
+            dict(readback_bytes=125, slow_readbacks=1, readback_timeouts=2),
+            dict(readback_bytes=80, slow_readbacks=3, readback_timeouts=2)]))
+        run = self.recorder.start(self.task)
+        run.timing.frame_return(np.zeros((2, 2, 3), np.uint8), 1., 1.1)
+        self.recorder.stop('done')
+        counts = run.ending['timing']['counts']
+        self.assertEqual(counts['last_readback_bytes'], 80)
+        self.assertEqual(counts['slow_readbacks'], 2)
+        self.assertEqual(counts['readback_timeouts'], 0)
+        first = method.session = SimpleNamespace(stats=lambda: dict(readback_timeouts=1))
+        run = self.recorder.start(self.task)
+        method.session = SimpleNamespace(stats=lambda: dict(readback_timeouts=9))
+        self.assertIsNot(first, method.session)
+        self.recorder.stop('done')
+        self.assertNotIn('readback_timeouts', run.ending['timing']['counts'])
+
+    def test_missing_readbacks_are_not_reported_as_zero(self):
+        self.settings['timing'] = True
+        values = dict(readback_timeouts=None, readback_bytes=-1, slow_readbacks=3)
+        method = self.executor.device_manager.capture_method = SimpleNamespace()
+        method.session = SimpleNamespace(stats=lambda: values)
+        run = self.recorder.start(self.task)
+        values['slow_readbacks'] += 1
+        run.timing.frame_return(np.zeros((2, 2, 3), np.uint8), 1., 1.1)
+        self.recorder.stop('done')
+        counts = run.ending['timing']['counts']
+        self.assertNotIn('readback_timeouts', counts)
+        self.assertNotIn('last_readback_bytes', counts)
+        self.assertEqual(counts['slow_readbacks'], 1)
+
     def test_input_spacing_retains_submillisecond_precision(self):
         self.settings['timing'] = True
         run = self.recorder.start(self.task)
@@ -337,7 +423,7 @@ class TestCombatPerformance(unittest.TestCase):
         self.assertEqual(a.timing['ms']['macro_overrun'], dict(
             count=100, mean=50.5, max=100, p50=50, p95=95, p99=99))
         b = analyze_run({}, {'t': 2, 'timing': CombatTiming().summary()}, [])
-        self.assertIn(('Macro wait overrun · P95 (ms)', '95.00', '—', '—'), comparison_rows(a, b, str))
+        self.assertNotIn('Macro wait overrun', str(comparison_rows(a, b, str)))
         self.assertNotIn('Macro wait', str(comparison_rows(a, analyze_run({}, None, []), str)))
 
     def test_timing_tab_is_only_visible_with_recorded_statistics(self):
@@ -356,7 +442,7 @@ class TestCombatPerformance(unittest.TestCase):
         tab.refresh()
         self.assertFalse(tab.timing_tab.isHidden())
         tab.page_tabs.set_current('timing')
-        self.assertIs(tab.pages.currentWidget(), tab.timing_table)
+        self.assertIs(tab.pages.currentWidget(), tab.timing_page)
         self.assertEqual(tab.timing_table.item(0, 2).text(), '17.00')
         tab.run_picker.setCurrentIndex(1)
         self.assertEqual(tab.page_tabs.current_key(), 'timing')

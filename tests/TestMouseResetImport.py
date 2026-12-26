@@ -88,7 +88,7 @@ class TestMouseResetImport(unittest.TestCase):
         with patch.dict('sys.modules', {'win32api': api}):
             task.mouse_reset()
         logger.error.assert_called_once_with('复原鼠标位置时出错', error)
-        task.handler.post.assert_not_called()
+        task.handler.post.assert_called_once_with(task.mouse_reset, 1, remove_existing=True)
 
     def test_missing_native_dependency_uses_existing_error_handler(self):
         task, logger = self.load_task()

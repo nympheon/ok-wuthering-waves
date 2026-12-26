@@ -135,6 +135,9 @@ def _combat_check(original):
                     and recorder.owner.config.get('Record combat timing')):
                 token = entry_timing.set((task, CombatTiming()))
         try:
+            timing = timing_for(executor, task)
+            if timing is not None:
+                timing.count('polls')
             result = original(task, *args, **kwargs)
             if result:
                 _safely(_observe_combat, task)
@@ -187,41 +190,71 @@ def _field_read(original):
         result = original(task, *args, **kwargs)
         recorder, run = _capture(task.executor, task)
         if run is not None and result is not None and task.executor.is_executor_thread():
-            shown, slot, _ = result
-            _safely(recorder.field, run, slot if shown and slot >= 0 else None)
+            shown, slot, count = result
+            if shown and slot >= 0:
+                # While a switch is running a weak HUD hit must not end it before handoff.
+                if run.await_handoff or count < sum(c is not None for c in getattr(task, 'chars', ())):
+                    slot = run.last_slot
+            else:
+                slot = None
+            _safely(recorder.field, run, slot)
         return result
 
     return observe
 
 
 def _switch_call(original):
-    """Bound native and shared macro attempts. Standalone team code still records real inputs."""
+    """Bound native and shared macro attempts. Standalone teams still report their own HUD."""
     macro = original.__name__ != 'switch_next_char'
 
     @functools.wraps(original)
     def observe(owner, *args, **kwargs):
         task = owner.task if macro else owner
-        timing = timing_for(getattr(task, 'executor', None), task)
-        if timing is None:
+        executor = getattr(task, 'executor', None)
+        recorder, run = _capture(executor, task)
+        if run is None or not executor.is_executor_thread():
             return original(owner, *args, **kwargs)
-        if macro:
-            target = args[0] if args else kwargs.get('target')
-            if target is not None:
-                timing.decide(target.index, await_handoff=True)
+        timing = timing_for(executor, task)
+        previous = run.await_handoff
+        run.await_handoff = True
         try:
+            if macro and timing is not None:
+                target = args[0] if args else kwargs.get('target')
+                if target is not None:
+                    timing.decide(target.index, await_handoff=True, frame=getattr(executor, '_frame', None))
             return original(owner, *args, **kwargs)
         finally:
-            timing.finish_switch()
+            run.await_handoff = previous
+            if timing is not None:
+                timing.finish_switch()
+            if run.switch_tracker.pending is not None:
+                _safely(recorder.event, run, 'switch_cancel')
     return observe
+
+
+def _handoff(task, slot):
+    recorder, run = _capture(getattr(task, 'executor', None), task)
+    if run is not None and task.executor.is_executor_thread():
+        if run.timing is not None:
+            run.timing.observe_hud(slot, monotonic(), confirmed=True)
+        recorder.field(run, slot)
 
 
 def _macro_handoff(original):
     @functools.wraps(original)
     def observe(owner, from_char, to_char, con_full):
-        timing = timing_for(getattr(owner.task, 'executor', None), owner.task)
-        if timing is not None:
-            timing.observe_hud(to_char.index, monotonic(), confirmed=True)
-        return original(owner, from_char, to_char, con_full)
+        result = original(owner, from_char, to_char, con_full)
+        _safely(_handoff, owner.task, to_char.index)
+        return result
+    return observe
+
+
+def _native_handoff(original):
+    @functools.wraps(original)
+    def observe(task, slot):
+        result = original(task, slot)
+        _safely(_handoff, task, slot)
+        return result
     return observe
 
 
@@ -248,7 +281,7 @@ def _frame(original):
             started = monotonic()
         image = original(executor, *args, **kwargs)
         if timing is not None:
-            timing.measure('frame', monotonic() - started)
+            timing.frame_return(image, started, monotonic())
         recorder, run = _capture(executor)
         if (run is not None and image is not None and executor.is_executor_thread()
                 and executor.current_task is run.scheduled_task):
@@ -377,6 +410,7 @@ def install_hooks():
             (CombatCheck, 'f_break', timed_task_method('f_break', only_success=True)),
             (BaseCombatTask, 'load_chars', timed_task_method('load_chars')),
             (BaseCombatTask, 'switch_next_char', _switch_call),
+            (BaseCombatTask, '_confirm_switch', _native_handoff),
             (MacroKit, 'quick_switch', _switch_call),
             (MacroKit, 'switch_out_while_key', _switch_call),
             (MacroKit, 'switch_into_lib', _switch_call),

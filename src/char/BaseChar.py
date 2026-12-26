@@ -8,6 +8,7 @@ import numpy as np  # noqa
 from ok import Config, Logger  # noqa
 from src import text_white_color  # noqa
 from src.coco.combat_timing import monitor_rotation, precise_wait
+from src.coco.recorder.timing import note_count
 
 SKILL_TIME_OUT = 15
 RESONANCE_STILL_READY_TIME_OUT = 2  # stop pressing E once it has stayed ready this long after the first press
@@ -652,6 +653,7 @@ class BaseChar:
                     self.logger.debug('角色界面已隐藏，共鸣解放施放成功')
                 else:
                     self.task.in_liberation = False
+                    note_count(self.task, 'liberation_unconfirmed')
                     self.logger.warning('已按共鸣解放键，但未检测到技能响应')
                     return False
             else:

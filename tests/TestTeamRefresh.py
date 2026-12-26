@@ -146,6 +146,30 @@ class TestTeamRefresh(unittest.TestCase):
         if new_frame:
             self.task.executor._last_frame_time += 1
 
+    def test_recovered_third_slot_requires_a_portrait_and_two_distinct_frames(self):
+        self.task.chars.pop()
+        self.portraits[2] = {}
+        self.refresh.check(self.task)
+        self.portraits[2] = {'char_verina': .95}
+        self.advance(.3)
+        self.refresh.check(self.task)
+        self.advance(.3, new_frame=False)
+        self.refresh.check(self.task)
+        self.advance(.3)
+        with self.assertRaises(TeamChangedException):
+            self.refresh.check(self.task)
+
+    def test_single_obscured_number_cannot_remove_a_visible_third_portrait(self):
+        self.task.in_team.return_value = True, 0, 2
+        for _ in range(3):
+            self.refresh.check(self.task)
+            self.advance(.3)
+        self.portraits[2] = {}
+        self.refresh.check(self.task)
+        self.advance(.3)
+        with self.assertRaises(TeamChangedException):
+            self.refresh.check(self.task)
+
     def test_single_swap_needs_two_distinct_matching_frames(self):
         self.portraits[0] = {'char_hsin': 0.95}
         self.refresh.check(self.task)

@@ -40,7 +40,10 @@ class TestCon(TaskTestCase):
     def test_con_full4(self):
         self.task.do_reset_to_false()
         self.set_image('tests/images/absorb.png')
-        self.task.load_chars()
+        self.assertTrue(self.task.load_chars())
+        self.assertEqual([char.char_name for char in self.task.chars],
+                         ['char_mortefi', 'char_jinhsi', 'char_verina'])
+        self.assertEqual(self.task.get_current_char().index, 1)
         con_full = self.task.get_current_char().is_con_full()
         self.assertFalse(con_full)
 

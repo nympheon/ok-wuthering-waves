@@ -13,7 +13,7 @@ TIMINGS = {
     'switch_prepare': 'Decision → first number key', 'switch_send': 'First number key call',
     'switch_hud': 'Key return → first visible HUD', 'switch_target': 'First key → target slot (full)',
     'switch_hidden': 'HUD hidden during switch',
-    'frame': 'Frame capture', 'ocr': 'OCR',
+    'frame': 'Frame capture', 'frame_decision': 'Frame return → switch decision', 'ocr': 'OCR',
     'load_chars': 'Party loading', 'portrait_scan': 'Full portrait scan (one slot)',
     'health_bar': 'Health bar detection', 'concerto': 'Concerto calculation',
     'cd_refresh': 'Cooldown refresh', 'f_break': 'F break action', 'relock': 'Target reacquisition',
@@ -22,7 +22,13 @@ TIMINGS = {
 REUSES = {'frame': 'Frame reuses', 'hud': 'HUD reuses', 'cooldown': 'Cooldown cache hits',
           'concerto': 'Repeated Concerto reads'}
 COUNTS = {'switch_retries': 'Switch retries', 'switch_slow': 'Full switches over 4 s',
-          'switch_unfinished': 'Unfinished switches', 'frame_noncontiguous': 'Non-contiguous frames'}
+          'switch_unfinished': 'Unfinished switches', 'switch_timeouts': 'Switch timeouts',
+          'switch_confirmed': 'Confirmed handoffs', 'switch_first': 'First-press handoffs',
+          'relock_attempts': 'Lock-on attempts', 'relock_recovered': 'Lock-on recovered',
+          'liberation_unconfirmed': 'Liberation response not observed', 'interrupted': 'Interrupted combat actions',
+          'polls': 'Combat checks', 'frame_requests': 'Frame requests', 'frames_returned': 'Frames returned',
+          'frame_noncontiguous': 'Non-contiguous frames', 'slow_readbacks': 'WGC slow readbacks',
+          'readback_timeouts': 'WGC readback timeouts', 'last_readback_bytes': 'WGC last readback (bytes)'}
 COUNTER_GROUPS = (('reuse', REUSES), ('counts', COUNTS))
 
 
@@ -54,14 +60,29 @@ def timing_environment(timing, tr):
 def timing_rows(timing, tr):
     durations = timing.get('ms', {})
     for key, label in TIMINGS.items():
-        if row := durations.get(key):
+        row = durations.get(key)
+        if row and row.get('count', 0) > 0 and all(row.get(k) is not None for k in ('mean', 'p50', 'p95', 'p99', 'max')):
             yield (tr(label), str(row['count']),
                    *(f'{row[k]:.2f}' for k in ('mean', 'p50', 'p95', 'p99', 'max')))
+
+
+def _first_press_rate(timing):
+    counts = timing.get('counts', {})
+    confirmed = counts.get('switch_confirmed')
+    first = counts.get('switch_first')
+    if confirmed and first is not None:
+        return 100 * first / confirmed
+
+
+def counter_rows(timing, tr):
     for group, names in COUNTER_GROUPS:
         counts = timing.get(group, {})
         for key, label in names.items():
-            if key in counts:
-                yield (tr(label), str(counts[key]), *('—',) * 5)
+            if counts.get(key) is not None:
+                yield tr(label), str(counts[key])
+    rate = _first_press_rate(timing)
+    if rate is not None:
+        yield tr('First-press success (%)'), f'{rate:.1f}'
 
 
 @dataclass
@@ -84,7 +105,9 @@ class SwitchTracker:
 
     def observe(self, event):
         t = event['t']
-        if event['kind'] == 'field':
+        if event['kind'] == 'switch_cancel':
+            self.pending = None
+        elif event['kind'] == 'field':
             slot = event.get('slot')
             if slot is None:
                 if self.hidden_since is None:
@@ -106,9 +129,10 @@ class SwitchTracker:
             if key in ('1', '2', '3', '4'):
                 target = int(key) - 1
                 if target == self.last_visible:
+                    self.pending = None
                     return
                 visible = (self.hidden_since if self.hidden_since is not None else t) - self.hidden_seconds
-                if not self.pending or self.pending.after != target or visible - self.pending.visible_start > 4:
+                if not self.pending or self.pending.after != target:
                     self.pending = Switch(t, self.last_visible, target, visible, 0)
                 if self.hidden_since is None:
                     self.pending.presses += 1
@@ -129,6 +153,7 @@ class RunDiagnostics:
     warnings: int = 0
     errors: int = 0
     timing: dict = field(default_factory=dict)
+    logged: bool = False
 
     @property
     def switch_total(self):
@@ -178,6 +203,7 @@ def analyze_run(header, end, events):
     report = RunDiagnostics(team_names(header), duration, end.get('reason', '') if end else '')
     if end and isinstance(end.get('timing'), dict):
         report.timing = end['timing']
+    report.logged = bool(header.get('recorded_logs'))
     switches = SwitchTracker()
     slot = field_since = None
     f_times = []
@@ -187,6 +213,7 @@ def analyze_run(header, end, events):
         if switch := switches.observe(event):
             report.switches.append(switch)
         if kind == 'log':
+            report.logged = True
             level = event.get('level')
             report.warnings += level in ('WARN', 'WARNING')
             report.errors += level in ('ERROR', 'CRITICAL', 'FATAL')
@@ -219,11 +246,12 @@ def _name(report, slot, tr):
 
 
 def diagnostic_text(report, tr):
-    lines = [
-        tr('{count} switches · {total:.2f} s total · {average:.2f} s average').format(
-            count=len(report.switches), total=report.switch_total, average=report.switch_average),
-    ]
-    if report.switches:
+    lines = []
+    if not report.switches:
+        lines.append(tr('{count} switches').format(count=0))
+    else:
+        lines.append(tr('{count} switches · {total:.2f} s total · {average:.2f} s average').format(
+            count=len(report.switches), total=report.switch_total, average=report.switch_average))
         lines.append(tr('Slowest switches'))
         for switch in sorted(report.switches, key=lambda item: item.duration, reverse=True)[:3]:
             lines.append(tr('{time:.1f} s · {before} → {after} · {duration:.2f} s · {presses} presses').format(
@@ -234,54 +262,59 @@ def diagnostic_text(report, tr):
     if report.f_switch_count:
         lines.append(tr('During switches · {count} presses · about {seconds:.2f} s').format(
             count=report.f_switch_count, seconds=report.f_switch_seconds))
-    lines.append(tr('Warnings {warnings} · Errors {errors}').format(warnings=report.warnings, errors=report.errors))
+    if report.logged:
+        lines.append(tr('Warnings {warnings} · Errors {errors}').format(warnings=report.warnings, errors=report.errors))
     return '\n'.join(lines)
 
 
 def comparison_rows(base, current, tr):
     slot_b = current.rotation_anchor()
     name_b = current.names.get(slot_b)
-    slot_a = next((slot for slot, name in base.names.items() if name == name_b), base.rotation_anchor())
+    slot_a = next((slot for slot, name in base.names.items() if name == name_b), None)
     laps_a, laps_b = base.rotations(slot_a), current.rotations(slot_b)
     rows = []
 
     def metric(label, a, b, fmt):
-        delta = format(b - a, '+' + fmt) if a is not None and b is not None else '—'
-        rows.append((label, format(a, fmt) if a is not None else '—', format(b, fmt) if b is not None else '—', delta))
+        if a is not None and b is not None:
+            rows.append((label, format(a, fmt), format(b, fmt), format(b - a, '+' + fmt)))
 
     metric(tr('Duration (s)'), base.duration, current.duration, '.2f')
-    rows.append((tr('Rotation anchor'), _name(base, slot_a, tr) if slot_a is not None else '—',
-                 _name(current, slot_b, tr) if slot_b is not None else '—', '—'))
-    metric(tr('Complete rotations'), len(laps_a), len(laps_b), 'd')
-    metric(tr('Mean rotation (s)'), mean(laps_a) if laps_a else None, mean(laps_b) if laps_b else None, '.2f')
-    metric(tr('Median rotation (s)'), median(laps_a) if laps_a else None, median(laps_b) if laps_b else None, '.2f')
-    metric(tr('Total switch time (s)'), base.switch_total, current.switch_total, '.2f')
-    metric(tr('Mean switch time (s)'), base.switch_average, current.switch_average, '.2f')
+    if laps_a and laps_b:
+        rows.append((tr('Rotation anchor'), _name(base, slot_a, tr), _name(current, slot_b, tr), ''))
+        metric(tr('Complete rotations'), len(laps_a), len(laps_b), 'd')
+        metric(tr('Mean rotation (s)'), mean(laps_a), mean(laps_b), '.2f')
+        metric(tr('Median rotation (s)'), median(laps_a), median(laps_b), '.2f')
+    if base.switches and current.switches:
+        metric(tr('Total switch time (s)'), base.switch_total, current.switch_total, '.2f')
+        metric(tr('Mean switch time (s)'), base.switch_average, current.switch_average, '.2f')
     metric(tr('Switches'), len(base.switches), len(current.switches), 'd')
     metric(tr('Automated F time (s, estimated)'), base.f_seconds, current.f_seconds, '.2f')
-    metric(tr('Warnings / errors'), base.warnings + base.errors, current.warnings + current.errors, 'd')
+    if base.logged and current.logged:
+        metric(tr('Warnings / errors'), base.warnings + base.errors, current.warnings + current.errors, 'd')
 
     if base.timing and current.timing:
         for key, label in TIMINGS.items():
             a = base.timing.get('ms', {}).get(key)
             b = current.timing.get('ms', {}).get(key)
-            if a or b:
+            if a and b and a.get('count', 0) and b.get('count', 0):
                 for field_name, title in (('mean', tr('Mean (ms)')), ('p95', 'P95 (ms)'), ('p99', 'P99 (ms)')):
-                    metric(f'{tr(label)} · {title}', a and a[field_name], b and b[field_name], '.2f')
+                    metric(f'{tr(label)} · {title}', a.get(field_name), b.get(field_name), '.2f')
+        metric(tr('First-press success (%)'), _first_press_rate(base.timing), _first_press_rate(current.timing), '.1f')
         for group, names in COUNTER_GROUPS:
             counts_a, counts_b = base.timing.get(group, {}), current.timing.get(group, {})
             for key, label in names.items():
-                if key in counts_a or key in counts_b:
-                    metric(tr(label), counts_a.get(key), counts_b.get(key), 'd')
+                metric(tr(label), counts_a.get(key), counts_b.get(key), 'd')
 
     def field_stats(report):
         return {name: (report.on_field[slot], len(report.entries.get(slot, ()))) for slot, name in report.names.items()}
 
     stats_a, stats_b = field_stats(base), field_stats(current)
     field_value = tr('{seconds} s / {count} entries')
-    for name in dict.fromkeys((*stats_a, *stats_b)):
-        time_a, count_a = stats_a.get(name, (0, 0))
-        time_b, count_b = stats_b.get(name, (0, 0))
+    for name in stats_a:
+        if name not in stats_b:
+            continue
+        time_a, count_a = stats_a[name]
+        time_b, count_b = stats_b[name]
         rows.append((tr('On field · {name}').format(name=tr(name)),
                      field_value.format(seconds=f'{time_a:.1f}', count=count_a),
                      field_value.format(seconds=f'{time_b:.1f}', count=count_b),

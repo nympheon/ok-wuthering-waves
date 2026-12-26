@@ -128,7 +128,7 @@ class TestSwitchDebugReads(unittest.TestCase):
         char.last_switch_time = 1
         char.has_buff = Mock(return_value=True)
         char.time_elapsed_accounting_for_freeze = Mock(return_value=0.1)
-        with patch('src.task.BaseCombatTask.logger') as logger:
+        with patch('src.combat.switching.logger') as logger:
             for enabled in (False, True):
                 char.has_buff.reset_mock()
                 char.time_elapsed_accounting_for_freeze.reset_mock()

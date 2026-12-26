@@ -38,9 +38,14 @@ class MouseResetTask(TriggerTask):
             import win32api
 
             current_position = win32api.GetCursorPos()
-            if self.mouse_pos and self.hwnd and self.hwnd.exists and not self.hwnd.visible and self.executor.interaction and self.executor.interaction.capture:
-                center_pos = self.executor.interaction.capture.get_abs_cords(self.width_of_screen(0.5),
-                                                                             self.height_of_screen(0.5))
+            hwnd = self.hwnd
+            if self.mouse_pos and hwnd and hwnd.exists and not hwnd.visible:
+                capture = getattr(self.executor.interaction, 'capture', None)
+                if capture is None:
+                    self.mouse_pos = None
+                    self.post_mouse_reset(1)
+                    return
+                center_pos = capture.get_abs_cords(self.width_of_screen(0.5), self.height_of_screen(0.5))
                 close_to_center = math.sqrt(
                     (current_position[0] - center_pos[0]) ** 2
                     + (current_position[1] - center_pos[1]) ** 2
@@ -52,13 +57,15 @@ class MouseResetTask(TriggerTask):
                 if distance > 200 and close_to_center:
                     logger.info(f'将鼠标移回 {self.mouse_pos}')
                     win32api.SetCursorPos(self.mouse_pos)
-                    self.mouse_pos = self.mouse_pos
                     self.post_mouse_reset(1)
                     return
             self.mouse_pos = current_position
             self.post_mouse_reset(0.002)
         except Exception as e:
+            self.mouse_pos = None
             logger.error('复原鼠标位置时出错', e)
+            if not isinstance(e, ImportError):
+                self.post_mouse_reset(1)
 
     def _uses_host_cursor(self):
         return not self.is_browser() and getattr(self.hwnd, 'is_child_session', False) is not True

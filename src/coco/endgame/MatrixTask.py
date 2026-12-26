@@ -93,6 +93,7 @@ from src.coco.endgame.settings import is_auto, load_settings, matrix_stable, mod
 from src.coco.endgame.team_code import (
     code_tag, ensure_local_copy, note_program_f_press, prepare_team_code, put_opener_on_field, use_team_code,
 )
+from src.combat.switching import hud_complete
 from src.task.BaseCombatTask import BaseCombatTask, CharDeadException, NotInCombatException
 from src.coco.team_refresh import TeamChangedException
 from src.coco.endgame.TowerTask import (
@@ -1844,9 +1845,14 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
 
     def in_team(self, *args, **kwargs):
         result = super().in_team(*args, **kwargs)
-        if getattr(self, 'switch_watch', False) and result[0]:
+        if getattr(self, 'switch_watch', False) and result[0] and hud_complete(self, result[2]):
             self.check_switches(result[1])
         return result
+
+    def _confirm_switch(self, index):
+        if getattr(self, 'switch_watch', False):
+            self.switch_tries.pop(index, None)
+        super()._confirm_switch(index)
 
     def note_switch_key(self, index, now=None):
         """打的时候按了 index 号位的号码键(谁按的都算: 框架、持宏队伍、轴自己): 还没切过去就记着。"""

@@ -16,7 +16,8 @@ from time import monotonic
 import cv2
 
 from . import gamelog
-from .timing import CombatTiming, runtime_info, timing_for
+from .diagnostics import SwitchTracker
+from .timing import CombatTiming, runtime_info, timing_for, wgc_readbacks
 from .video import VIDEO_FPS, open_writer
 
 
@@ -139,6 +140,7 @@ class Recording:
         self.timing = None
         if settings.get('timing'):
             self.timing = timing_for(getattr(task, 'executor', None), task) or CombatTiming()
+            self._readbacks = wgc_readbacks(getattr(task, 'executor', None))
         self.thread_id = threading.get_ident()
         wall = datetime.now().astimezone()
         self.wall_start = wall.timestamp()
@@ -147,13 +149,16 @@ class Recording:
         self.header = {'kind': 'start', 't': 0, 'format': 1, 'date': wall.isoformat(),
                        'mode': 'Automatic', 'task': task.name, 'team': party_snapshot(task),
                        'media': settings['media'], 'quality': settings['quality']}
+        self.header['recorded_logs'] = settings.get('logs', False)
         self.header.update(_team_code_snapshot(task, self.header['team']))
         self.events = deque(maxlen=4000)
         self.recent_logs = deque(maxlen=60)
         self.recent_field = deque(maxlen=120)
         self.field_changes = []
         self.field_times = Counter()
-        self.switch_starts = {}
+        self.switch_tracker = self.timing.switch_tracker if self.timing is not None else SwitchTracker()
+        self.await_handoff = False
+        self.confirmed_switches = 0
         self.switch_delays = deque(maxlen=20)
         self.counts = Counter()
         self.reads = {}
@@ -174,13 +179,15 @@ class Recording:
         if when is None:
             when = monotonic()
         event = {'kind': kind, 't': self.elapsed(when), **fields}
-        if self.timing is not None and kind in ('input', 'field'):
-            self.timing.event(event, when, returned_at)
+        if kind in ('input', 'field', 'switch_cancel'):
+            switch = (self.timing.event(event, when, returned_at) if self.timing is not None else
+                      self.switch_tracker.observe(event))
+            if switch is not None:
+                self.confirmed_switches += 1
+                self.switch_delays.append(switch.duration)
         self.events.append(event)
         if kind == 'log':
             self.recent_logs.append(event)
-        elif kind == 'input' and fields['action'] in ('key', 'key down') and fields['key'] in ('1', '2', '3'):
-            self.switch_starts[int(fields['key']) - 1] = event['t']
         self.counts[kind] += 1
         self.messages.put((event, None))
         return event
@@ -200,10 +207,6 @@ class Recording:
         if slot is not None and self.last_slot != slot:
             self.last_slot = slot
             self.field_changes.append((event['t'], slot))
-            if (started := self.switch_starts.pop(slot, None)) is not None:
-                delay = event['t'] - started
-                if 0 <= delay <= 3:
-                    self.switch_delays.append(delay)
 
     def frame(self, frame):
         if self.timing is not None and frame is not None:
@@ -253,7 +256,16 @@ class Recording:
         self.ending = {'kind': 'end', 't': self.elapsed(), 'reason': reason,
                        'dropped_frames': self.counts['dropped frames']}
         if self.timing is not None:
-            self.ending['timing'] = self.timing.summary()
+            timing = self.ending['timing'] = self.timing.summary()
+            sample = wgc_readbacks(getattr(self.task, 'executor', None))
+            if sample and self._readbacks and sample[0] == self._readbacks[0]:
+                current, initial = sample[1], self._readbacks[1]
+                for name in ('slow_readbacks', 'readback_timeouts'):
+                    if name in current and name in initial and current[name] >= initial[name]:
+                        timing['counts'][name] = current[name] - initial[name]
+                # readback_bytes is the most recent read, not an accumulating counter.
+                if timing['counts']['frames_returned'] and 'readback_bytes' in current:
+                    timing['counts']['last_readback_bytes'] = current['readback_bytes']
             try:
                 self.ending['timing']['runtime'].update(runtime_info(getattr(self.task, 'executor', None)))
             except Exception:
@@ -269,6 +281,7 @@ class Recording:
         return {'header': self.header, 'path': self.path, 'elapsed': elapsed, 'active': self.slot,
                 'field_times': times, 'switches': tuple(self.field_changes), 'field': tuple(self.recent_field),
                 'counts': dict(self.counts), 'switch_delays': tuple(self.switch_delays),
+                'confirmed_switches': self.confirmed_switches,
                 'end': self.ending, 'events': tuple(self.events), 'logs': tuple(self.recent_logs), 'error': self.error}
 
     @staticmethod

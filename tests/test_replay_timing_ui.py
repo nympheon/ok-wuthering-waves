@@ -72,20 +72,25 @@ class TestReplayTimingUI(unittest.TestCase):
         self.assertEqual(metrics['HUD hidden during switch'], ('1', '4900.00'))
         self.assertEqual(metrics['Switch confirmation'], ('1', '100.00'))
         self.assertAlmostEqual(tab.report.switch_total, .1)
-        self.assertEqual(metrics['Full switches over 4 s'], ('1', '—'))
-        self.assertEqual(metrics['Unfinished switches'], ('0', '—'))
-        self.assertEqual(metrics['Repeated Concerto reads'], ('8', '—'))
-        self.assertEqual(metrics['Non-contiguous frames'], ('5', '—'))
+        counts = tab.counter_table
+        self.assertEqual(counts.columnCount(), 2)
+        values = {counts.item(i, 0).text(): counts.item(i, 1).text() for i in range(counts.rowCount())}
+        self.assertEqual(values['Full switches over 4 s'], '1')
+        self.assertEqual(values['Unfinished switches'], '0')
+        self.assertEqual(values['Repeated Concerto reads'], '8')
+        self.assertEqual(values['Non-contiguous frames'], '5')
         self.assertNotIn('OCR', metrics)
 
         tab.run_picker.setCurrentIndex(1)
         self.assertEqual(tab.page_tabs.current_key(), 'timing')
         self.assertTrue(tab.timing_summary.isHidden())
-        self.assertEqual(table.rowCount(), 2)
+        self.assertEqual(table.rowCount(), 1)
+        self.assertEqual(counts.rowCount(), 1)
         tab.run_picker.setCurrentIndex(2)
         self.assertTrue(tab.timing_tab.isHidden())
         self.assertEqual(tab.page_tabs.current_key(), 'events')
         self.assertEqual(table.rowCount(), 0)
+        self.assertEqual(counts.rowCount(), 0)
 
     def test_comparison_distinguishes_unavailable_and_zero(self):
         self.write_run(1, dict(ms={'cd_refresh': sample(27)}, counts={'switch_retries': 2}))
@@ -98,10 +103,25 @@ class TestReplayTimingUI(unittest.TestCase):
         tab.page_tabs.set_current('compare')
         self.assertTrue(tab.timing_summary.isHidden())
         self.assertIn('Cooldown refresh · P95 (ms)\t27.00\t20.00\t-7.00', tab.comparison_text)
-        self.assertIn('Recording frame copy · Mean (ms)\t—\t3.00\t—', tab.comparison_text)
+        self.assertNotIn('Recording frame copy', tab.comparison_text)
         self.assertIn('Switch retries\t2\t0\t-2', tab.comparison_text)
-        self.assertIn('Unfinished switches\t—\t0\t—', tab.comparison_text)
+        self.assertNotIn('Unfinished switches', tab.comparison_text)
         self.assertNotIn('Non-contiguous frames', tab.comparison_text)
+
+    def test_counters_only_and_measured_zero(self):
+        self.write_run(1)
+        self.write_run(2, dict(ms={'ocr': {'count': 0}}, counts={'switch_confirmed': 2, 'switch_first': 0}))
+        tab = self.tab
+        tab.refresh()
+        tab.page_tabs.set_current('timing')
+        self.assertTrue(tab.timing_table.isHidden())
+        counts = tab.counter_table
+        self.assertFalse(counts.isHidden())
+        values = {counts.item(i, 0).text(): counts.item(i, 1).text() for i in range(counts.rowCount())}
+        self.assertEqual(values['First-press success (%)'], '0.0')
+        tab.run_picker.setCurrentIndex(1)
+        self.assertTrue(tab.timing_tab.isHidden())
+        self.assertEqual(counts.rowCount(), 0)
 
     def test_runtime_metadata_can_be_partial(self):
         self.assertEqual(timing_environment({}, str), '')

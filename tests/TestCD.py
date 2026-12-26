@@ -53,6 +53,26 @@ class TestCD(TaskTestCase):
             with self.subTest(image=image):
                 self.assert_cd_values(image, expected)
 
+    def test_incomplete_dim_row_keeps_bright_echo_on_original_frame(self):
+        self.task.do_reset_to_false()
+        self.set_image('tests/images/in_combat3.png')
+        self.task.chars = [SimpleNamespace(index=0, is_current_char=True), None, None]
+        self.task.cds.clear()
+        self.task._cd_dim_text = True
+        row = []
+        for name, value in [('resonance', '1.3'), ('liberation', '18.0')]:
+            box = self.task.get_box_by_name('box_' + name)
+            row.append(SimpleNamespace(name=value, x=box.x, width=box.width))
+        # Simulate a partial row. The omitted slot uses actual pixels and the real OCR backend.
+        frame = self.task.frame
+        with patch.object(self.task, '_cd_ocr_text', return_value=row), \
+                patch.object(self.task, 'ocr', wraps=self.task.ocr) as read:
+            self.task.refresh_cd()
+        read.assert_called_once()
+        self.assertIs(read.call_args.kwargs['frame'], frame)
+        self.assertEqual(self.task.cds[0]['echo'], 14.1)
+        self.assertTrue(self.task._cd_dim_text)
+
     def test_merged_ocr_box_is_read_per_skill(self):
         # The row reader can return R's number in a single box spanning E/Q/R.
         self.task.do_reset_to_false()

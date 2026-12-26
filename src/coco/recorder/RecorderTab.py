@@ -24,7 +24,8 @@ from ok.ui.qt.kit.theme import theme
 from ok.ui.qt.widget.CustomTab import CustomTab
 from src.coco.gui.compact import compact_card, compact_page, flow_row
 
-from .diagnostics import analyze_run, comparison_rows, diagnostic_text, team_names, timing_environment, timing_rows
+from .diagnostics import (analyze_run, comparison_rows, counter_rows, diagnostic_text, team_names,
+                          timing_environment, timing_rows)
 from .hooks import recorder_for
 from .gamelog import game_text, load_game_log
 from .recording import recordings, run_directory
@@ -525,7 +526,18 @@ class AxisRecorderTab(CustomTab):
         self.timing_table.verticalHeader().hide()
         self.timing_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.timing_table.horizontalHeader().setStretchLastSection(True)
-        self.pages.addWidget(self.timing_table)
+        self.timing_page = QWidget()
+        timing_layout = QVBoxLayout(self.timing_page)
+        timing_layout.setContentsMargins(0, 0, 0, 0)
+        timing_layout.addWidget(self.timing_table, 3)
+        self.counter_table = QTableWidget(0, 2)
+        self.counter_table.setHorizontalHeaderLabels([self.tr('Counters'), self.tr('Value')])
+        self.counter_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.counter_table.verticalHeader().hide()
+        self.counter_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.counter_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        timing_layout.addWidget(self.counter_table, 2)
+        self.pages.addWidget(self.timing_page)
         self.page_tabs.current_changed.connect(self._on_page_tab_changed)
         self.pages.currentChanged.connect(self._on_page_index_changed)
         self.add_widget(self.pages, stretch=1)
@@ -589,20 +601,23 @@ class AxisRecorderTab(CustomTab):
 
     def _show_timing(self, timing):
         rows = list(timing_rows(timing, self.tr))
+        counters = list(counter_rows(timing, self.tr))
         summary = timing_environment(timing, self.tr)
         self.timing_summary.setText(summary)
         self.timing_summary.setVisible(bool(summary) and self.page_tabs.current_key() == 'timing')
-        has_timing = bool(rows or summary)
+        has_timing = bool(rows or counters or summary)
         if not has_timing and self.page_tabs.current_key() == 'timing':
             self.page_tabs.set_current('events')
         self.timing_tab.setVisible(has_timing)
-        self.timing_table.setRowCount(len(rows))
-        for row, values in enumerate(rows):
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                if column:
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                self.timing_table.setItem(row, column, item)
+        for table, content in ((self.timing_table, rows), (self.counter_table, counters)):
+            table.setVisible(bool(content))
+            table.setRowCount(len(content))
+            for row, values in enumerate(content):
+                for column, value in enumerate(values):
+                    item = QTableWidgetItem(value)
+                    if column:
+                        item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                    table.setItem(row, column, item)
 
     def showEvent(self, event):
         super().showEvent(event)

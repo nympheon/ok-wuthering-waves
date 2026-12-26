@@ -12,6 +12,7 @@ from src.task.BaseCombatTask import BaseCombatTask, CharDeadException, CharReviv
 from src.task.WWOneTimeTask import WWOneTimeTask
 from ok import find_boxes_by_name
 from src.task.task_icons import task_icon
+from src.task.echo_hunt import EchoHunt, prompt
 
 logger = Logger.get_logger(__name__)
 
@@ -20,7 +21,7 @@ class RealmRestartError(WaitFailedException):
     """An unverified restart must bypass generic dialog and teleport recovery."""
 
 
-class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
+class FarmEchoTask(EchoHunt, WWOneTimeTask, BaseCombatTask):
     owns_switch_healer_config = True
     _collecting_echo = False
     TELEPORT_CHOICES = {
@@ -102,8 +103,11 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
                 self.config[name_key] = option
 
     def on_combat_check(self):
-        if not self._in_realm:
-            self.incr_drop(self.pick_f(handle_claim=True))
+        if not self._in_realm and not self._collecting_echo:
+            self._pickup_uncertain = False
+            self.incr_drop(self.pick_echo(wait_for_prompt=False))
+            if self._pickup_uncertain:
+                self.info_incr('Unconfirmed pickups')
         self.in_realm_check(20)
         return True
 
@@ -126,6 +130,8 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
         return super()._unbuffed_non_main_target(current_char, candidates)
 
     def revive_action(self):
+        self.is_revived = False
+        self._farm_phase('recover', deaths=(self.farm_status or {}).get('deaths', 0) + 1)
         if self._in_realm:
             # 副本内只有开启传送才能回到 boss，此时先退本回血，由 do_run 重新传送
             if not self.teleport_to_boss_enabled():
@@ -137,15 +143,20 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
             self.run_until(lambda: False, 's', 1, running=True)
             self.teleport_to_nearest_boss()
             self.sleep(0.5)
-            self.run_until(lambda: self.in_combat() or self.find_treasure_icon(), 'w', time_out=12, running=True,
-                           target=True)
+            reached = self.run_until(lambda: self.in_combat() or self.find_treasure_icon(), 'w', time_out=12,
+                                     running=True, target=True)
+            if not reached:
+                return False
             self.execute_treasure_hunt()
+            if not self.in_combat() and not self.wait_until(self.in_combat, time_out=12, settle_time=0):
+                return False
         except TaskDisabledException:
             raise
         except Exception as error:
             logger.error('Open-world boss recovery failed', error)
             return False
         self.is_revived = True
+        self._farm_phase('restart', recovered=self.farm_status.get('recovered', 0) + 1)
         return True
 
     def run(self, retries=3):
@@ -166,13 +177,20 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
             # 有上限: 认不出的双按钮弹窗会被当成领奖弹窗关掉, 重进后又弹, 无限循环 (#1649)
             if retries > 0 and (self.handle_claim_button() or self.handle_monthly_card()
                                 or self.handle_cloud_disconnect()):
-                self.run(retries - 1)
+                self._resume_farm = True
+                return self.run(retries - 1)
             else:
                 raise
 
     def do_run(self, max_recovery_retries=3):
-        count = 0
-        recovery_retries = 0
+        previous = self.farm_status if getattr(self, '_resume_farm', False) else None
+        self._resume_farm = False
+        count = previous['completed'] if previous else 0
+        recovery_retries = previous.get('retries', 0) if previous else 0
+        self.aim_boss = None
+        self._pickup_pending = self._pickup_uncertain = self._pickup_interrupted = False
+        self.farm_status = previous
+        self._farm_phase('restart', completed=count, total=self.config.get('Repeat Farm Count', 0))
         self.realm_entry_at_heal_point = False
         self._in_realm = self.in_realm()
         self.manage_boss_parameters()
@@ -185,6 +203,7 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
             self.teleport_to_configured_boss_and_prepare()
         while count < self.config.get("Repeat Farm Count", 0):
             reteleport = False
+            self._farm_phase('restart', completed=count, retries=recovery_retries, boss=self.aim_boss)
             try:
                 self.in_realm_check(60)
                 self.log_debug(f'开始刷取声骸，目标次数 {count}，处于异界 {self._in_realm}')
@@ -214,6 +233,7 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
                 if self._fight_after_restart(attempted_restart):
                     count += 1
                     recovery_retries = 0
+                    self._farm_phase('pickup', completed=count, retries=0)
                     self.collect_echo_after_combat()
                     continue
             except CombatInterrupted as error:
@@ -236,11 +256,15 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
 
             recovery_retries += 1
             if recovery_retries >= max_recovery_retries:
+                self._farm_phase('failed', retries=recovery_retries)
                 self.log_info(self.tr('farm 4c: exceeded recovery retries ({max_recovery_retries}), stop farming').format(max_recovery_retries=max_recovery_retries),
                               notify=True)
                 return
             if reteleport:
                 self.teleport_to_configured_boss_and_prepare()
+                if self.farm_status['phase'] == 'recover':
+                    self._farm_phase('restart', recovered=self.farm_status.get('recovered', 0) + 1)
+        self._farm_phase('finished', completed=count)
 
     def _fight_after_restart(self, attempted_restart):
         # A chest or an F press alone does not prove that the boss spawned.
@@ -258,14 +282,19 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
         self.sleep(self.combat_wait_time)
         self.log_info(self.tr('combat_wait_time: {combat_wait_time}').format(combat_wait_time=self.combat_wait_time))
         self.check_boss_name()
+        self._farm_phase('combat', boss=self.aim_boss)
+        self._pickup_pending = False
         return self.combat_once(wait_combat_time=5, raise_if_not_found=False, require_completed=True)
 
     def collect_echo_after_combat(self):
         self._collecting_echo = True
+        self._pickup_uncertain = self._pickup_interrupted = False
         try:
             if self.pick_echo():
                 logger.info('声骸就在角色面前')
                 dropped = True
+            elif self._pickup_interrupted or self._pickup_pending:
+                dropped = False
             else:
                 self.middle_click(after_sleep=0.2)
                 method = self.config.get('Echo Pickup Method', 'Walk')
@@ -275,11 +304,14 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
                     dropped = self.walk_find_echo()
                 logger.info(f'{method} 声骸搜索结果 {dropped}')
             self.incr_drop(dropped)
+            if self._pickup_uncertain and not dropped:
+                self.info_incr('Unconfirmed pickups')
+            self._farm_phase('restart')
             if not self.bypass_end_wait:
                 self.wait_until(self.in_combat, raise_if_not_found=False,
                                 time_out=5 if dropped and not self._has_treasure else 1)
         finally:
-            self._collecting_echo = False
+            self._collecting_echo = self._pickup_interrupted = False
 
     def realm_restart_state(self, *, allow_realm=True):
         if self.ocr(0.25, 0.48, 0.75, 0.63, match=re.compile(
@@ -405,12 +437,14 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
             return 'f'
 
         self.middle_click(after_sleep=0.2)
+        right_held = False
         self.send_key_down(direction)
-        self.sleep(0.1)
-        self.mouse_down(key='right')
-        start = time.time()
         try:
-            while time.time() - start < time_out:
+            self.sleep(0.1)
+            self.mouse_down(key='right')
+            right_held = True
+            start = time.monotonic()
+            while time.monotonic() - start < time_out:
                 if self.in_combat(target=True) or self.in_combat():
                     return 'combat'
                 if self.find_f_with_text():
@@ -418,13 +452,15 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
                 self.middle_click(interval=0.5)
                 self.sleep(0.02)
         finally:
-            self.send_key_up(direction)
-            self.sleep(0.1)
-            self.mouse_up(key='right')
+            try:
+                self.send_key_up(direction)
+            finally:
+                if right_held:
+                    self.mouse_up(key='right')
         raise RuntimeError(self.tr('Teleport to boss failed: can not walk to combat or F'))
 
     def enter_configured_boss_realm_from_f(self):
-        if not self.wait_until(self.find_f_with_text, time_out=2, raise_if_not_found=False):
+        if not self.wait_until(lambda: prompt(self) in ('entrance', 'restart'), time_out=2, raise_if_not_found=False):
             raise RuntimeError(self.tr('Teleport to boss failed: can not find F before entering realm'))
         self.send_key('f', after_sleep=3)
         self.click_configured_boss_level()
@@ -493,12 +529,18 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
                     self.scroll_and_click_buttons()
                 self.wait_until(self.in_combat, raise_if_not_found=False, time_out=300)
             if boss in ('Fenrico') and not self._in_realm:
-                while self.find_f_with_text():
+                for _ in range(3):
+                    if not self.find_f_with_text():
+                        break
                     self.sleep(1)
-                    self.incr_drop(self.pick_echo())
+                    if not self.pick_echo():
+                        break
+                    self.incr_drop(True)
                 try:
                     self.teleport_to_nearest_boss()
                     self.sleep(2)
+                except TaskDisabledException:
+                    raise
                 except Exception:
                     self.log_info(self.tr('Fenrico teleport_to_nearest_boss failed'))
                     self.ensure_main()
@@ -595,25 +637,20 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
         self.switch_char_time_out = 5 if self._in_realm else 3
 
     def go_to_boss_minimap(self, threshold=0.5, time_out=15):
-        start_time = time.time()
-        current_direction = None
-        current_adjust = None
+        start_time = time.monotonic()
+        current_direction = current_adjust = None
         self.center_camera()
-        while time.time() - start_time < time_out:
-            self.sleep(0.01)
-            if self.in_combat(target=True):
-                break
-            angle = self.get_mini_map_turn_angle('boss_check_mark_minimap', threshold=threshold, x_offset=-1,
-                                                 y_offset=1)
-            if angle is None:
-                angle = 0
-            current_direction, current_adjust, should_continue = self._navigate_based_on_angle(
-                angle, current_direction, current_adjust
-            )
-            if should_continue:
-                continue
-
-        self._stop_movement(current_direction)
+        try:
+            while time.monotonic() - start_time < time_out:
+                self.sleep(0.01)
+                if self.in_combat(target=True):
+                    break
+                angle = self.get_mini_map_turn_angle('boss_check_mark_minimap', threshold=threshold,
+                                                     x_offset=-1, y_offset=1)
+                current_direction, current_adjust, _ = self._navigate_based_on_angle(
+                    angle or 0, current_direction, current_adjust)
+        finally:
+            self._stop_movement(current_direction)
         if not self.in_combat(target=True):
             self.teleport_to_nearest_boss()
             self.sleep(0.5)
@@ -629,43 +666,48 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
             (h, w) = boss_template.mat.shape[:2]
             center = (w // 2, h // 2)
             targets = []
-            for angle in range(0, 270, 90):
+            for angle in range(0, 360, 90):
                 # Rotate the template image
                 rotation_matrix = cv2.getRotationMatrix2D(center, -angle, 1.0)
                 template = cv2.warpAffine(original_mat, rotation_matrix, (w, h))
                 boxes = self.find_feature(box=self.box_of_screen(0.3, 0.3, 0.7, 0.7), template=template, threshold=0.7)
                 targets.extend(boxes)
-                box = max(targets, key=lambda box: box.confidence, default=None)
-            if box is None:
-                raise Exception(self.tr('boss not found'))
+            box = max(targets, key=lambda box: box.confidence, default=None)
         return box
 
     def teleport_to_nearest_boss(self):
-        if self.aim_boss is not None:
-            self.log_info(self.tr('teleport_to_nearest_boss {aim_boss}').format(aim_boss=self.aim_boss))
+        # Prefer the observed boss. Use a profile only if the map has no matching marker.
+        target = self.aim_boss
+        if not target:
+            self.send_key('m', after_sleep=2)
+            boss = self.config.get('Boss')
+            if boss == 'Nameless Explorer':
+                self.click(0.06, 0.50, after_sleep=0.5)
+            box = self.find_boss_check_mark()
+            if box:
+                self.log_info(self.tr('teleport_to_nearest_boss {box}').format(box=box))
+                self.click_box(box)
+            else:
+                self.send_key('esc', after_sleep=0.5)
+                target = {
+                    'Sentry Construct': '异构武装', 'Fenrico': '芬莱克', 'Nameless Explorer': '无铭探索者',
+                    'Fallacy of No Return': '无归的谬误', 'Lioness of Glory': '荣耀狮像',
+                    'Lorelei': '罗蕾莱', 'Hyvatia': '海维夏',
+                }.get(boss)
+                if not target or self.game_lang != 'zh_CN':
+                    raise WaitFailedException(self.tr('boss not found'))
+        if target:
+            self.log_info(self.tr('teleport_to_nearest_boss {aim_boss}').format(aim_boss=target))
             self.ensure_main(time_out=180)
-            self.openF2Book("gray_book_all_monsters")
-            self.click(0.13, 0.14, after_sleep=0.5)
-            self.input_text(self.aim_boss)
-            self.click(0.39, 0.13, after_sleep=0.5)
-            self.click(0.13, 0.24, after_sleep=0.5)
-            self.click(0.89, 0.92, after_sleep=1)
-            self.click(0.89, 0.92)
-            self.wait_in_team_and_world(time_out=30, raise_if_not_found=False)
-            return
-        self.send_key('m', after_sleep=2)
-
-        boss = self.config.get('Boss')
-        if boss == 'Nameless Explorer':
-            self.click(0.06, 0.50, after_sleep=0.5)  # 无铭探索者图标在上层地图，切换到上层
-
-        box = self.find_boss_check_mark()
-
-        self.log_info(self.tr('teleport_to_nearest_boss {box}').format(box=box))
-        if box:
-            self.click_box(box)
-            self.wait_click_travel()
-            self.wait_in_team_and_world(time_out=30)
+            self.openF2Book('gray_book_boss')
+            boss_book.open_category(self, 'qiangdi')
+            boss_book.click_boss(self, 'qiangdi', target, 1)
+            if boss_entry.wait_after_book_click(self):
+                raise WaitFailedException(self.tr('Teleport to boss failed'))
+        self.wait_click_travel()
+        if not self.wait_until(self.in_world, time_out=30, settle_time=0):
+            raise WaitFailedException(self.tr('Teleport to boss failed'))
+        self.sleep(0.5)
 
     def click_boss_octagon(self):
         # === 1. 读取图像 ===
@@ -758,19 +800,28 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
 
     def scroll_and_click_buttons(self):
         self.sleep(0.2)
-        start = time.time()
+        start = time.monotonic()
         interacted = False
         if self._has_treasure and not self.find_f_with_text():
             self.scroll_relative(0.5, 0.5, 1)
             self.sleep(0.2)
-        while self.find_f_with_text() and not self.in_combat() and time.time() - start < 5:
-            interacted = True
+        for _ in range(2):
+            icon = self.find_f_with_text()
+            if not icon or self.in_combat() or time.monotonic() - start >= 5:
+                break
+            selected = prompt(self, icon)
+            if selected == 'restart_below':
+                self.scroll_relative(0.5, 0.5, 1)
+                self.sleep(0.2)
+                selected = prompt(self)
+            if selected != 'restart':
+                break
             self.log_info(self.tr('scroll_and_click_buttons'))
-            self.scroll_relative(0.5, 0.5, 1)
-            self.sleep(0.2)
             self.send_key('f')
+            interacted = True
             if self.handle_claim_button():
                 self._has_treasure = True
+                break
         return interacted
 
     def walk_to_treasure_and_restart(self):
@@ -799,8 +850,7 @@ class FarmEchoTask(WWOneTimeTask, BaseCombatTask):
                                 click_after_delay=0.5, threshold=0.8)
 
     def check_boss_name(self):
-        # self.combat_wait_time = self.config.get("Combat Wait Time", 0)
-        # self.set_night = self.config.get('Change Time to Night')
+        self.aim_boss = None
         if self.game_lang != 'zh_CN':
             return
         texts = self.ocr(box=self.box_of_screen(1269 / 3840, 10 / 2160, 2533 / 3840, 140 / 2160, hcenter=True),

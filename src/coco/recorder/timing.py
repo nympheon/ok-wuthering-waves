@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from functools import cache, wraps
 from threading import Lock, get_ident
 from time import monotonic
+from weakref import ref
 
 import cv2
 
@@ -36,6 +37,29 @@ def note_reuse(task, kind):
     timing = timing_for(getattr(task, 'executor', None), task)
     if timing is not None:
         timing.reuse(kind)
+
+
+def note_count(task, key):
+    timing = timing_for(getattr(task, 'executor', None), task)
+    if timing is not None:
+        timing.count(key)
+
+
+def wgc_readbacks(executor):
+    """Optional native session counters, sampled at run boundaries without requesting a frame."""
+    try:
+        session = getattr(getattr(executor, 'method', None), 'session', None)
+        stats = getattr(session, 'stats', None)
+        if callable(stats):
+            sample = stats()
+            if isinstance(sample, dict):
+                counters = {key: sample[key] for key in ('slow_readbacks', 'readback_timeouts', 'readback_bytes')
+                            if isinstance(sample.get(key), int) and sample[key] >= 0}
+                return id(session), counters
+    except Exception:
+        # The window may be closing or the capture session being replaced.
+        pass
+    return None
 
 
 def timed_task_method(key, *, only_success=False):
@@ -111,6 +135,7 @@ class _SwitchAttempt:
     sent: float
     returned: float | None
     saw_hud: bool = False
+    retried: bool = False
     hidden_since: float | None = None
     hidden: float = 0.0
 
@@ -119,9 +144,13 @@ class CombatTiming:
     def __init__(self):
         self._durations = defaultdict(_Distribution)
         self._reuse = Counter(frame=0, hud=0, cooldown=0, concerto=0)
-        self._counts = Counter(switch_retries=0, switch_slow=0, switch_unfinished=0, frame_noncontiguous=0)
+        self._counts = Counter(switch_retries=0, switch_slow=0, switch_unfinished=0, frame_noncontiguous=0,
+                               switch_confirmed=0, switch_first=0, switch_timeouts=0,
+                               polls=0, frame_requests=0, frames_returned=0,
+                               relock_attempts=0, relock_recovered=0, liberation_unconfirmed=0, interrupted=0)
+        self._latest_frame = None
         self._layout = {}
-        self._switch = SwitchTracker()
+        self.switch_tracker = SwitchTracker()
         self._decision = self._attempt = None
         self._await_handoff = False
         self._last_input = None
@@ -142,6 +171,23 @@ class CombatTiming:
         with self._lock:
             self._reuse[kind] += 1
 
+    def count(self, key):
+        with self._lock:
+            self._counts[key] += 1
+
+    def frame_return(self, image, requested, returned):
+        with self._lock:
+            self._counts['frame_requests'] += 1
+            self._durations['frame'].add(returned - requested)
+            self._latest_frame = None
+            if image is not None:
+                self._counts['frames_returned'] += 1
+                # Do not retain the pixels or infer source-frame times from the clock here.
+                try:
+                    self._latest_frame = ref(image), returned
+                except TypeError:
+                    pass  # Backends without weak references cannot prove frame identity.
+
     def frame_layout(self, image):
         with self._lock:
             if not image.flags.c_contiguous:
@@ -150,10 +196,13 @@ class CombatTiming:
             self._layout = dict(shape=list(image.shape), strides=list(image.strides),
                                 contiguous=bool(image.flags.c_contiguous))
 
-    def decide(self, target, *, await_handoff=False):
+    def decide(self, target, *, await_handoff=False, frame=None):
         with self._lock:
             if self._decision is None or self._decision[0] != target:
-                self._decision = target, monotonic()
+                now = monotonic()
+                self._decision = target, now
+                if frame is not None and self._latest_frame and self._latest_frame[0]() is frame:
+                    self._durations['frame_decision'].add(now - self._latest_frame[1])
             self._await_handoff = await_handoff
 
     def finish_switch(self):
@@ -167,14 +216,15 @@ class CombatTiming:
     def _press(self, target, when, returned):
         if self._attempt is not None:
             if self._attempt.target == target:
+                self._attempt.retried = True
                 self._counts['switch_retries'] += 1
                 return
             self._counts['switch_unfinished'] += 1
             self._attempt = None
-        if self._switch.last_visible == target:
+        if self.switch_tracker.last_visible == target:
             return
         self._attempt = _SwitchAttempt(target, when, returned)
-        if self._switch.hidden_since is not None:
+        if self.switch_tracker.hidden_since is not None:
             self._attempt.hidden_since = when
         if self._decision is not None and self._decision[0] == target:
             self._durations['switch_prepare'].add(when - self._decision[1])
@@ -201,6 +251,10 @@ class CombatTiming:
             attempt.saw_hud = True
         # Shared macros need several consistent frames when the party count is uncertain.
         if slot == attempt.target and (confirmed or not self._await_handoff):
+            if confirmed:
+                self._counts['switch_confirmed'] += 1
+                if not attempt.retried:
+                    self._counts['switch_first'] += 1
             elapsed = when - attempt.sent
             self._durations['switch_target'].add(elapsed)
             self._durations['switch_hidden'].add(attempt.hidden)
@@ -221,8 +275,9 @@ class CombatTiming:
             elif event['kind'] == 'field':
                 self._hud(event.get('slot'), when)
             # Keep the legacy statistic (visible time only, up to four seconds).
-            if switch := self._switch.observe(event):
+            if switch := self.switch_tracker.observe(event):
                 self._durations['switch'].add(switch.duration)
+                return switch
 
     def summary(self):
         with self._lock:

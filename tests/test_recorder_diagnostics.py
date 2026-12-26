@@ -116,6 +116,10 @@ class TestRecorderDiagnostics(unittest.TestCase):
         self.assertAlmostEqual(report.on_field[2], 1.4)
         self.assertEqual(report.entries[2], [0])
 
+    def test_retry_after_four_visible_seconds_does_not_reset_first_press(self):
+        events = [field(0, 0), key(1, '2'), key(5.1, '2'), field(5.2, 1)]
+        self.assertEqual(analyze_run(header(), dict(t=6), events).switches, [])
+
     def test_automated_f_source_and_cluster_overlap_ignore_pickup_release_and_manual_keys(self):
         events = [
             field(0, 0), key(1, '2'), field(1.25, 1),
@@ -142,7 +146,7 @@ class TestRecorderDiagnostics(unittest.TestCase):
         self.assertEqual(rows['Complete rotations'], ['2', '2', '+0'])
         self.assertEqual(rows['Median rotation (s)'], ['5.00', '3.50', '-1.50'])
         self.assertEqual(rows['On field · Augusta'], ['4.0 s / 1 entries', '2.0 s / 1 entries', '-2.0 s / +0 entries'])
-        self.assertEqual(rows['Rotation anchor'], ['Iuno', 'Iuno', '—'])
+        self.assertEqual(rows['Rotation anchor'], ['Iuno', 'Iuno', ''])
 
     def test_automation_hook_records_actual_f_break_caller(self):
         from src.combat.CombatCheck import CombatCheck

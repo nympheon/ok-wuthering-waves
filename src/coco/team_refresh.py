@@ -2,11 +2,59 @@
 
 import time
 
-from src.char.CharFactory import _find_registered_char, char_dict, find_best_portrait
+from src.char.CharFactory import _find_registered_char, char_dict, find_best_portrait, has_team_snapshots
 
 
 class TeamChangedException(BaseException):
     """Unwind workshop rotations, including ones that catch Exception."""
+
+
+def _third_portrait(task):
+    box = task.get_box_by_name('box_char_3')
+    if len(task.chars) == 3 and task.chars[2] is not None:
+        previous = char_dict.get(task.chars[2].char_name)
+        if previous and _find_registered_char(task, box, previous, threshold=TeamRefresh.KEEP_THRESHOLD):
+            return previous['canonical_name']
+    match = find_best_portrait(task, box, threshold=TeamRefresh.NEW_THRESHOLD)
+    return char_dict[match.name]['canonical_name'] if match is not None else None
+
+
+def _obscured_party_slot(task):
+    """Only after a third portrait contradicts the HUD, recheck glyphs without their border."""
+    frame = task.executor.nullable_frame()
+    if frame is None:
+        return None
+    shown = []
+    for name in ('char_1_text', 'char_2_text', 'char_3_text'):
+        # A darkened border can obscure a digit while the glyph itself is unambiguous.
+        # Keep the 0.8 threshold and restrict the search to the digit's original position.
+        glyph = task.get_feature_by_name(name).mat
+        border = max(1, min(glyph.shape[:2]) // 14)
+        inner = glyph[border:-border, border:-border]
+        shown.append(task.find_one(name, box=task.get_box_by_name(name), template=inner,
+                                   frame=frame, threshold=0.8) is not None)
+    return shown.index(False) if sum(shown) == 2 else None
+
+
+def resolve_roster(task, team):
+    """Keep stable parties immediate. Require extra evidence only for a short HUD."""
+    visible, index, count = team
+    previous = getattr(task, '_short_party_at', None)
+    task._short_party_at = None
+    # Frozen endgame teams already reject partial loads and retry on a fresh frame.
+    if not visible or count != 2 or len(task.chars) != 3 or has_team_snapshots(task):
+        return team
+    if _third_portrait(task):
+        current = _obscured_party_slot(task)
+        if current is None:
+            return False, -1, count
+        return True, current, 3
+    if task.chars[2] is None:
+        return team
+    frame_at = getattr(task.executor, '_last_frame_time', None)
+    task._short_party_at = frame_at
+    confirmed = previous is not None and frame_at is not None and frame_at != previous
+    return confirmed, index, count
 
 
 class TeamRefresh:
@@ -36,6 +84,20 @@ class TeamRefresh:
         visible, _, count = task.in_team()
         if not visible:
             self.pending = ()
+            self.next_check = now + self.RETRY_INTERVAL
+            return
+
+        # A changed party size can leave the first two portraits untouched.
+        had_third = len(task.chars) == 3 and task.chars[2] is not None
+        if (count == 3) != had_third:
+            portrait = _third_portrait(task)
+            signature = (count, portrait)
+            if (count == 3) == bool(portrait):
+                if signature == self.pending and frame_at is not None:
+                    raise TeamChangedException(f'队伍人数已变为 {count}')
+                self.pending = signature
+            else:
+                self.pending = ()
             self.next_check = now + self.RETRY_INTERVAL
             return
 

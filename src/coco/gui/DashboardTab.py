@@ -81,7 +81,7 @@ class DashboardTab(CustomTab):
         self.metrics = []
         self.duration = self._metric(self.tr('Elapsed'))
         self.switches = self._metric(self.tr('Switches'))
-        self.switch_delay = self._metric(self.tr('Switch delay'))
+        self.switch_delay = self._metric(self.tr('Switch delay · median of last 20'))
         self.input_count = self._metric(self.tr('Inputs'))
         self.rotation = self._metric(self.tr('Latest rotation'))
         self._arrange_metrics()
@@ -89,14 +89,14 @@ class DashboardTab(CustomTab):
 
         self.party = Label('', 'body', word_wrap=True)
         self.party.setTextFormat(Qt.TextFormat.PlainText)
-        compact_card(self, self.tr('Party'), self.party)
+        self.party_card = compact_card(self, self.tr('Party'), self.party)
         self.timeline = AxisTimeline(self)
-        compact_card(self, self.tr('Last 30 seconds'), self.timeline)
+        self.timeline_card = compact_card(self, self.tr('Last 30 seconds'), self.timeline)
         self.logs = QPlainTextEdit()
         self.logs.setReadOnly(True)
         self.logs.setMinimumHeight(140)
         self.logs.document().setMaximumBlockCount(80)
-        compact_card(self, self.tr('Combat logs'), self.logs, stretch=1)
+        self.logs_card = compact_card(self, self.tr('Combat logs'), self.logs, stretch=1)
 
         self._last_log = None
         self._last_static_key = None
@@ -110,7 +110,8 @@ class DashboardTab(CustomTab):
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(4)
         layout.addWidget(Label(title, 'secondary', word_wrap=True))
-        value = Label('—', 'subtitle')
+        value = Label('', 'subtitle')
+        card.hide()
         layout.addWidget(value)
         self.metrics.append(card)
         return value
@@ -123,13 +124,25 @@ class DashboardTab(CustomTab):
         width = self.viewport().width() - self.vBoxLayout.contentsMargins().left() * 2
         minimum = self.fontMetrics().horizontalAdvance('00:00.000') + 52
         columns = 5 if width >= 5 * minimum else 3 if width >= 3 * minimum else 2
-        if columns == getattr(self, '_metric_columns', None):
+        visible = [c for c in self.metrics if not c.isHidden()]
+        columns = min(columns, len(visible))
+        key = columns, tuple(visible)
+        if key == getattr(self, '_metric_layout', None):
             return
-        self._metric_columns = columns
-        for index, card in enumerate(self.metrics):
+        self._metric_layout = key
+        for card in self.metrics:
+            self.stats.removeWidget(card)
+        for index, card in enumerate(visible):
             self.stats.addWidget(card, index // columns, index % columns)
         for index in range(5):
             self.stats.setColumnStretch(index, int(index < columns))
+
+    def _set_metrics(self, elapsed='', switches='', delay='', inputs='', rotation=''):
+        labels = self.duration, self.switches, self.switch_delay, self.input_count, self.rotation
+        for card, label, value in zip(self.metrics, labels, (elapsed, switches, delay, inputs, rotation)):
+            label.setText(value)
+            card.setVisible(bool(value))
+        self._arrange_metrics()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -173,6 +186,7 @@ class DashboardTab(CustomTab):
         self.notice.setText(notice)
         self.notice.setVisible(bool(notice))
 
+        self.timeline_card.setVisible(bool(snapshot and snapshot['events']))
         if not snapshot:
             self._last_static_key = None
             party_task = running if getattr(running, 'chars', None) else auto
@@ -182,27 +196,23 @@ class DashboardTab(CustomTab):
             self.timeline.set_data(0, {}, ())
             self.timeline.set_cursor(0)
             self._show_logs(())
-            for metric in (self.duration, self.switches, self.switch_delay, self.input_count, self.rotation):
-                metric.setText('—')
             started = getattr(running, 'combat_start', 0)
-            if getattr(running, '_in_combat', False) and started and not paused:
-                self.duration.setText(clock(max(0, time() - started)))
+            measuring = getattr(running, '_in_combat', False) and started and not paused
+            self._set_metrics(clock(max(0, time() - started)) if measuring else '')
             return
         if snapshot['end']:
-            static_key = (snapshot['header'].get('started'), snapshot['end'].get('t'), len(snapshot['logs']))
+            static_key = (snapshot['header'].get('date'), snapshot['end'].get('t'), len(snapshot['logs']))
             if self._last_static_key == static_key:
                 return
             self._last_static_key = static_key
         else:
             self._last_static_key = None
         elapsed = snapshot['elapsed']
-        self.duration.setText(clock(elapsed))
-        self.switches.setText(str(max(0, len(snapshot['switches']) - 1)))
         delays = snapshot['switch_delays']
-        self.switch_delay.setText(f'{median(delays) * 1000:.0f} ms' if delays else '—')
-        self.input_count.setText(str(snapshot['counts'].get('input', 0)))
         rotations = repeated_rotations(snapshot['switches'])
-        self.rotation.setText(f'{rotations[-1]:.2f} s' if rotations else '—')
+        self._set_metrics(clock(elapsed), str(snapshot.get('confirmed_switches', len(delays))),
+                          f'{median(delays) * 1000:.0f} ms' if delays else '',
+                          str(snapshot['counts'].get('input', 0)), f'{rotations[-1]:.2f} s' if rotations else '')
         members = snapshot['header']['team']
         self._show_party(members, snapshot['active'], snapshot['field_times'])
         team = {member['slot']: self.tr(member['name']) for member in members}
@@ -232,7 +242,8 @@ class DashboardTab(CustomTab):
             lines.append(f'{prefix}  {slot + 1}    ' + '  ·  '.join(part for part in details if part))
         if active is not None and not any(member['slot'] == active for member in team):
             lines.append(slot_name({}, active))
-        self.party.setText('\n'.join(lines) or self.tr('Party not recognized yet'))
+        self.party_card.setVisible(bool(lines))
+        self.party.setText('\n'.join(lines))
 
     def _toggle_recorder(self, checked):
         recorder = recorder_for(self.executor or getattr(og, 'executor', None))
@@ -241,6 +252,7 @@ class DashboardTab(CustomTab):
             self.refresh()
 
     def _show_logs(self, events):
+        self.logs_card.setVisible(bool(events))
         if events == self._last_log:
             return
         self._last_log = events
