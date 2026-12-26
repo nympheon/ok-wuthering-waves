@@ -1034,11 +1034,6 @@ msgstr ""
 "atributo principal quieras modificar y ordénalos por nivel desde 0 antes de "
 "comenzar."
 
-msgid "点击B进入背包, 在过滤器中选择需要强化的声骸, 并按照等级从0排序后开始."
-msgstr ""
-"Pulsa B para abrir la mochila, selecciona en el filtro los Ecos que quieras "
-"mejorar y ordénalos por nivel desde 0 antes de comenzar."
-
 msgid "游戏与回声语言必须为简体/繁体中文,必须16:9分辨率,使用1600x900以上分辨率, 勾选需要的, 没勾的都会自动合成"
 msgstr ""
 "El juego y EchoDesk deben estar en chino simplificado/tradicional; se "
@@ -1315,85 +1310,6 @@ msgstr ""
 msgid "farm_in_domain: death recovered, exiting domain"
 msgstr ""
 "Farmeo dentro del dominio: recuperación tras morir; se sale del dominio"
-
-msgid "Does not meet the requirements; discarding"
-msgstr "No cumple los requisitos; se descarta"
-
-msgid "Succeeded and locked"
-msgstr "Operación completada y Eco bloqueado"
-
-msgid "The first substat must be valid; discarding"
-msgstr "El primer atributo secundario debe ser válido; se descarta"
-
-msgid "Not enough remaining slots for the required valid substats; discarding"
-msgstr ""
-"No quedan suficientes espacios para los atributos válidos necesarios; se "
-"descarta"
-
-msgid "Failed to discard!"
-msgstr "No se pudo descartar"
-
-msgid "Failed to lock!"
-msgstr "No se pudo bloquear"
-
-msgid "Matching Echo found; task paused"
-msgstr "Se encontró un Eco válido; tarea en pausa"
-
-#, python-brace-format
-msgid ""
-"No more Echoes to enhance. Finished! Enhanced: {total}, matching: {matching}"
-msgstr ""
-"No hay más Ecos para mejorar. Finalizado. Mejorados: {total}, válidos: "
-"{matching}"
-
-#, python-brace-format
-msgid "ocr values: {texts}"
-msgstr "Resultados de OCR: {texts}"
-
-#, python-brace-format
-msgid ""
-"Cannot obtain both CRIT stats ({missing_crit} missing, {remaining_slots} "
-"slots left); discarding"
-msgstr ""
-"No se pueden obtener ambos atributos CRIT (faltan {missing_crit}, quedan "
-"{remaining_slots} espacios); se descarta"
-
-#, python-brace-format
-msgid "Combined CRIT score {total_score:.1f} < {minimum}; discarding"
-msgstr "Puntuación CRIT combinada {total_score:.1f} < {minimum}; se descarta"
-
-msgid "Cannot determine the Echo's discard state!"
-msgstr "No se puede determinar el estado de descarte del Eco"
-
-msgid "Discarded successfully!"
-msgstr "Descartado correctamente"
-
-msgid "Cannot determine the Echo's lock state!"
-msgstr "No se puede determinar el estado de bloqueo del Eco"
-
-msgid "Locked successfully!"
-msgstr "Bloqueado correctamente"
-
-msgid "Enable staged material insertion in enhancement settings!"
-msgstr "Activa la inserción de materiales por etapas en los ajustes de mejora"
-
-msgid "Enable simultaneous tuning in enhancement settings!"
-msgstr "Activa la afinación simultánea en los ajustes de mejora"
-
-msgid "Cannot find Enhance and Tune!"
-msgstr "No se encuentra Mejorar y afinar"
-
-#, python-brace-format
-msgid "Invalid substat {p} before both CRIT stats; discarding"
-msgstr "Atributo inválido {p} antes de ambos atributos CRIT; se descarta"
-
-#, python-brace-format
-msgid "First CRIT Rate {v} < {minimum}; discarding"
-msgstr "Primera probabilidad CRIT {v} < {minimum}; se descarta"
-
-#, python-brace-format
-msgid "First CRIT DMG {v} < {minimum}; discarding"
-msgstr "Primer daño CRIT {v} < {minimum}; se descarta"
 
 #, python-brace-format
 msgid "in_realm: {_in_realm}"
@@ -3072,15 +2988,6 @@ msgstr ""
 "Desactiva esta opción para quitar el navegador de la lista de dispositivos. "
 "Reinicia EchoDesk para aplicar el cambio."
 
-msgid "Alternate Substats"
-msgstr "Atributos secundarios alternativos"
-
-msgid ""
-"Optional second group. Either group must meet the same rules on its own."
-msgstr ""
-"Segundo grupo opcional. Se conserva si cualquiera de los grupos cumple por "
-"sí solo los mismos requisitos."
-
 msgid "The map opened instead of the challenge. Check the cultivation target."
 msgstr ""
 "Se abrió el mapa en lugar del desafío. Revisa el objetivo de desarrollo."
@@ -3589,3 +3496,15 @@ msgstr "Hay cambios locales. Revisa el código del equipo antes de sustituirlo."
 
 msgid "Local copy"
 msgstr "Copia local"
+
+msgid "在背包中筛选声骸，按等级升序排列并排除稀有胚子。已锁定的 +0 声骸也会强化，不达标就标记弃置。"
+msgstr "Filtra los Ecos por nivel ascendente y excluye los raros. También se mejoran los Ecos +0 bloqueados y se marcan para descartar si no cumplen los requisitos."
+
+msgid "强化目标"
+msgstr "Objetivo de mejora"
+
+msgid "成品设置"
+msgstr "Requisitos finales"
+
+msgid "设置必需词条、双暴要求和最低有效条数，启动任务时生效。"
+msgstr "Define los atributos secundarios obligatorios, los requisitos CRIT y el mínimo de atributos válidos. Los cambios se aplican al iniciar la tarea."

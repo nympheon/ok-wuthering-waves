@@ -757,12 +757,6 @@ msgstr "戰鬥前後切換到治療角色"
 msgid "Better Chance to Keep Character Alive"
 msgstr "提高角色生存率"
 
-msgid "Pause after Success"
-msgstr "符合條件後暫停"
-
-msgid "When a success occurs, send notification and pause task"
-msgstr "當強化出符合條件的聲骸並鎖定後，發送通知並暫停任務"
-
 msgid "Multi Account Daily Task"
 msgstr "多帳號一條龍"
 
@@ -1058,27 +1052,6 @@ msgstr "攻擊"
 msgid "批量强化声骸(游戏与回声语言必须为简体/繁体中文)"
 msgstr "批次強化聲骸(遊戲與回声語言必須為簡體/繁體中文)"
 
-msgid "点击B进入背包, 在过滤器中选择需要强化的声骸, 并按照等级从0排序后开始."
-msgstr "點擊B進入背包, 在過濾器中選擇需要強化的聲骸, 並按照等級從0排序後開始."
-
-msgid "必须有双爆"
-msgstr "必須有雙爆"
-
-msgid "双爆出现之前必须全有效词条"
-msgstr "雙爆出現之前必須全有效詞條"
-
-msgid "双爆总计>="
-msgstr "雙爆總計>="
-
-msgid "首条双爆>="
-msgstr "首條雙爆>="
-
-msgid "有效词条>="
-msgstr "有效詞條>="
-
-msgid "第一条必须为有效词条"
-msgstr "第一條必須為有效詞條"
-
 msgid "有效词条"
 msgstr "有效詞條"
 
@@ -1090,27 +1063,6 @@ msgstr "暴擊傷害"
 
 msgid "攻击百分比"
 msgstr "攻擊百分比"
-
-msgid "如果开启，声骸最终必须同时拥有暴击和暴击伤害。如果剩余孔位不足以凑齐双爆，则丢弃"
-msgstr "如果開啟，聲骸最終必須同時擁有暴擊和暴擊傷害。如果剩餘孔位不足以湊齊雙爆，則丟棄"
-
-msgid "开启后，在暴击或暴击伤害词条出现之前，前面的所有词条必须都在有效词条列表中"
-msgstr "開啟後，在暴擊或暴擊傷害詞條出現之前，前面的所有詞條必須都在有效詞條列表中"
-
-msgid "当声骸同时存在暴击和爆伤时，需要满足 暴击 + (爆伤/2) >= 此数值"
-msgstr "當聲骸同時存在暴擊和爆傷時，需要滿足 暴擊 + (爆傷/2) >= 此數值"
-
-msgid "仅检查第一条出现的暴击或暴击伤害是否满足条件, 爆伤/2"
-msgstr "僅檢查第一條出現的暴擊或暴擊傷害是否滿足條件, 爆傷/2"
-
-msgid "声骸满级时需达到的有效词条数量，若剩余孔位无法凑齐该数量，则停止强化并丢弃"
-msgstr "聲骸滿級時需達到的有效詞條數量，若剩餘孔位無法湊齊該數量，則停止強化並丟棄"
-
-msgid "如果开启，第一个副词条必须在有效词条列表中且符合数值要求，否则直接丢弃"
-msgstr "如果開啟，第一個副詞條必須在有效詞條列表中且符合數值要求，否則直接丟棄"
-
-msgid "定义哪些属性被视为有效"
-msgstr "定義哪些屬性被視為有效"
 
 msgid "游戏与回声语言必须为简体/繁体中文,必须16:9分辨率,使用1600x900以上分辨率, 勾选需要的, 没勾的都会自动合成"
 msgstr "遊戲與回声語言必須為簡體/繁體中文,必須16:9解析度,使用1600x900以上解析度, 勾選需要的, 沒勾的都會自動合成"
@@ -1494,79 +1446,6 @@ msgstr "副本刷取：超過恢復重試上限（{max_recovery_retries}），�
 
 msgid "farm_in_domain: death recovered, exiting domain"
 msgstr "副本內刷取：復活成功，正在退出副本"
-
-msgid "Does not meet the requirements; discarding"
-msgstr "不符合條件 丟棄"
-
-msgid "Succeeded and locked"
-msgstr "成功並上鎖"
-
-msgid "The first substat must be valid; discarding"
-msgstr "第一條必須為有效詞條, 丟棄"
-
-msgid "Not enough remaining slots for the required valid substats; discarding"
-msgstr "剩餘孔位不足以達到設定的有效詞條數量, 丟棄"
-
-msgid "Failed to discard!"
-msgstr "棄置失敗!"
-
-msgid "Failed to lock!"
-msgstr "上鎖失敗!"
-
-msgid "Matching Echo found; task paused"
-msgstr "符合條件的聲骸，已暫停任務"
-
-#, python-brace-format
-msgid ""
-"No more Echoes to enhance. Finished! Enhanced: {total}, matching: {matching}"
-msgstr "無可強化聲骸, 任務結束! 強化{total}個, 符合條件{matching}個"
-
-#, python-brace-format
-msgid "ocr values: {texts}"
-msgstr "OCR 識別結果：{texts}"
-
-#, python-brace-format
-msgid ""
-"Cannot obtain both CRIT stats ({missing_crit} missing, {remaining_slots} "
-"slots left); discarding"
-msgstr "無法湊齊雙爆 (缺{missing_crit}種, 剩{remaining_slots}孔), 丟棄"
-
-#, python-brace-format
-msgid "Combined CRIT score {total_score:.1f} < {minimum}; discarding"
-msgstr "雙爆總計 {total_score:.1f} < {minimum}，丟棄"
-
-msgid "Cannot determine the Echo's discard state!"
-msgstr "無法找到聲骸棄置狀態!"
-
-msgid "Discarded successfully!"
-msgstr "成功棄置!"
-
-msgid "Cannot determine the Echo's lock state!"
-msgstr "無法找到聲骸上鎖狀態!"
-
-msgid "Locked successfully!"
-msgstr "成功上鎖!"
-
-msgid "Enable staged material insertion in enhancement settings!"
-msgstr "強化設定需要開啟階段放入!"
-
-msgid "Enable simultaneous tuning in enhancement settings!"
-msgstr "強化設定需要開啟同步調諧!"
-
-msgid "Cannot find Enhance and Tune!"
-msgstr "找不到 強化並調諧!"
-
-#, python-brace-format
-msgid "Invalid substat {p} before both CRIT stats; discarding"
-msgstr "雙爆出現前存在無效詞條 {p}, 丟棄"
-
-#, python-brace-format
-msgid "First CRIT Rate {v} < {minimum}; discarding"
-msgstr "首條暴擊 {v} < {minimum}，丟棄"
-
-#, python-brace-format
-msgid "First CRIT DMG {v} < {minimum}; discarding"
-msgstr "首條爆傷 {v} < {minimum}，丟棄"
 
 #, python-brace-format
 msgid "in_realm: {_in_realm}"
@@ -3087,13 +2966,6 @@ msgid ""
 "apply."
 msgstr "關閉後，裝置清單將不再顯示瀏覽器。重新啟動 EchoDesk 後生效。"
 
-msgid "Alternate Substats"
-msgstr "備選有效詞條"
-
-msgid ""
-"Optional second group. Either group must meet the same rules on its own."
-msgstr "可選的第二組有效詞條。兩組分別判斷，任一組達標即可保留。"
-
 msgid "The map opened instead of the challenge. Check the cultivation target."
 msgstr "開啟了地圖，未進入挑戰。請檢查培養目標。"
 
@@ -3611,3 +3483,15 @@ msgstr "這份程式碼有本機修改，請先在隊伍程式碼中檢查。"
 
 msgid "Local copy"
 msgstr "本機副本"
+
+msgid "在背包中筛选声骸，按等级升序排列并排除稀有胚子。已锁定的 +0 声骸也会强化，不达标就标记弃置。"
+msgstr "在背包中篩選聲骸，依等級由低至高排序並排除稀有胚子。已鎖定的 +0 聲骸也會強化，未達標就標記棄置。"
+
+msgid "强化目标"
+msgstr "強化目標"
+
+msgid "成品设置"
+msgstr "成品設定"
+
+msgid "设置必需词条、双暴要求和最低有效条数，启动任务时生效。"
+msgstr "設定必需詞條、雙暴要求和最低有效詞條數，啟動任務時生效。"

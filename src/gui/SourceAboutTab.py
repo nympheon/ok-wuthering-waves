@@ -256,8 +256,11 @@ def _patch_default_startup_tab():
 
 
 def install_source_ui():
+    from src.echo_tuning.ui import install as install_tuning_panel
+
     # ok-script imports AboutTab inside MainWindow.__init__.
     # Replacing that factory avoids constructing its updater or starting checks.
     about_module = import_module('ok.ui.qt.about.AboutTab')
     about_module.AboutTab = SourceAboutTab
     _patch_default_startup_tab()
+    install_tuning_panel()

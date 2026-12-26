@@ -1111,9 +1111,6 @@ msgstr "🌊 무음 구역"
 msgid "点击B进入背包, 在过滤器中选择需要修改主属性的声骸, 并按照等级从0排序后开始."
 msgstr "B를 눌러 가방을 열고 필터에서 주 옵션을 변경할 에코를 선택한 뒤, 레벨 0부터 오름차순으로 정렬하고 시작하세요."
 
-msgid "点击B进入背包, 在过滤器中选择需要强化的声骸, 并按照等级从0排序后开始."
-msgstr "B를 눌러 가방을 열고 필터에서 강화할 에코를 선택한 뒤, 레벨 0부터 오름차순으로 정렬하고 시작하세요."
-
 msgid "游戏与回声语言必须为简体/繁体中文,必须16:9分辨率,使用1600x900以上分辨率, 勾选需要的, 没勾的都会自动合成"
 msgstr ""
 "게임과 EchoDesk 언어는 중국어 간체/번체여야 하며, 16:9 비율의 1600x900 이상 해상도가 필요합니다. 필요한 항목을 "
@@ -1374,80 +1371,6 @@ msgstr "던전 파밍: 복구 재시도 한도({max_recovery_retries})를 초과
 
 msgid "farm_in_domain: death recovered, exiting domain"
 msgstr "던전 내 파밍: 부활 후 던전에서 나갑니다"
-
-msgid "Does not meet the requirements; discarding"
-msgstr "조건을 충족하지 않아 폐기합니다"
-
-msgid "Succeeded and locked"
-msgstr "성공하여 잠갔습니다"
-
-msgid "The first substat must be valid; discarding"
-msgstr "첫 부가 속성이 유효하지 않아 폐기합니다"
-
-msgid "Not enough remaining slots for the required valid substats; discarding"
-msgstr "남은 슬롯으로 필요한 유효 부가 속성 수를 채울 수 없어 폐기합니다"
-
-msgid "Failed to discard!"
-msgstr "폐기 실패!"
-
-msgid "Failed to lock!"
-msgstr "잠금 실패!"
-
-msgid "Matching Echo found; task paused"
-msgstr "조건에 맞는 에코를 찾아 임무를 일시 정지했습니다"
-
-#, python-brace-format
-msgid ""
-"No more Echoes to enhance. Finished! Enhanced: {total}, matching: {matching}"
-msgstr "강화할 에코가 없습니다. 완료! 강화: {total}, 조건 충족: {matching}"
-
-#, python-brace-format
-msgid "ocr values: {texts}"
-msgstr "OCR 인식 결과: {texts}"
-
-#, python-brace-format
-msgid ""
-"Cannot obtain both CRIT stats ({missing_crit} missing, {remaining_slots} "
-"slots left); discarding"
-msgstr ""
-"치명타 속성 2종을 갖출 수 없습니다(부족: {missing_crit}, 남은 슬롯: {remaining_slots}). 폐기합니다"
-
-#, python-brace-format
-msgid "Combined CRIT score {total_score:.1f} < {minimum}; discarding"
-msgstr "치명타 합계 {total_score:.1f} < {minimum}. 폐기합니다"
-
-msgid "Cannot determine the Echo's discard state!"
-msgstr "에코의 폐기 상태를 확인할 수 없습니다!"
-
-msgid "Discarded successfully!"
-msgstr "폐기 성공!"
-
-msgid "Cannot determine the Echo's lock state!"
-msgstr "에코의 잠금 상태를 확인할 수 없습니다!"
-
-msgid "Locked successfully!"
-msgstr "잠금 성공!"
-
-msgid "Enable staged material insertion in enhancement settings!"
-msgstr "강화 설정에서 단계별 재료 투입을 켜세요!"
-
-msgid "Enable simultaneous tuning in enhancement settings!"
-msgstr "강화 설정에서 동시 튜닝을 켜세요!"
-
-msgid "Cannot find Enhance and Tune!"
-msgstr "강화 및 튜닝을 찾을 수 없습니다!"
-
-#, python-brace-format
-msgid "Invalid substat {p} before both CRIT stats; discarding"
-msgstr "치명타 속성 2종 전에 무효 부가 속성 {p}이(가) 나와 폐기합니다"
-
-#, python-brace-format
-msgid "First CRIT Rate {v} < {minimum}; discarding"
-msgstr "첫 치명타 확률 {v} < {minimum}. 폐기합니다"
-
-#, python-brace-format
-msgid "First CRIT DMG {v} < {minimum}; discarding"
-msgstr "첫 치명타 피해 {v} < {minimum}. 폐기합니다"
 
 #, python-brace-format
 msgid "in_realm: {_in_realm}"
@@ -2969,13 +2892,6 @@ msgid ""
 "apply."
 msgstr "끄면 기기 목록에서 브라우저가 사라집니다. 변경 사항을 적용하려면 EchoDesk를 다시 시작하세요."
 
-msgid "Alternate Substats"
-msgstr "대체 부옵션"
-
-msgid ""
-"Optional second group. Either group must meet the same rules on its own."
-msgstr "선택 사항인 두 번째 그룹입니다. 두 그룹 중 하나가 같은 조건을 단독으로 충족하면 보관합니다."
-
 msgid "The map opened instead of the challenge. Check the cultivation target."
 msgstr "도전 화면 대신 지도가 열렸습니다. 육성 목표를 확인하세요."
 
@@ -3457,3 +3373,15 @@ msgstr "이 코드에 로컬 수정 사항이 있습니다. 교체하기 전에 
 
 msgid "Local copy"
 msgstr "로컬 사본"
+
+msgid "在背包中筛选声骸，按等级升序排列并排除稀有胚子。已锁定的 +0 声骸也会强化，不达标就标记弃置。"
+msgstr "가방에서 에코를 레벨 오름차순으로 정렬하고 희귀한 에코는 제외하세요. 잠긴 +0 에코도 강화하며 조건에 맞지 않으면 폐기 표시를 합니다."
+
+msgid "强化目标"
+msgstr "강화 목표"
+
+msgid "成品设置"
+msgstr "완성 조건 설정"
+
+msgid "设置必需词条、双暴要求和最低有效条数，启动任务时生效。"
+msgstr "필수 부가 속성, 치명타 확률과 피해 조건, 유효 부가 속성의 최소 개수를 설정합니다. 작업 시작 시 적용됩니다."

@@ -1108,9 +1108,6 @@ msgstr "🌊 無音区"
 msgid "点击B进入背包, 在过滤器中选择需要修改主属性的声骸, 并按照等级从0排序后开始."
 msgstr "Bキーでバッグを開き、フィルターでメインステータスを変更する音骸を選択し、レベル0から昇順に並べて開始してください。"
 
-msgid "点击B进入背包, 在过滤器中选择需要强化的声骸, 并按照等级从0排序后开始."
-msgstr "Bキーでバッグを開き、フィルターで強化する音骸を選択し、レベル0から昇順に並べて開始してください。"
-
 msgid "游戏与回声语言必须为简体/繁体中文,必须16:9分辨率,使用1600x900以上分辨率, 勾选需要的, 没勾的都会自动合成"
 msgstr ""
 "ゲームとEchoDeskの言語は簡体字/繁体字中国語、解像度は16:9かつ1600x900以上が必要です。必要なものにチェックを入れると、未チェックのものは自動合成されます。"
@@ -1370,79 +1367,6 @@ msgstr "素材周回: 復帰の再試行上限（{max_recovery_retries}）を超
 
 msgid "farm_in_domain: death recovered, exiting domain"
 msgstr "秘境内周回: 復活したため、秘境から退出します"
-
-msgid "Does not meet the requirements; discarding"
-msgstr "条件を満たさないため、破棄します"
-
-msgid "Succeeded and locked"
-msgstr "成功し、ロックしました"
-
-msgid "The first substat must be valid; discarding"
-msgstr "最初のサブステータスが有効でないため、破棄します"
-
-msgid "Not enough remaining slots for the required valid substats; discarding"
-msgstr "残り枠では必要な有効サブステータス数に届かないため、破棄します"
-
-msgid "Failed to discard!"
-msgstr "破棄に失敗しました！"
-
-msgid "Failed to lock!"
-msgstr "ロックに失敗しました！"
-
-msgid "Matching Echo found; task paused"
-msgstr "条件に合う音骸が見つかったため、タスクを一時停止しました"
-
-#, python-brace-format
-msgid ""
-"No more Echoes to enhance. Finished! Enhanced: {total}, matching: {matching}"
-msgstr "強化できる音骸がありません。完了！強化: {total}、条件一致: {matching}"
-
-#, python-brace-format
-msgid "ocr values: {texts}"
-msgstr "OCR 認識結果: {texts}"
-
-#, python-brace-format
-msgid ""
-"Cannot obtain both CRIT stats ({missing_crit} missing, {remaining_slots} "
-"slots left); discarding"
-msgstr "クリティカル2種を揃えられません（不足: {missing_crit}、残り枠: {remaining_slots}）。破棄します"
-
-#, python-brace-format
-msgid "Combined CRIT score {total_score:.1f} < {minimum}; discarding"
-msgstr "クリティカル合計 {total_score:.1f} < {minimum} のため、破棄します"
-
-msgid "Cannot determine the Echo's discard state!"
-msgstr "音骸の破棄状態を確認できません！"
-
-msgid "Discarded successfully!"
-msgstr "破棄しました！"
-
-msgid "Cannot determine the Echo's lock state!"
-msgstr "音骸のロック状態を確認できません！"
-
-msgid "Locked successfully!"
-msgstr "ロックしました！"
-
-msgid "Enable staged material insertion in enhancement settings!"
-msgstr "強化設定で段階的な素材投入を有効にしてください！"
-
-msgid "Enable simultaneous tuning in enhancement settings!"
-msgstr "強化設定で同時チューニングを有効にしてください！"
-
-msgid "Cannot find Enhance and Tune!"
-msgstr "強化＆チューニングが見つかりません！"
-
-#, python-brace-format
-msgid "Invalid substat {p} before both CRIT stats; discarding"
-msgstr "クリティカル2種が揃う前に無効なサブステータス {p} が出たため、破棄します"
-
-#, python-brace-format
-msgid "First CRIT Rate {v} < {minimum}; discarding"
-msgstr "最初のクリティカル率 {v} < {minimum} のため、破棄します"
-
-#, python-brace-format
-msgid "First CRIT DMG {v} < {minimum}; discarding"
-msgstr "最初のクリティカルダメージ {v} < {minimum} のため、破棄します"
 
 #, python-brace-format
 msgid "in_realm: {_in_realm}"
@@ -2964,13 +2888,6 @@ msgid ""
 "apply."
 msgstr "オフにするとデバイス一覧からブラウザーが削除されます。設定を反映するには EchoDesk を再起動してください。"
 
-msgid "Alternate Substats"
-msgstr "代替サブステータス"
-
-msgid ""
-"Optional second group. Either group must meet the same rules on its own."
-msgstr "任意の第2グループです。どちらかのグループが単独で同じ条件を満たせば残します。"
-
 msgid "The map opened instead of the challenge. Check the cultivation target."
 msgstr "挑戦画面ではなくマップが開きました。育成目標を確認してください。"
 
@@ -3450,3 +3367,15 @@ msgstr "このコードにはローカルの変更があります。上書き前
 
 msgid "Local copy"
 msgstr "ローカルのコピー"
+
+msgid "在背包中筛选声骸，按等级升序排列并排除稀有胚子。已锁定的 +0 声骸也会强化，不达标就标记弃置。"
+msgstr "バッグで音骸を絞り込み、レベルの低い順に並べ、貴重な音骸は除外してください。ロック中の +0 音骸も強化し、条件を満たさなければ破棄マークを付けます。"
+
+msgid "强化目标"
+msgstr "強化目標"
+
+msgid "成品设置"
+msgstr "完成条件の設定"
+
+msgid "设置必需词条、双暴要求和最低有效条数，启动任务时生效。"
+msgstr "必須のサブステータス、クリティカル率とクリティカルダメージの条件、有効なサブステータスの最低数を設定します。タスク開始時に反映されます。"
