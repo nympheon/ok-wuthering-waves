@@ -21,12 +21,6 @@ def configure_process_identity():
     global_options.shortcut_supported = lambda: False
     # The pinned framework resolves this callable before constructing the app.
     ok.config_logger = partial(config_logger, name=LOG_NAME)
-    if (os.cpu_count() or 0) >= 16:
-        try:
-            import cv2
-            cv2.setNumThreads(8)
-        except Exception:
-            pass
     if os.name == 'nt':
         setter = ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID
         setter.argtypes = [ctypes.c_wchar_p]

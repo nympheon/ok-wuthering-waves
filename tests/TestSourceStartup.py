@@ -130,6 +130,12 @@ class TestSourceStartup(unittest.TestCase):
                     worker.join()
             create.assert_not_called()
 
+    def test_startup_leaves_opencv_parallelism_to_the_runtime(self):
+        with patch('os.cpu_count', return_value=24), patch('cv2.setNumThreads') as override, \
+                patch('ok.config_logger'), patch('ok.util.GlobalConfig.shortcut_supported'):
+            configure_process_identity()
+            override.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()
