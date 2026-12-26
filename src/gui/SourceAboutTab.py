@@ -1,4 +1,4 @@
-"""The local source build About page: version/disclaimer, runtime OCR summary, and config backup/restore."""
+"""EchoDesk introduction, runtime OCR summary, and config backup/restore."""
 
 import json
 from functools import partial
@@ -88,7 +88,7 @@ class SourceAboutTab(QWidget):
         layout.setContentsMargins(28, 20, 28, 32)
         layout.setSpacing(14)
 
-        # Card 1: App identity & disclaimer
+        # Card 1: App identity and features
         app_card = Card(container)
         app_layout = QVBoxLayout(app_card)
         app_layout.setContentsMargins(18, 16, 18, 16)
@@ -97,11 +97,10 @@ class SourceAboutTab(QWidget):
         version = self._config.get('version', 'dev')
         app_layout.addWidget(Label(f'{title}', 'title', app_card))
         app_layout.addWidget(Label(f'个人源码版 · {version}', 'caption', app_card))
-        if about_html := self._config.get('about'):
-            disclaimer = Label('', 'body', app_card, word_wrap=True)
-            disclaimer.setTextFormat(Qt.TextFormat.RichText)
-            disclaimer.setText(about_html)
-            app_layout.addWidget(disclaimer)
+        if about := self._config.get('about'):
+            intro = Label(about, 'body', app_card, word_wrap=True)
+            intro.setTextFormat(Qt.TextFormat.PlainText)
+            app_layout.addWidget(intro)
         folder_row = QHBoxLayout()
         logs_btn = Button('打开日志目录', 'folder', parent=app_card)
         logs_btn.clicked.connect(lambda: self._open_local_dir(Path.cwd() / 'logs'))

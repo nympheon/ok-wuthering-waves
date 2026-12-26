@@ -292,17 +292,10 @@ config = {
         'min_size': (1280, 720)
     },
     'links': {},
-    'about': """
-    <p style="color:red;">
-    <strong>本软件是免费开源的。</strong> 如果你被收费，请立即退款。
-    </p>
-    <p style="color:red;">
-        <strong>本软件仅供个人使用，用于学习Python编程、计算机视觉、UI自动化等。</strong> 请勿将其用于任何营利性或商业用途。
-    </p>
-    <p style="color:red;">
-        <strong>使用本软件可能会导致账号被封。</strong> 请在了解风险后再使用。
-    </p>
-""",
+    'about': (
+        'EchoDesk 是为《鸣潮》定制的桌面助手，支持自动战斗、日常任务和声骸强化。\n'
+        '你可以从工坊导入队伍代码，在战斗复盘中查看按键顺序和切人耗时。'
+    ),
     'screenshots_folder': "screenshots",
     'gui_title': DISPLAY_NAME,
     'game_name': 'Wuthering Waves',
