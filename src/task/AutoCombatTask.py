@@ -30,7 +30,6 @@ class AutoCombatTask(BaseCombatTask, TriggerTask):
         self.default_config.update({
             'Auto Target': True,
             'Use Liberation': True,
-            'Check Levitator': True,
             'Switch to Healer before and after Combat': True,
             F_START_KEY: False,
             F_DELAY_KEY: 0.0,
@@ -39,7 +38,6 @@ class AutoCombatTask(BaseCombatTask, TriggerTask):
         self.config_description = {
             'Auto Target': 'Turn off to enable auto combat only when manually target enemy using middle click',
             'Use Liberation': 'Do not use Liberation in Open World to Save Time',
-            'Check Levitator': 'Toggle the levitator and verify if the character is floating',
             'Switch to Healer before and after Combat': 'Better Chance to Keep Character Alive',
             F_START_KEY: 'Press F in a focused challenge or dungeon to start combat before an enemy is visible.',
             F_DELAY_KEY: 'Wait this many seconds after pressing F. Set to 0 to start immediately.',

@@ -11,16 +11,11 @@ from src.task.AutoCombatTask import AutoCombatTask
 config['debug'] = True
 
 
-def return_true():
-    return True
-
-
 class TestCombatCheck(TaskTestCase):
     task_class = AutoCombatTask
     config = config
 
     def test_in_combat_check(self):
-        self.task.ensure_levitator = return_true
         self.task.do_reset_to_false()
         self.set_image('tests/images/in_combat.png')
         in_combat = self.task.in_combat()
@@ -29,7 +24,6 @@ class TestCombatCheck(TaskTestCase):
         self.assertTrue(in_combat)
 
     def test_4k_combat_check(self):
-        self.task.ensure_levitator = return_true
         self.task.do_reset_to_false()
         self.set_image("ok_templates/57d8d801-BitBlt_True_3840x2160_1759986393607.1733_original.png")
         in_combat = self.task.in_combat()
@@ -38,7 +32,6 @@ class TestCombatCheck(TaskTestCase):
         self.assertTrue(in_combat)
 
     def test_not_in_combat_check(self):
-        self.task.ensure_levitator = return_true
         self.task.do_reset_to_false()
         self.set_image('tests/images/in_combat3.png')
         in_combat = self.task.in_combat()

@@ -4,13 +4,10 @@ import time
 import cv2
 import numpy as np
 
-import win32api
-
 from ok import find_boxes_by_name, Logger, calculate_color_percentage, TaskDisabledException
 from ok import find_color_rectangles, get_mask_in_color_range, is_pure_black
 from src import text_white_color
 from src.Labels import Labels
-from src.char.Roccia import Roccia
 from src.coco.recorder.timing import timed_task_method
 from src.combat.frame_vote import confirm_state, target_and_health
 from src.combat.health_bar import local_health_bars
@@ -237,55 +234,6 @@ class CombatCheck(BaseWWTask):
             logger.error('检查战斗状态时出错', e)
         finally:
             self.in_sleep_check = False
-
-    def ensure_levitator(self):  # 目前未使用
-        if not self.config.get('Check Levitator', True):
-            return True
-        if levi := self.find_one('edge_levitator', threshold=0.6):
-            self.log_debug('检测到控物模块，匹配结果 {}'.format(levi))
-            return True
-        if self.has_char(Roccia):
-            if self.find_one('levitator_roccia', threshold=0.6):
-                return True
-        if self.is_open_world_auto_combat():
-            return False
-        start = time.time()
-        self.sleep(0.2)
-        if levi := self.find_one('edge_levitator', threshold=0.6):
-            self.log_debug('再次检测到控物模块，匹配结果 {}'.format(levi))
-            return True
-        while time.time() - start < 1 and self.in_team()[0]:
-            self.send_key_down(self.key_config.get('Wheel Key'))
-            self.sleep(0.4)
-        if self.in_team()[0]:
-            self.log_info(self.tr('can not open wheel'))
-            self.send_key_up(self.key_config.get('Wheel Key'))
-            self.sleep(0.1)
-            return False
-        levitator = self.wait_feature('wheel_levitator', threshold=0.65, box=self.box_of_screen(0.27, 0.16, 0.68, 0.76))
-        self.sleep(0.1)
-        if not levitator:
-            self.send_key_up(self.key_config.get('Wheel Key'))
-            raise Exception('Tab 键轮盘中没有控物模块')
-        # With the ChildSession interaction the game runs in a separate session: move()
-        # already places that session's cursor, and the host cursor must stay untouched.
-        on_host = type(self.executor.interaction).__name__ != 'ChildSessionInteraction'
-        old = win32api.GetCursorPos() if on_host else None
-        self.move(levitator.x, levitator.y)
-        if on_host:
-            abs_pos = self.executor.interaction.capture.get_abs_cords(levitator.x, levitator.y)
-            win32api.SetCursorPos(abs_pos)
-        self.sleep(0.1)
-        self.send_key_up(self.key_config.get('Wheel Key'))
-        self.sleep(0.2)
-        if on_host:
-            win32api.SetCursorPos(old)
-        if not self.wait_feature('edge_levitator', threshold=0.6, time_out=1):
-            if self.has_char(Roccia):
-                if self.find_one('levitator_roccia', threshold=0.6):
-                    return True
-        self.log_debug(f'确认控物模块成功，匹配结果 {levitator}')
-        return self.target_enemy()
 
     def log_time(self, start, name):
         logger.debug(f'检测项目 {name}，耗时 {time.time() - start} 秒')

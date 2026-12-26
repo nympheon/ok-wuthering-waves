@@ -142,7 +142,6 @@ key_config_option = ConfigOption('Game Hotkey', {
     'Tool Key': 't',
     'Jump Key': 'space',
     'Dodge Key': 'lshift',
-    'Wheel Key': 'tab',
     'Guidebook Key': 'f2',
     'Bag Key': 'b',
 }, description='In Game Hotkey for Skills', config_description={

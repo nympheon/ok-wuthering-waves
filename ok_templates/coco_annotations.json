@@ -4965,21 +4965,6 @@
       "iscrowd": 0
     },
     {
-      "id": 184,
-      "image_id": 94,
-      "category_id": 218,
-      "bbox": [
-        2217.645211930928,
-        1369.921507064364,
-        189.89010989010922,
-        179.71742543171058
-      ],
-      "area": 34126.561664395034,
-      "iscrowd": 0,
-      "ignore": 0,
-      "segmentation": []
-    },
-    {
       "id": 185,
       "image_id": 292,
       "category_id": 283,
@@ -5966,21 +5951,6 @@
         79.672131147541
       ],
       "area": 6190.916420317108,
-      "iscrowd": 0,
-      "ignore": 0,
-      "segmentation": []
-    },
-    {
-      "id": 360,
-      "image_id": 176,
-      "category_id": 166,
-      "bbox": [
-        3012.1474060036976,
-        1884.5193687053356,
-        87.08742537702437,
-        95.97389735427305
-      ],
-      "area": 8358.119623982451,
       "iscrowd": 0,
       "ignore": 0,
       "segmentation": []
@@ -7713,11 +7683,6 @@
       "supercategory": ""
     },
     {
-      "id": 166,
-      "name": "levitator_roccia",
-      "supercategory": ""
-    },
-    {
       "id": 167,
       "name": "lib_cartethyia_big",
       "supercategory": ""
@@ -7970,11 +7935,6 @@
     {
       "id": 217,
       "name": "treasure_icon",
-      "supercategory": ""
-    },
-    {
-      "id": 218,
-      "name": "wheel_levitator",
       "supercategory": ""
     },
     {
