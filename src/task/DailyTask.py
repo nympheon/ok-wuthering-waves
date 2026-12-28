@@ -591,7 +591,7 @@ class DailyTask(EchoBoxMixin, WWOneTimeTask, BaseCombatTask):
         # Match each day to its own label, independent of OCR traversal order.
         def at(box, x, y):
             bx, by = box.center()
-            return (box.confidence >= 0.93 and abs(bx / self.width - x) < 0.025
+            return (box.confidence >= 0.85 and abs(bx / self.width - x) < 0.025
                     and abs(by / self.height - y) < 0.025)
 
         result = []

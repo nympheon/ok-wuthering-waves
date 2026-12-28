@@ -85,7 +85,10 @@ class GuideRows:
         self.thumb = None
         if frame is None or abs(frame.shape[1] / frame.shape[0] - 16/9) > .02:
             return
-        image = cv2.resize(frame[:, :, :3], (1920, 1080))
+        image = frame[:, :, :3]
+        if image.shape[:2] != (1080, 1920):
+            interpolation = cv2.INTER_AREA if image.shape[0] > 1080 else cv2.INTER_LINEAR
+            image = cv2.resize(image, (1920, 1080), interpolation=interpolation)
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         if group == TACET:
             track = image[212:952, 1867:1871].min(axis=2).mean(axis=1)

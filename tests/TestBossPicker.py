@@ -92,3 +92,54 @@ class TestBossPicker(unittest.TestCase):
         frame[444:556, 750:1198] = catalog[18][1]
         self.assertTrue(picker.matches(frame, 500, catalog[18][1]))
         self.assertFalse(picker.matches(frame, 500, catalog[19][1]))
+
+    def test_4k_downscale_uses_inter_area_and_matches_portrait_and_title(self):
+        catalog = picker.catalog(picker.FIELD)
+        frame_1080 = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        frame_1080[444:556, 750:1198] = catalog[11][1]
+        frame_4k = picker.cv2.resize(frame_1080, (3840, 2160), interpolation=picker.cv2.INTER_CUBIC)
+        normalized = picker.normal(frame_4k)
+        self.assertEqual(normalized.shape, (1080, 1920, 3))
+        self.assertTrue(picker.matches(normalized, 500, catalog[11][1]))
+
+    def test_inline_config_form_binds_boss_profile_and_recovers_on_reset(self):
+        import os
+        from types import SimpleNamespace
+        os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+        from PySide6.QtWidgets import QApplication
+        from ok.util.config import Config
+        from ok.ui.qt.tasks.config_form import ConfigForm
+
+        QApplication.instance() or QApplication([])
+        with TemporaryDirectory() as folder:
+            saved_folder = Config.config_folder
+            Config.config_folder = folder
+            try:
+                ex = SimpleNamespace(locale='zh_CN', scene=None, debug_mode=False,
+                                     global_config=SimpleNamespace(get_config=lambda *_: {}), text_fix={})
+                task = FarmEchoTask(ex, None)
+                task.after_init(ex, None)
+                task.post_init()
+                form = ConfigForm(task, task.config, task.default_config, task.config_description, task.config_type)
+                self.addCleanup(form.deleteLater)
+
+                field_editor = form.config_widget_by_key[picker.KEYS[picker.FIELD]]
+                boss_editor = form.config_widget_by_key['Boss']
+                self.assertTrue(hasattr(field_editor, 'combo'))
+                self.assertTrue(boss_editor.combo_box.isEnabled())
+
+                # Select Boss Challenge -> Fenrico (code 11)
+                form.config_widget_by_key['Teleport to Boss'].combo_box.setCurrentText(picker.FIELD)
+                field_editor.combo.setCurrentIndex(field_editor.combo.findData(11))
+                self.assertEqual(task.config[picker.IDS[picker.FIELD]], 11)
+                self.assertFalse(boss_editor.combo_box.isEnabled())
+                self.assertEqual(boss_editor.title_label.text(), '战斗配置（自动）')
+                self.assertEqual(boss_editor.combo_box.currentText(), 'Fenrico')
+
+                # Reset Config restores manual Boss dropdown
+                task.config.reset_to_default()
+                form.update_config()
+                self.assertTrue(boss_editor.combo_box.isEnabled())
+                self.assertNotEqual(boss_editor.title_label.text(), '战斗配置（自动）')
+            finally:
+                Config.config_folder = saved_folder

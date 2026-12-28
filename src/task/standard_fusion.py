@@ -35,9 +35,12 @@ def visible_discarded(frame):
     # Check the red discard badge next to each fully visible selected stack.
     if frame is None or abs(frame.shape[1] / frame.shape[0] - 16 / 9) > .02:
         return False
-    # Preserve the small red badge when scaling up a low-resolution frame.
-    interpolation = cv2.INTER_CUBIC if frame.shape[1] < 1920 else cv2.INTER_LINEAR
-    image = cv2.resize(frame[:, :, :3], (1920, 1080), interpolation=interpolation)[:963, :1125]
+    # Preserve the small red badge when scaling up, and avoid aliasing when downscaling 4K.
+    image = frame[:, :, :3]
+    if image.shape[:2] != (1080, 1920):
+        interpolation = cv2.INTER_CUBIC if image.shape[1] < 1920 else cv2.INTER_AREA
+        image = cv2.resize(image, (1920, 1080), interpolation=interpolation)
+    image = image[:963, :1125]
     # Load by label so re-exporting from a different position still works.
     names = (Labels.echo_fusion_minus.value, Labels.echo_fusion_discard.value)
     features, *_ = read_feature_crops(TEMPLATES, adjust=False, target_category_name=names)

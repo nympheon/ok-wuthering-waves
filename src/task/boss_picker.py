@@ -107,7 +107,11 @@ def profile(config):
 def normal(frame):
     if not is_16_9(frame):
         raise RuntimeError('需要 16:9 游戏画面，未执行点击')
-    return cv2.resize(frame[:, :, :3], (1920, 1080))
+    image = frame[:, :, :3]
+    if image.shape[:2] == (1080, 1920):
+        return image
+    interpolation = cv2.INTER_AREA if image.shape[0] > 1080 else cv2.INTER_LINEAR
+    return cv2.resize(image, (1920, 1080), interpolation=interpolation)
 
 
 def score(zone, template):
@@ -331,10 +335,11 @@ def install_ui(task):
             add = Button('补录', size='small')
             add.setToolTip('从 F2 完整截图补录新 Boss')
             layout.addWidget(add)
-            super().__init__({}, config, key, holder, control_width=324)
+            super().__init__({}, config, key, holder, control_width=360)
             self.title_label.setText(LABELS[mode] + '目标')
             self.mode = mode
             self.combo = combo
+            self._on_refresh = None
             self.reload()
             self.number.valueChanged.connect(self.update_config)
             combo.currentIndexChanged.connect(self.change)
@@ -357,14 +362,18 @@ def install_ui(task):
                 self.combo.setPlaceholderText('请选择目标')
                 code = self.config.get(IDS[self.mode], 0)
                 self.combo.setCurrentIndex(self.combo.findData(code))
+                self.combo.setToolTip(self.combo.currentText())
                 self.number.setVisible(not code)
                 with QSignalBlocker(self.number):
                     self.number.setValue(self.config.get(self.key, 1))
+            if self._on_refresh is not None:
+                self._on_refresh()
 
         def change(self, index):
             if index >= 0:
                 code = self.combo.itemData(index)
                 self.config[IDS[self.mode]] = code
+                self.combo.setToolTip(self.combo.currentText())
                 self.number.setVisible(not code)
                 self.value_changed.emit(self.config.get(self.key, 1))
 
@@ -429,6 +438,8 @@ def install_ui(task):
         for key in ['Teleport to Boss', *KEYS.values(), 'Special Nightmare Name']:
             if key in widgets:
                 widgets[key].value_changed.connect(refresh)
+                if hasattr(widgets[key], '_on_refresh'):
+                    widgets[key]._on_refresh = refresh
         refresh()
 
     def make(form, key, value):

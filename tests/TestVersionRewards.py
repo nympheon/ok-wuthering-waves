@@ -207,3 +207,24 @@ class TestVersionRewards(unittest.TestCase):
         task.ocr.side_effect = [grid, self.check_in('CCAALLL')]
         self.assertFalse(task.claim_event_gift(GIFT.name))
         task.click.assert_not_called()
+
+    def test_multiple_check_ins_accept_086_confidence_and_reject_below_085(self):
+        task = self.task
+        task.next_frame = Mock()
+        grids = [self.check_in(s) for s in ('CAAALLL', 'CCAALLL', 'CCCALLL', 'CCCCLLL')]
+        for grid in grids:
+            for box in grid:
+                box.confidence = 0.86
+        task.ocr.side_effect = [grids[0]] + [
+            screen for i in range(3) for screen in (grids[i], [text('获得', 960, 277)], grids[i + 1])]
+        self.assertTrue(task.claim_event_gift(GIFT.name))
+        self.assertEqual(task.click.call_count, 3)
+
+        task.click.reset_mock()
+        low = self.check_in('CAAALLL')
+        for box in low:
+            box.confidence = 0.80
+        task.ocr.side_effect = None
+        task.ocr.return_value = low
+        self.assertTrue(task.claim_event_gift(GIFT.name))
+        task.click.assert_not_called()

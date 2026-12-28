@@ -147,3 +147,58 @@ class TestGuideTargets(unittest.TestCase):
         with patch.object(NightmareNestTask, 'game_lang', 'en_US'):
             task._init_queue()
         self.assertEqual([], task.queues)
+
+    def test_4k_downscale_recognizes_tacet_and_nest_rows(self):
+        for group, number in ((guide.TACET, 17), (guide.TACET, 21), (guide.NEST, 1), (guide.NIGHT, 5)):
+            with self.subTest(group=group, number=number):
+                frame_4k = cv2.resize(page(group, {number: 450}), (3840, 2160), interpolation=cv2.INTER_CUBIC)
+                self.assertEqual({number: 450}, guide.GuideRows(frame_4k, group).rows)
+
+    def test_inline_config_forms_render_tacet_and_nest_pickers(self):
+        import os
+        from tempfile import TemporaryDirectory
+        os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+        from PySide6.QtWidgets import QApplication
+        from ok.util.config import Config
+        from ok.ui.qt.tasks.config_form import ConfigForm
+        from src.gui.TargetEditor import account_types
+        from src.task.DailyTask import DailyTask
+
+        QApplication.instance() or QApplication([])
+        with TemporaryDirectory() as folder:
+            saved_folder = Config.config_folder
+            Config.config_folder = folder
+            try:
+                ex = SimpleNamespace(locale='zh_CN', scene=None, debug_mode=False,
+                                     global_config=SimpleNamespace(get_config=lambda *_: {}), text_fix={})
+                nest = NightmareNestTask(ex, None)
+                nest.after_init(ex, None)
+                nest.post_init()
+
+                tacet = TacetTask(ex, None)
+                tacet.after_init(ex, None)
+                tacet.post_init()
+
+                daily = DailyTask(ex, None)
+                daily.get_task_by_class = lambda cls: nest if cls is NightmareNestTask else None
+                daily.after_init(ex, None)
+                daily.post_init()
+
+                tacet_form = ConfigForm(tacet, tacet.config, tacet.default_config,
+                                        tacet.config_description, tacet.config_type)
+                nest_form = ConfigForm(nest, nest.config, nest.default_config,
+                                       nest.config_description, nest.config_type)
+                daily_form = ConfigForm(daily, daily.config, daily.default_config,
+                                        daily.config_description, daily.config_type)
+                for form in (tacet_form, nest_form, daily_form):
+                    self.addCleanup(form.deleteLater)
+
+                self.assertTrue(hasattr(tacet_form.config_widget_by_key[guide.TACET], 'combo'))
+                self.assertTrue(hasattr(nest_form.config_widget_by_key[guide.FARM], 'button'))
+                self.assertIn('残象聚落', nest_form.config_widget_by_key[guide.FARM].button.text())
+                self.assertTrue(hasattr(daily_form.config_widget_by_key[guide.TACET], 'combo'))
+                self.assertTrue(hasattr(daily_form.config_widget_by_key[guide.DAILY_PICKER], 'button'))
+                # Multi-account config still omits global_only shared nest button
+                self.assertNotIn(guide.DAILY_PICKER, account_types(daily.config_type, {}))
+            finally:
+                Config.config_folder = saved_folder

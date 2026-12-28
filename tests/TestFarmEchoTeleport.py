@@ -266,6 +266,67 @@ class TestFarmEchoTeleport(unittest.TestCase):
         click_boss.assert_called_once_with(task, 'qiangdi', '芬莱克', 11)
         task.wait_click_travel.assert_called_once_with()
 
+    def test_portrait_selection_persists_across_config_reloads_and_migrates_legacy_disk_json(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from ok.util.config import Config
+
+        with TemporaryDirectory() as folder:
+            saved_folder = Config.config_folder
+            Config.config_folder = folder
+            try:
+                ex = SimpleNamespace(locale='zh_CN', scene=None, debug_mode=False,
+                                     global_config=SimpleNamespace(get_config=lambda *_: {}), text_fix={})
+                # 1. Legacy disk JSON with coco Weekly Boss Name / Boss Challenge Name migrates before verify_config
+                cfg_path = Path(folder) / 'FarmEchoTask.json'
+                cfg_path.write_text(json.dumps({
+                    'Teleport to Boss': 'Boss Challenge',
+                    'Weekly Boss Name': '芙露德莉斯（命途断章之轮）',
+                    'Boss Challenge Name': '芬莱克',
+                    'Which Boss Challenge to Teleport': 1,
+                }, ensure_ascii=False), encoding='utf-8')
+                task1 = FarmEchoTask(ex, None)
+                task1.after_init(ex, None)
+                self.assertEqual(task1.config[boss_picker.IDS[boss_picker.WEEKLY]], 7)
+                self.assertEqual(task1.config[boss_picker.IDS[boss_picker.FIELD]], 11)
+
+                # 2. Reloading a second instance keeps persisted portrait IDs across restart
+                task2 = FarmEchoTask(ex, None)
+                task2.after_init(ex, None)
+                self.assertEqual(task2.config[boss_picker.IDS[boss_picker.WEEKLY]], 7)
+                self.assertEqual(task2.config[boss_picker.IDS[boss_picker.FIELD]], 11)
+
+                # 3. Reset to default clears portrait IDs cleanly
+                task2.config.reset_to_default()
+                self.assertEqual(task2.config[boss_picker.IDS[boss_picker.WEEKLY]], 0)
+                self.assertEqual(task2.config[boss_picker.IDS[boss_picker.FIELD]], 0)
+            finally:
+                Config.config_folder = saved_folder
+
+    def test_early_travel_confirm_tolerates_minor_ocr_typo_but_rejects_unrelated_dialogs(self):
+        task = make_task({'Teleport to Boss': 'Boss Challenge'})
+        task.find_one = Mock(return_value=Box(0, 0, 10, 10, name='confirm_btn_hcenter_vcenter'))
+        cancel_btn = Box(10, 10, 20, 10, name='取消')
+        confirm_btn = Box(50, 10, 20, 10, name='确认')
+
+        # 1-char OCR typo ('影晌') still matches via core phrase / similarity
+        task.ocr = Mock(side_effect=[
+            [Box(0, 0, 10, 10, name='提前到达目标位置可能影晌剧情体验，是否确认前往？')],
+            [cancel_btn],
+            [confirm_btn],
+        ])
+        self.assertIs(task._early_travel_confirm(), confirm_btn)
+
+        # Unrelated dialog with same Cancel/Confirm buttons must still be rejected
+        task.ocr = Mock(side_effect=[
+            [Box(0, 0, 10, 10, name='是否消耗星声兑换结晶波片？')],
+            [cancel_btn],
+            [confirm_btn],
+        ])
+        self.assertIsNone(task._early_travel_confirm())
+
 
 if __name__ == '__main__':
     unittest.main()

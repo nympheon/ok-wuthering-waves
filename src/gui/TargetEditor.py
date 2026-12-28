@@ -6,7 +6,33 @@ from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QVBoxLayo
 from ok.ui.qt.tasks.config_editors import ConfigEditor
 
 
+def _ensure_inline_editor_support():
+    """Enable editor_factory + on_form_ready on ok-script 3.0.35 without patching site-packages."""
+    if hasattr(ConfigEditor, 'on_form_ready'):
+        return
+    from ok.ui.qt.tasks.config_form import ConfigForm
+
+    ConfigEditor.on_form_ready = lambda self, form: None
+    orig_create = ConfigForm._create_config_widget
+    orig_init = ConfigForm._init_config_content
+
+    def create_widget(self, key, value):
+        spec = self.config_type.get(key) if isinstance(self.config_type, dict) else None
+        if isinstance(spec, dict) and (factory := spec.get('editor_factory')):
+            return factory(self, key, value)
+        return orig_create(self, key, value)
+
+    def init_content(self, task, config, default_config, config_description, config_type):
+        orig_init(self, task, config, default_config, config_description, config_type)
+        for widget in self.config_widgets:
+            widget.on_form_ready(self)
+
+    ConfigForm._create_config_widget = create_widget
+    ConfigForm._init_config_content = init_content
+
+
 def install_editor(task, key, title, factory, fields, *, global_only=False, edit=None):
+    _ensure_inline_editor_support()
     spec = dict(task.config_type.get(key, {}))
     if global_only:
         spec.update(type='button', global_only=True)

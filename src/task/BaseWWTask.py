@@ -1226,7 +1226,11 @@ class BaseWWTask(BaseTask):
             height, width = frame.shape[:2]
             if abs(width / height - 16 / 9) > .02:
                 return None
-            track = cv2.resize(frame[:, :, :3], (1920, 1080))[214:951, 1867:1871]
+            image = frame[:, :, :3]
+            if image.shape[:2] != (1080, 1920):
+                interpolation = cv2.INTER_AREA if height > 1080 else cv2.INTER_LINEAR
+                image = cv2.resize(image, (1920, 1080), interpolation=interpolation)
+            track = image[214:951, 1867:1871]
             bright = np.flatnonzero(track.min(axis=2).mean(axis=1) > 165)
             if not 120 <= len(bright) <= 129 or bright[-1] - bright[0] > len(bright) + 3:
                 return None

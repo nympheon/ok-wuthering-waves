@@ -1,10 +1,13 @@
+import difflib
+import json
 import re
+from pathlib import Path
 import cv2
 import time
 
 import numpy as np
 
-from ok import Logger, TaskDisabledException, WaitFailedException, color_range_to_bound
+from ok import Config, Logger, TaskDisabledException, WaitFailedException, color_range_to_bound
 from src.task import boss_picker
 from src.task.BaseWWTask import FIELD_BOSS_COUNT, RECHALLENGE_TEXT, TEAM_SCREEN_FEATURES
 from src.coco import boss_book, boss_entry
@@ -18,6 +21,7 @@ from src.task.echo_hunt import EchoHunt, prompt
 logger = Logger.get_logger(__name__)
 DIRECT_REALM = object()
 DIRECT_WORLD = object()
+EARLY_TRAVEL_TEXT = '提前到达目标位置可能影响剧情体验是否确认前往'
 
 
 class RealmRestartError(WaitFailedException):
@@ -77,6 +81,8 @@ class FarmEchoTask(EchoHunt, WWOneTimeTask, BaseCombatTask):
             'Switch to Healer before and after Combat': True,
             'Which Weekly Boss to Teleport': 1,
             'Which Boss Challenge to Teleport': 1,
+            boss_picker.IDS[boss_picker.WEEKLY]: 0,
+            boss_picker.IDS[boss_picker.FIELD]: 0,
             'Special Nightmare Name': boss_book.LIST_POSITION,
             'Which Special Nightmare to Teleport': 1,
             'Cloud Error Restarts': '0',
@@ -139,6 +145,29 @@ class FarmEchoTask(EchoHunt, WWOneTimeTask, BaseCombatTask):
         }
         self.is_revived = False
 
+    def _read_legacy_boss_names(self):
+        path = Path(Config.config_folder) / f'{self.__class__.__name__}.json'
+        if not path.is_file():
+            return {}
+        try:
+            raw = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return {}
+        return raw if isinstance(raw, dict) else {}
+
+    def _migrate_legacy_boss_names(self, source):
+        for mode in (boss_picker.WEEKLY, boss_picker.FIELD):
+            _, name_key, _ = self.TELEPORT_CHOICES[mode]
+            portrait_key = boss_picker.IDS[mode]
+            if not self.config.get(portrait_key) and (saved_name := source.get(name_key)):
+                if code := boss_picker.code_for_name(mode, saved_name):
+                    self.config[portrait_key] = code
+
+    def load_config(self):
+        legacy = self._read_legacy_boss_names()
+        super().load_config()
+        self._migrate_legacy_boss_names(legacy)
+
     def after_init(self, *args, **kwargs):
         super().after_init(*args, **kwargs)
         option = self.config.get('Special Nightmare Name', boss_book.LIST_POSITION)
@@ -147,12 +176,7 @@ class FarmEchoTask(EchoHunt, WWOneTimeTask, BaseCombatTask):
             if option not in self.config_type['Special Nightmare Name']['options']:
                 self.config_type['Special Nightmare Name']['options'].append(option)
             self.config['Special Nightmare Name'] = option
-        for mode in (boss_picker.WEEKLY, boss_picker.FIELD):
-            _, name_key, _ = self.TELEPORT_CHOICES[mode]
-            portrait_key = boss_picker.IDS[mode]
-            if not self.config.get(portrait_key) and (saved_name := self.config.get(name_key)):
-                if code := boss_picker.code_for_name(mode, saved_name):
-                    self.config[portrait_key] = code
+        self._migrate_legacy_boss_names(self.config)
 
     def post_init(self):
         super().post_init()
@@ -553,7 +577,9 @@ class FarmEchoTask(EchoHunt, WWOneTimeTask, BaseCombatTask):
             return None
         lines = self.ocr(0.22, 0.42, 0.78, 0.56)
         text = re.sub(r'[\s，。？！,?!]', '', ''.join(b.name for b in lines))
-        if text != '提前到达目标位置可能影响剧情体验是否确认前往':
+        if len(text) > 32 or not (
+                ('提前到达' in text and '剧情体验' in text and '确认前往' in text)
+                or difflib.SequenceMatcher(None, text, EARLY_TRAVEL_TEXT).ratio() >= 0.85):
             return None
         left = self.ocr(0.23, 0.59, 0.45, 0.67)
         right = self.ocr(0.55, 0.59, 0.77, 0.67)
