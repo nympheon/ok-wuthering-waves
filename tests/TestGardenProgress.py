@@ -21,6 +21,26 @@ class TestGardenProgress(unittest.TestCase):
                     self.assertIs(self.task.is_weekly_garden_completed(), expected)
                     self.task.ocr.assert_called_with(0.102, 0.793, 0.284, 0.956)
 
+    def test_guide_ignores_high_res_decorative_micro_text_and_sparkle(self):
+        # Real 4K/1440p guide crops capture tiny decorative cipher text under 游历值
+        # and occasional sparkle star noise above the score.
+        cases = [
+            ([Box(735, 1809, 75, 97, name='0'),
+              Box(740, 1931, 158, 63, name='游历值'),
+              Box(766, 2003, 129, 10, name='aza222 7ka??')], False),
+            ([Box(806, 1744, 26, 30, name='1'),
+              Box(738, 1810, 70, 95, name='0'),
+              Box(741, 1931, 157, 64, name='游历值'),
+              Box(768, 2003, 127, 10, name='aza222 7RKa77')], False),
+            ([Box(492, 1205, 48, 66, name='6000'),
+              Box(493, 1285, 106, 45, name='游历值'),
+              Box(498, 1331, 100, 14, name='2222 7??')], True),
+        ]
+        for boxes, expected in cases:
+            with self.subTest(boxes=[b.name for b in boxes]):
+                self.task.ocr.return_value = boxes
+                self.assertIs(self.task.is_weekly_garden_completed(), expected)
+
     def test_results_use_only_weekly_progress(self):
         # The last row of ok_templates/33.png follows days and two income rows.
         rows = ['總天數', '31', '累計達到最高收益', '15353', '最大日收益', '1670', '本週遊歷值']

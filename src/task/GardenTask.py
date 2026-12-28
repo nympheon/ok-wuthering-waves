@@ -123,6 +123,16 @@ class GardenTask(WWOneTimeTask, BaseWWTask):
     def _garden_status(cls, texts, *, guide=False):
         """Only a confirmed score can authorize a run or restart. This says nothing about claimed rewards."""
         boxes = list(texts or ())
+        if guide and boxes and all(hasattr(box, 'height') for box in boxes):
+            # At 1440p/4K the guide crop also resolves tiny decorative cipher text below 游历值
+            # and the sparkle star above the score. Drop sub-label noise while keeping real text.
+            max_height = max(box.height for box in boxes)
+            boxes = [
+                box for box in boxes
+                if box.height >= max_height * 0.38
+                or cls.GARDEN_LABEL.search(str(getattr(box, 'name', box)))
+                or cls.GARDEN_CAP.search(str(getattr(box, 'name', box)))
+            ]
         parts = [str(getattr(box, 'name', box)).strip().replace('／', '/') for box in boxes]
         # OCR may split the fraction at the slash. Never join numbers across rows.
         for i in range(1, len(parts)):
