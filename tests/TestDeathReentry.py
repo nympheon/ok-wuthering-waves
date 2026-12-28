@@ -39,6 +39,10 @@ class TestTacetDeathReentry(unittest.TestCase):
 
     def make_task(self, deaths):
         task = TacetTask.__new__(TacetTask)
+        # Exercise the numeric F2 route on a non-Chinese client after revival.
+        task._executor = Mock()
+        task._executor.device_manager.hwnd_window.hwnd_title = 'Wuthering Waves'
+        task.is_browser = Mock(return_value=False)
         task.stamina_once = 60
         task.tr = str
         task.teleports = []
@@ -256,13 +260,12 @@ class TestFarmEchoDeathReentry(unittest.TestCase):
                 task.config = {'Teleport to Boss': 'Boss Challenge', 'Which Boss Challenge to Teleport': 1}
                 task.realm_entry_at_heal_point = True
                 noop = lambda *args, **kwargs: None
-                for name in ('ensure_main', 'info_set', 'openF2Book',
+                for name in ('ensure_main', 'info_set', 'openF2Book', 'open_boss_book',
                              'wait_click_travel', 'wait_in_team_and_world', 'sleep'):
                     setattr(task, name, noop)
+                task.click_on_book_target = Mock(return_value=is_team)
 
                 with (patch.object(FarmEchoTask, 'game_lang', 'en_US'),
-                      patch.object(boss_book, 'open_category'), patch.object(boss_book, 'click_boss'),
-                      patch.object(boss_entry, 'wait_after_book_click', return_value=is_team),
                       patch.object(boss_entry, 'enter_challenge')):
                     task.teleport_to_configured_boss()
 

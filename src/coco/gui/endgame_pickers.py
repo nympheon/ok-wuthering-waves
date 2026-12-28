@@ -5,7 +5,8 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget,
+    QStyle, QStyledItemDelegate, QStyleOptionComboBox, QStyleOptionViewItem, QStylePainter, QToolButton,
+    QVBoxLayout, QWidget,
 )
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.icons import icon
@@ -20,8 +21,11 @@ from src.coco.endgame.axis_catalog import (
 )
 from src.coco.endgame.characters import ROVER, member_zh, short_names, zh_name
 from src.coco.endgame.planner import NATIVE_PICK, team_value
+from src.coco.endgame.team_code import CODE_LIVE, CODE_VARIANT, code_status, code_status_label
 
 MEMBER_ICON_SIZE = 20
+ISSUE_ICON_SIZE = 16
+CHECK_GAP = 16
 CHAIN_ITEMS = ['?'] + [f'{chain}链' for chain in range(7)]
 AXIS_TITLE_CHARS = 26
 TEAM_CELL_HEAD = 26  # 「队伍」那格的头像
@@ -52,6 +56,23 @@ def kind_text(entry):
     if entry.kind_label == entry.source_label:
         return entry.kind_label
     return f'{entry.kind_label} · {entry.source_label}'
+
+
+def axis_tag(entry, count=0):
+    """「用哪份轴」那格右边的小字: 类别(内置代码的轴名里已经写了, 不重复)、代码不在本地的写上、这队不止一份轴的写几份。"""
+    parts = []
+    if entry.runs_custom_code:
+        parts.append(entry.kind_label)
+        if code_status(entry) not in (CODE_LIVE, CODE_VARIANT):
+            parts.append(code_status_label(entry))
+    if count > 1:
+        parts.append(f'共 {count} 份')
+    return ' · '.join(parts)
+
+
+def issue_icon(ratio):
+    """位置那格的橙色感叹号。先画成小图: 表格的图标尺寸是按三个头像定的, 矢量图标会被撑大。"""
+    return QIcon(icon('alert', WARN, 2).pixmap(QSize(ISSUE_ICON_SIZE, ISSUE_ICON_SIZE), ratio))
 
 
 class CharTile(QFrame):
@@ -574,9 +595,39 @@ class PickCombo(ComboBox):
     def __init__(self, on_open, parent=None):
         super().__init__(parent=parent)
         self._on_open = on_open
+        self._tag = ''
 
     def showPopup(self):
         self._on_open(self)
+
+    def tag(self):
+        return self._tag
+
+    def set_tag(self, text):
+        """箭头左边的小字; 名字太长时截名字, 小字总看得全。"""
+        self._tag = text
+        self.update()
+
+    def paintEvent(self, event):
+        if not self._tag:
+            super().paintEvent(event)
+            return
+        painter = QStylePainter(self)
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
+        field = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, option,
+                                            QStyle.SubControl.SC_ComboBoxEditField, self)
+        field.setRight(self.width() - 34)  # 样式算的文字区离箭头还空着一截, 小字贴着箭头放
+        small = QFont(self.font())
+        small.setPixelSize(12)
+        tag_width = QFontMetrics(small).horizontalAdvance(self._tag)
+        option.currentText = self.fontMetrics().elidedText(option.currentText, Qt.TextElideMode.ElideRight,
+                                                           max(0, field.width() - tag_width - 16))
+        painter.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option)
+        painter.setFont(small)
+        painter.setPen(theme.color('text_secondary'))
+        painter.drawText(field, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, self._tag)
 
 
 @dataclass

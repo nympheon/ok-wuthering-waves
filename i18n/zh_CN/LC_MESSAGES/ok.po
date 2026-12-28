@@ -495,7 +495,7 @@ msgid "Task completed"
 msgstr "任务完成"
 
 msgid "Which Tacet Suppression to Farm"
-msgstr "刷第几个无音区(F2列表)"
+msgstr "无音区目标"
 
 msgid "back_up_stamina"
 msgstr "备用体力"
@@ -507,7 +507,7 @@ msgid "used all stamina"
 msgstr "体力已用尽"
 
 msgid "The Tacet Suppression number in the F2 list."
-msgstr "F2列表中第几个无音区"
+msgstr "按 F2 原序号选择无音区"
 
 msgid "Please start in game world and in team!"
 msgstr "请在大世界并在队伍中开始!"
@@ -643,7 +643,7 @@ msgid "Nightmare Nest Task"
 msgstr "梦魇巢穴"
 
 msgid "Auto Farm all Nightmare Nest"
-msgstr "自动刷所有梦魇巢穴"
+msgstr "自动刷所选聚落"
 
 msgid "Select boss profile (includes Combat Wait Time)"
 msgstr "选择Boss配置 (已包含战斗开始前等待时间)"
@@ -749,7 +749,7 @@ msgid "Nightmare Purification"
 msgstr "梦魇拔除"
 
 msgid "Tacet Discord Nest"
-msgstr "残像聚落"
+msgstr "残象聚落"
 
 msgid "Switch to Healer before and after Combat"
 msgstr "战斗前后切换到治疗角色"
@@ -1075,7 +1075,7 @@ msgstr "选择“传送并刷取4C声骸”时，必须在刷取声骸任务中�
 
 msgid ""
 "Auto Farm all Nightmare Nest requires at least one \"Which to Farm\" option."
-msgstr "选择“自动刷取所有梦魇巢穴”时，“刷取目标”必须至少选择一项。"
+msgstr "选择“自动刷所选聚落”时，“刷取目标”必须至少选择一项。"
 
 msgid "Daily Task Completed"
 msgstr "每日任务已完成"
@@ -3392,7 +3392,8 @@ msgstr "待启用"
 msgid "Saved"
 msgstr "已存档"
 
-msgid "This version will be available in automatic endgame only after activation."
+msgid ""
+"This version will be available in automatic endgame only after activation."
 msgstr "首次启用后，这份代码才能参与自动打本。"
 
 msgid "Select a package to view details."
@@ -3431,7 +3432,8 @@ msgstr "仅事件"
 msgid "Recording error"
 msgstr "录制出错"
 
-msgid "No local recordings. Use recorder settings to enable automatic recording."
+msgid ""
+"No local recordings. Use recorder settings to enable automatic recording."
 msgstr "暂无本地记录。可在录制设置中开启自动录制。"
 
 msgid "Queued"
@@ -3473,7 +3475,8 @@ msgstr "本地已修改"
 msgid "Not saved"
 msgstr "未存档"
 
-msgid "This package has local edits. Review the team code before replacing it."
+msgid ""
+"This package has local edits. Review the team code before replacing it."
 msgstr "这份代码有本地修改，请先在队伍代码中检查。"
 
 msgid "Local copy"
@@ -3695,8 +3698,14 @@ msgstr "说明"
 msgid "The first line shows in the workshop list"
 msgstr "第一行显示在工坊列表里"
 
-msgid "One line about this rotation\nTested: …\nReminder: …"
-msgstr "一句话介绍这条轴\n实测：…\n提醒：…"
+msgid ""
+"One line about this rotation\n"
+"Tested: …\n"
+"Reminder: …"
+msgstr ""
+"一句话介绍这条轴\n"
+"实测：…\n"
+"提醒：…"
 
 msgid "Preview"
 msgstr "预览"
@@ -3854,16 +3863,22 @@ msgstr "整个队伍的当前代码已成为导入代码。"
 msgid "Replace Imported Code"
 msgstr "替换导入代码"
 
-msgid "This team runs built in code. Saving makes the whole team's current code its imported code and replaces the imported code of: {names}"
+msgid ""
+"This team runs built in code. Saving makes the whole team's current code its"
+" imported code and replaces the imported code of: {names}"
 msgstr "该队伍当前使用内置代码。保存后，整个队伍的当前代码将成为导入代码，并替换以下角色的导入代码：{names}"
 
-msgid "The current code of {names} is neither the built in nor the imported code of this team and is lost when switching."
+msgid ""
+"The current code of {names} is neither the built in nor the imported code of"
+" this team and is lost when switching."
 msgstr "{names} 的当前代码既不是该队伍的内置代码，也不是导入代码，切换后将丢失。"
 
 msgid "Keep as Imported Code and Switch"
 msgstr "保存为导入代码并切换"
 
-msgid "Skipped {count} teams whose current code is not kept as imported code, switch them one by one."
+msgid ""
+"Skipped {count} teams whose current code is not kept as imported code, "
+"switch them one by one."
 msgstr "已跳过 {count} 个当前代码未保存为导入代码的队伍，请逐个切换。"
 
 msgid "Partially Completed"
@@ -3919,3 +3934,50 @@ msgstr "原版本已存档。"
 
 msgid "Saved versions will be available when you add this team again."
 msgstr "重新添加此队伍后，可以使用已保存的存档。"
+
+msgid "Mouse Lock Mode"
+msgstr "锁定鼠标模式"
+
+msgid ""
+"How the cloud game page is allowed to lock the mouse. Fake Lock (legacy) is "
+"the default and keeps the previous behaviour. Real Pointer Lock: let the "
+"page lock it, so the platform hides its in-game pointer and camera input is "
+"exact; the window must stay in the foreground. Absolute Coordinates: refuse "
+"the lock, the pointer always follows the page coordinates and the in-game "
+"pointer stays visible."
+msgstr ""
+"云游戏页面请求锁定鼠标时的处理方式。伪锁定（旧）是默认值，沿用原有行为。真实锁定：允许页面锁定鼠标，平台会隐藏游戏内指针，视角输入精确，窗口需要保持在前台。绝对坐标：拒绝锁定，指针始终跟随页面坐标，游戏内指针仍然可见。"
+
+msgid "Cloud Error Restarts"
+msgstr "云游戏出错重启次数"
+
+msgid ""
+"Cloud game only: how many times the browser may restart after a freeze, a "
+"disconnect or a screen that keeps timing out, before the task stops. 0 keeps"
+" the old behaviour (no restart). Entering the cloud game again can queue or "
+"use play time, so this is off by default."
+msgstr ""
+"仅云游戏：画面卡死、断线或持续识别超时后，浏览器最多重启几次，超过就停止任务。0 "
+"保持原行为（不重启）。重新进入云游戏可能需要排队或消耗时长，所以默认关闭。"
+
+msgid ""
+"Manual standard fusion (Simplified Chinese, all Echoes to keep are locked)"
+msgstr "手动标准融合（简中，已锁定所有要保留的声骸）"
+
+msgid ""
+"Manual runs only. Fuse in the Data Bank until fewer than 5 materials remain."
+" Only known quality and rarity warnings are confirmed automatically. "
+"Discarded first changes the sort order only. Lock all Echoes to keep, as "
+"unlocked Echoes may be consumed even if not discarded."
+msgstr ""
+"仅手动运行。通过数据坞连续标准融合，全选后不足 5 "
+"件时停在融合页。仅自动确认已知的品质和稀有度提示。已弃置优先只是排序，可能消耗未锁定且未弃置的声骸。请先锁定要保留的声骸。"
+
+msgid "Real Pointer Lock"
+msgstr "真实锁定"
+
+msgid "Absolute Coordinates"
+msgstr "绝对坐标"
+
+msgid "Fake Lock (legacy)"
+msgstr "伪锁定（旧）"

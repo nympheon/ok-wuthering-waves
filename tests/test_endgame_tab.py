@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -419,7 +420,7 @@ class EndgameTabTest(unittest.TestCase):
         self.assertTrue(picker.isHidden())
 
     def test_rover_form_shows_in_team_names(self):
-        from src.coco.gui.EndgameTab import KIND_COLUMN, TEAM_COLUMN
+        from src.coco.gui.EndgameTab import AXIS_COLUMN, TEAM_COLUMN
         tab = self.make_tab()
         self.use(tab, 'Hsin', 'Suisui')
         tab.catalog = [native('Hsin', 'Rover', 'Suisui', rover_form=Elements.ELECTRIC)]
@@ -427,7 +428,39 @@ class EndgameTabTest(unittest.TestCase):
         texts = [tab.plan_table.cellWidget(row, TEAM_COLUMN).currentText() for row in range(tab.plan_table.rowCount())]
         self.assertTrue(any('雷主' in text for text in texts), texts)
         row = next(row for row, text in enumerate(texts) if '雷主' in text)
-        self.assertEqual(tab.plan_table.item(row, KIND_COLUMN).text(), '内置')  # 不写成「内置 · 内置」
+        self.assertEqual(tab.plan_table.cellWidget(row, AXIS_COLUMN).tag(), '')  # 轴名就是「内置代码」, 不再标一遍
+
+    def test_issue_icon_axis_tag_and_table_height(self):
+        """重人的两行位置那格带图标、悬停写着问题, 没问题的行没有; 轴那格右边写类别和要不要下载;
+        保留共鸣链列; 表有几行就多高, 里面不用上下滚。"""
+        from src.coco.gui.EndgameTab import AXIS_COLUMN, SLOT_COLUMN, SUGGEST_COLUMN
+        tab = self.make_tab()
+        team, other = ('Hsin', 'Lily', 'Suoming'), ('Aemeath', 'Linnai', 'Mornye')
+        self.use(tab, *team, *other)
+        tab.catalog = [replace(workshop(team, '心锁莉轮椅轴'), code={'source': 'github', 'filename': 'x.zip'}),
+                       native(*team), native(*other)]
+        tab.mode_tabs.set_current(MODE_MATRIX)
+        tab.options['matrix_teams'] = {MATRIX_SINGULARITY: 3}
+        slots = [slot_id((MODE_MATRIX, MATRIX_SINGULARITY, number)) for number in (1, 2)]
+        tab.options['manual_teams'] = {slot: team_value(team) for slot in slots}
+        tab.resize(1400, 860)
+        tab._replan()
+        table = tab.plan_table
+        flagged = [row for row, item in enumerate(tab.plan.rows) if getattr(item, 'issues', ())]
+        self.assertTrue(flagged)
+        for row, item in enumerate(tab.plan.rows):
+            cell = table.item(row, SLOT_COLUMN)
+            self.assertEqual(cell.icon().isNull(), row not in flagged)
+            if row in flagged:
+                self.assertIn(item.issues[0], cell.toolTip())
+        tags = {table.cellWidget(row, AXIS_COLUMN).tag() for row, item in enumerate(tab.plan.rows)
+                if isinstance(item, TeamPick) and item.entry.runs_custom_code}
+        self.assertEqual(tags, {'轮椅 · 要下载'})
+        tab.show()
+        self.app.processEvents()
+        self.assertFalse(table.isColumnHidden(SUGGEST_COLUMN))
+        self.assertEqual(table.verticalScrollBar().maximum(), 0)
+        self.assertLess(table.height(), 60 * (table.rowCount() + 2))
 
     def test_matrix_buff_per_team(self):
         """矩阵每队一格「增幅」: 卡名是打本时读到的; 选了按队里的人存(读到过卡名存卡名), 换期对不上的标出来;
@@ -690,7 +723,7 @@ class EndgameTabTest(unittest.TestCase):
         combo = tab.plan_table.cellWidget(row_of(), AXIS_COLUMN)
         self.assertIsInstance(combo, PickCombo)
         self.assertTrue(combo.currentText().startswith('自动 · 心锁莉轮椅轴'), combo.currentText())
-        self.assertTrue(combo.currentText().endswith('共 2 份'))
+        self.assertEqual(combo.tag(), '轮椅 · 找不到代码 · 共 2 份')  # 测试用的轴没给下载码
         combo.showPopup()
         picker = tab.axis_picker
         self.assertEqual(picker.visible_values(), ['', NATIVE_PICK, axis_id(hsin), axis_id(hsin_normal)])

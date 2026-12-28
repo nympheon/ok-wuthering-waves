@@ -586,12 +586,13 @@ class WatchTest(WatchCase):
         keys.send_key('e')
         self.assertFalse(task.look(False))
         self.assertEqual(self.heard(), [])
-        task.scene._in_team = (True, LIN, 3)
+        task.scene._in_team = True  # 自动战斗存在这里的只有「在不在队伍里」, 开打时已经锁着怪就还没清掉
         self.assertTrue(task.look(True))
         start = self.events[0]
         self.assertEqual([char['cls'] for char in start['team']], ['Aemeath', 'Linnai', 'Mornye'])
         self.assertEqual((start['on'], start['late'], start['keys']), (LIN, False, KEYS))
-        self.assertEqual(self.heard(), ['start', (True, LIN, 3)])
+        self.assertEqual(self.heard(), ['start'])
+        self.assertIsNotNone(self.watch.fight)
         keys.sent.clear()
         self.assertEqual(keys.send_key('E', down_time=1.2), '按了')
         self.assertEqual(keys.sent, [('按', 'E'), ('松', 'E')])
@@ -602,7 +603,7 @@ class WatchTest(WatchCase):
         self.assertEqual(self.heard(), [('key', 'e', 1.2), ('click', 'left'), ('click', 'right'), ('md', 'left'), ('mu', 'left')])
         for result in ((True, LIN, 3), (True, MOR, 3), (True, MOR, 3)):
             self.assertEqual(task.team(*result), result)
-        self.assertEqual(self.heard(), [(True, MOR, 3)])
+        self.assertEqual(self.heard(), [(True, LIN, 3), (True, MOR, 3)])
         self.assertFalse(task.look(False))
         self.assertIsNone(self.watch.fight)
         keys.send_key('q')
@@ -803,6 +804,72 @@ class BarTest(WatchCase):
         self.task.look(False)
         self.bar._tick()
         self.assertEqual(len(self.saved()), 1)  # 后半截不存
+
+
+class LayerTest(unittest.TestCase):
+    """游戏在后台时框排在哪一层: 拿几个不显示的真窗口排"""
+
+    def setUp(self):
+        from src.coco.keybar import bar
+        self.module = bar
+        # 框和真的一样建出来就置顶: 进程头一个窗口要是不置顶, 之后 Windows 不让它置顶
+        self.bar, self.game, self.cover = self.window(ex_style=0x08000088), self.window(), self.window()
+
+    def window(self, style=0x80000000, ex_style=0x08000080):  # WS_POPUP; 不激活、不上任务栏
+        user32 = ctypes.WinDLL('user32')
+        user32.CreateWindowExW.restype = ctypes.c_void_p
+        hwnd = user32.CreateWindowExW(ex_style, 'STATIC', None, style, 0, 0, 10, 10, None, None, None, None)
+        self.assertTrue(hwnd)
+        self.addCleanup(user32.DestroyWindow, ctypes.c_void_p(hwnd))
+        return hwnd
+
+    def put(self, hwnd, after):
+        self.module.user32.SetWindowPos(hwnd, after, 0, 0, 10, 10, self.module.SWP_NOACTIVATE)
+
+    def settle(self, front=False):
+        """像界面那样一次次摆, 摆到不用再动。"""
+        for _ in range(3):
+            after = self.module.layer(self.bar, self.game, front)
+            if after is None:
+                return
+            self.put(self.bar, after)
+        self.fail('一直在摆')
+
+    def above(self, hwnd):
+        return self.module.user32.GetWindow(hwnd, self.module.GW_HWNDPREV)
+
+    def topmost(self):
+        return bool(self.module.user32.GetWindowLongW(self.bar, self.module.GWL_EXSTYLE) & self.module.WS_EX_TOPMOST)
+
+    def test_under_what_covers_the_game(self):
+        self.put(self.cover, 0)  # HWND_TOP
+        self.put(self.game, self.cover)
+        self.settle(front=True)
+        self.assertTrue(self.topmost())
+        self.settle()
+        self.assertFalse(self.topmost())
+        self.assertEqual(self.above(self.game), self.bar)
+        over = self.above(self.bar)
+        while over and over != self.cover:  # 中间会夹着系统给框配的输入法窗口, 看不见的
+            over = self.above(over)
+        self.assertEqual(over, self.cover)
+        self.settle(front=True)
+        self.assertTrue(self.topmost())
+
+    def test_only_topmost_windows_over_the_game(self):
+        self.put(self.cover, self.module.HWND_TOPMOST)
+        for start in (self.module.HWND_TOPMOST, self.game):  # 框原来置顶 / 压在游戏底下
+            # 不用 HWND_TOP: 那样会排在正用着的窗口下面, 它要是管理员开的, 测试不是管理员就插不到它后面
+            self.put(self.game, self.module.HWND_TOPMOST)
+            self.put(self.game, self.module.HWND_NOTOPMOST)
+            self.put(self.bar, start)
+            self.settle()
+            self.put(self.game, self.bar)
+            self.assertEqual(self.above(self.game), self.bar)
+
+    def test_minimized_game(self):
+        self.assertTrue(self.module.on_screen(self.game))
+        self.assertFalse(self.module.on_screen(self.window(style=0xA0000000)))  # 加上 WS_MINIMIZE
 
 
 class RowTest(unittest.TestCase):

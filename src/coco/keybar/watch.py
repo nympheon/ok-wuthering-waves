@@ -284,8 +284,6 @@ class Watch:
                           'team': [{'i': char.index, 'cls': type(char).__name__} for char in chars],
                           # 有的本里开打好几秒以后轴才第一次看队伍栏, 先按它当在场的那个人算
                           'on': next((char.index for char in chars if char.is_current_char), None)})
-        if task.scene._in_team is not None:
-            self._look_field(task, task.scene._in_team)
 
     def _look_field(self, _task, result):
         fight = self.fight

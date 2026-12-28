@@ -34,6 +34,9 @@ git ls-remote --exit-code https://github.com/wk321425/coco-ww.git refs/heads/mai
 
 ### 检查基线
 
+- 2026-12-28，官方 `d038f299d7966261f8914f04f107f2fa627fd729`（v4.0.2 后）功能同步。包含 `ok-script 3.0.35`（保留完整版 `openvino==2026.5.1` 及 CPU E-Core 动态输入 OCR，继续不带回声骸 YOLO）、低于 1080p 协奏环缩放、1440p 宝箱图标原尺寸回退、七日签到逐份领取与先约电台结算弹窗关闭、登录后 1 分钟月卡检测、副本未达宝箱退本重试、周常乐园 6000 分上限区分、角色培养（`OpenCC` 繁简统一、提前开放确认、换行声骸名与 6 次翻页、第 8 卡裁切定位、`game_lang` 判定）、换声骸深色单选占比判定、手动标准声骸融合、按图标/名称多选聚落与单选无音区（含新联邦首组序号修复）、云鸣潮刷 4C 出错重启与鼠标锁定模式，以及刷 4C 全优点融合（官方 37 张透明头像选择器 + 全部 12 位周常真名 + 旧名称自动迁移 + 战斗配置自动联动 + 直入副本/提前开放确认 + 芬莱克专用走位，同时保留梦魇残象按名称选择、非 16:9 回退 `boss_book`、进本补点重试、残血判定与 `echo_hunt` 拾取验证）。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/5f5d58f...d038f29)
+- 2026-12-28，已审阅并移植 coco `8a15a9b9c67a7767637109228ea100bf0ecb3045`（v4.0.11 后）全部选定功能：悬浮按键框修复开打误读 `_in_team` 崩溃与后台窗口贴层显示（保留 `_AsyncLiveLog` 与子会话守卫）、自动打本配队表精简（合并「类别/来源」「代码」两列至 `PickCombo.set_tag` 右侧小字、保留「共鸣链」列、表高自适应、问题行橙色感叹号与复选框 16px 间距，保持跟随 Windows 系统主题色）、独立侧栏页签「抽卡记录」（`src/coco/gacha/` 与 `src/coco/gui/GachaTab.py`，仅只读磁盘 `Client.log` 与官方唤取接口，武器图标按需缓存自 `static.nanoka.cc`）。跳过版本号提交及强制锁定全局金色主色。[coco 增量](https://github.com/wk321425/coco-ww/compare/1173c59...8a15a9b)
+
 - 2026-12-24，官方 `5f5d58f31bf7d23aaf177919d0eb76dcf4aa87bf`（v4.0.1）功能同步。包含原生安娜识别与热熔副C手法、爱弥斯双人治疗队留场输出、日常启动领取签到与版本邮件、先约电台免费奖励弹窗安全关闭、登录等待更新与重启复用、移除已结束的 3.8 GalGame 和拉海洛方块活动，以及 `ok-script 3.0.34` 与 `pyappify 1.0.30`（保留完整版 `openvino==2026.5.1`）。沿用 EchoDesk 源码发布流程。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/7f3c4ce...5f5d58f)
 - 2026-12-24，已审阅 coco `1173c59d69e363e996103f260a1f976623a72c0c`（v2.0.10 后），已移植选定功能：安娜双模态版迁入 coco 加固版（与原生版分家，默认使用原生版）、穗穗/清宵/秧秧·玄翎补放声骸加固版、`Client.log` 逐字节 XOR 混淆日志解码与 `LiveLog`（仅只读磁盘日志文件，继续严格遵守不访问游戏进程内存的要求）、`tools/char_fuzz.py` 自动委托真任务方法、悬浮按键框（`src/coco/keybar/`，默认关闭，设置页与首页自动战斗卡片联动）。跳过分类「导出日志」（沿用 `ok-script` 自带一键导出）、内置繁简字表（EchoDesk 已安装 `OpenCC`）、弹窗内嵌修改及 README/版本/关于页改动。[coco 增量](https://github.com/wk321425/coco-ww/compare/53d6501...1173c59)
 
@@ -53,7 +56,9 @@ git ls-remote --exit-code https://github.com/wk321425/coco-ww.git refs/heads/mai
 
 ### EchoDesk 中的 coco 功能
 
-- 悬浮按键框（`src/coco/keybar/`）在战斗时以点击穿透方式于游戏画面上方/下方显示当前角色按键序列与进度条，默认关闭，设置页「Basic Options」与首页自动战斗卡片开关双向同步，借助 `LiveLog` 实时统计普攻段数。[悬浮按键框](https://github.com/wk321425/coco-ww/commit/48aad97)
+- 独立侧栏页签「抽卡记录」（`src/coco/gacha/`、`src/coco/gui/GachaTab.py`）支持只读磁盘 `Client.log`（含 XOR 解码）或粘贴链接读取官方唤取记录、本地分号持久化、统计与抽卡预期曲线、五星与垫抽手动补录、导入导出及五星武器图标按需缓存。[抽卡记录](https://github.com/wk321425/coco-ww/commit/1cca0bd)
+- 悬浮按键框（`src/coco/keybar/`）在战斗时以点击穿透方式于游戏画面上方/下方显示当前角色按键序列与进度条，默认关闭，设置页「Basic Options」与首页自动战斗卡片开关双向同步，借助 `_AsyncLiveLog` 实时统计普攻段数，游戏切至后台仍按 Z-order 贴紧游戏窗口上方显示且不再因开打锁怪崩溃。[悬浮按键框](https://github.com/wk321425/coco-ww/commit/48aad97) · [后台贴层与崩溃修复](https://github.com/wk321425/coco-ww/commit/83a3356) · [提回游戏上方](https://github.com/wk321425/coco-ww/commit/8a15a9b)
+- 自动打本配队表精简掉「类别/来源」「代码」两列并入「用哪份轴」右侧小字（`PickCombo.set_tag`），保留「共鸣链」列，表格高度随行数自适应、问题行位置列带橙色感叹号，并排勾选框间距加大至 16px（保持跟随 Windows 系统主题色）。[配队表精简](https://github.com/wk321425/coco-ww/commit/f9b2ed6)
 - 穗穗、清宵、秧秧·玄翎补放声骸逻辑均置于 `src/coco/characters/` 加固版中（原生版保持官方行为）；`tools/char_fuzz.py` 通过 `FakeTask.__getattr__` 自动委托 `BaseCombatTask` 方法并区分 `FakeTaskGap`。[补放声骸](https://github.com/wk321425/coco-ww/commit/d0f6081) · [穗穗测试](https://github.com/wk321425/coco-ww/commit/6fd74d9) · [压测自动委托](https://github.com/wk321425/coco-ww/commit/f421acb)
 - 游戏 4.0 新角色安娜原生版采用官方热熔副C手法（`src/char/Anna.py`），coco 双模态版（按队友切换主攻/辅助）位于 `src/coco/characters/anna.py` 供「角色默认代码」切换（默认原生版），头像统一采用官方 `char_anna` 模板，自动打本支持双模态。绯雪、洛瑟菈、穗穗的更新仅用于加固版。重新识别队伍时，切人冷却期间低置信度的头像暂时保留原角色。[安娜](https://github.com/wk321425/coco-ww/commit/934f26e) · [三人打法](https://github.com/wk321425/coco-ww/commit/422b689) · [绯雪归刃](https://github.com/wk321425/coco-ww/commit/2ac19ea) · [洛瑟菈关闭解放](https://github.com/wk321425/coco-ww/commit/9fb1c85) · [头像复核](https://github.com/wk321425/coco-ww/commit/8cece5d)
 - 刷四费声骸支持沙多里斯、刻托和波莱莫斯，优先点击图鉴滚动条，旧序号按原列表迁移。队伍内置代码通过本地历史摘要识别旧副本，保存手改成员时保留其他成员的导入代码。[图鉴](https://github.com/wk321425/coco-ww/commit/473fe9d) · [内置副本](https://github.com/wk321425/coco-ww/commit/c543d1b)

@@ -10,7 +10,7 @@ SOLO_CHALLENGE = re.compile(r'^\s*(?:单人挑战|單人挑戰|Solo\s*Challenge|
 START_CHALLENGE = re.compile(r'^\s*(?:开启挑战|開啟挑戰|开始挑战|開始挑戰|Start\s*Challenge|Start)\s*$', re.I)
 
 
-def _challenge_button(task):
+def challenge_button(task):
     texts = task.ocr(0.6, 0.86, 0.98, 0.97, name='challenge_buttons') or []
     for text in texts:
         if SOLO_CHALLENGE.fullmatch(text.name):
@@ -20,6 +20,9 @@ def _challenge_button(task):
     if button := task.find_one('team_start_challenge'):
         return 'challenge', button
     return None
+
+
+_challenge_button = challenge_button
 
 
 def wait_after_book_click(task):

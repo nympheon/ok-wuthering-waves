@@ -62,9 +62,9 @@ from src.coco.endgame.TowerTask import TowerTask
 from src.coco.endgame.WastesTask import WastesTask
 
 from src.coco.gui.endgame_pickers import (
-    MEMBER_ICON_SIZE, PICK_AUTO, PICK_COMBO_CHARS, TEAM_CELL_HEAD, VALUE_ROLE,
+    CHECK_GAP, MEMBER_ICON_SIZE, PICK_AUTO, PICK_COMBO_CHARS, TEAM_CELL_HEAD, VALUE_ROLE,
     AxisPicker, CellWidgetDelegate, CharTile, MemberPicker, PickChoice, PickCombo, PickDelegate,
-    TeamChoice, TeamPicker, axis_text, kind_text, member_unit, special_icon,
+    TeamChoice, TeamPicker, axis_tag, axis_text, issue_icon, kind_text, member_unit, special_icon,
 )
 from src.coco.gui.endgame_runs import RUN_CAPTIONS, EndgameRuns
 
@@ -72,10 +72,11 @@ logger = Logger.get_logger(__name__)
 
 MODES = (MODE_TOWER, MODE_MATRIX, MODE_WASTES)
 MODE_TABS = {MODE_TOWER: '深塔', MODE_MATRIX: '矩阵', MODE_WASTES: '海墟'}
-PLAN_COLUMNS = ('位置', '共鸣链', '队伍(一二三号位)', '用哪份轴', '增幅', '类别/来源', '代码', '提示')
+PLAN_COLUMNS = ('位置', '共鸣链', '队伍(一二三号位)', '用哪份轴', '增幅', '提示')
+SLOT_COLUMN = 0  # 这行有问题(疲劳不够、重人)时带橙色感叹号, 悬停看是什么问题
 SUGGEST_COLUMN = 1  # 按实际站位显示链数, 悬停可查看原推荐。
 TEAM_COLUMN = 2  # 点开挑人
-AXIS_COLUMN = 3  # 点开挑这队的轴
+AXIS_COLUMN = 3  # 点开挑这队的轴; 右边小字是类别、要不要下载、这队一共几份
 BUFF_COLUMN = 4  # 矩阵: 每队选哪张增幅回路; 海墟: 每队带哪个信物; 深塔藏起来
 # 打法(每个本各选各的, 见 settings.mode_style): 下拉的悬停说明、自动打那张卡上的一行说明跟着换
 STYLE_TIP = ('按配队表: 照下面的配队打, 手选的队、轴、信物照用\n'
@@ -85,9 +86,7 @@ STYLE_TIP = ('按配队表: 照下面的配队打, 手选的队、轴、信物�
 BUFF_HEADERS = {MODE_MATRIX: '增幅', MODE_WASTES: '信物'}
 WASTES_LEVEL_TIPS = {**{level: '禁忌海域' for level in range(1, 7)}, 7: '再生海域(复写到第 8 层)',
                      8: '再生海域(复写到第 8 层)', WASTES_ENDLESS: '按分算, 信物不限次数'}  # 9~11: 再生海域
-KIND_COLUMN = 5
-CODE_COLUMN = 6
-HINT_COLUMN = 7
+HINT_COLUMN = 5
 class EndgameTab(EndgameRuns, CustomTab):
     # 后台线程干完活, 把(回调, 结果, 异常)交回界面线程
     background_done = Signal(object, object, object)
@@ -436,7 +435,7 @@ class EndgameTab(EndgameRuns, CustomTab):
         row.addWidget(self.download_button)
         layout.addLayout(row)
 
-        opts_row = FlowLayout()
+        opts_row = FlowLayout(spacing=CHECK_GAP)
         self.advanced_check = QCheckBox('允许进阶/椰果轴')
         self.advanced_check.setToolTip('默认只用轮椅轴和普通轴; 进阶/椰果轴吃操作和练度, 打开后也参与配队')
         self.advanced_check.toggled.connect(self._on_options_changed)
@@ -478,7 +477,8 @@ class EndgameTab(EndgameRuns, CustomTab):
         for column in range(HINT_COLUMN):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(HINT_COLUMN, QHeaderView.ResizeMode.Stretch)
-        self.plan_table.setMinimumHeight(268)
+        self.plan_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.plan_table.horizontalScrollBar().rangeChanged.connect(self._fit_plan_table)
         layout.addWidget(self.plan_table)
         details = QHBoxLayout()
         self.plan_summary = Label('', 'strong', word_wrap=True)
@@ -556,7 +556,7 @@ class EndgameTab(EndgameRuns, CustomTab):
     def _build_wastes_box(self):
         """海墟才有: 打哪几层(禁忌海域 1~6、再生海域 7~11、无尽湍渊), 勾了的才排队、才打。"""
         box = QWidget()
-        row = FlowLayout(box)
+        row = FlowLayout(box, spacing=CHECK_GAP)
         row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(QLabel('打哪几层'))
         self.level_checks = {}
@@ -987,19 +987,17 @@ class EndgameTab(EndgameRuns, CustomTab):
                 self._show_copied_row(table, row, item, ratio)
                 continue
             notes = self._row_notes(plan, item) if isinstance(item, TeamPick) else [item.reason]
-            values = {0: self._slot_text(item), HINT_COLUMN: ';  '.join(notes)}
-            if isinstance(item, TeamPick):
-                values.update({KIND_COLUMN: kind_text(item.entry), CODE_COLUMN: code_status_label(item.entry)})
+            values = {SLOT_COLUMN: self._slot_text(item), HINT_COLUMN: ';  '.join(notes)}
             for column in range(len(PLAN_COLUMNS)):
                 if column == SUGGEST_COLUMN:
                     table.setItem(row, column, self._suggest_item(item, ratio))
                     continue
                 cell = QTableWidgetItem(values.get(column, ''))
-                effect = self._tower_effects().get(slot_id(item.key)) if column == 0 and plan.mode == MODE_TOWER else None
+                effect = self._tower_effects().get(slot_id(item.key)) if column == SLOT_COLUMN and plan.mode == MODE_TOWER else None
                 if effect is not None:
                     cell.setToolTip(effect.summary())
-                if column == 0 and (not isinstance(item, TeamPick) or item.issues):
-                    cell.setIcon(QIcon(icon('alert', 'warning').pixmap(QSize(16, 16), ratio)))
+                if column == SLOT_COLUMN and (not isinstance(item, TeamPick) or item.issues):
+                    cell.setIcon(issue_icon(ratio))
                     cell.setToolTip('\n'.join(filter(None, (cell.toolTip(), *notes))))
                 if column == HINT_COLUMN and notes:
                     cell.setToolTip('\n'.join(notes))
@@ -1062,19 +1060,27 @@ class EndgameTab(EndgameRuns, CustomTab):
         if hasattr(self, 'plan_table'):
             self._fit_plan_columns()
 
+    def _fit_plan_table(self, *_args):
+        """配队表有几行就多高, 整页一起滚, 表里不另外上下滚; 窗口窄到要左右滚时给滚动条留出高度。"""
+        table = self.plan_table
+        height = (table.horizontalHeader().sizeHint().height() + 2 * table.frameWidth()
+                  + sum(table.rowHeight(row) for row in range(table.rowCount())))
+        bar = table.horizontalScrollBar()
+        if bar.maximum() > bar.minimum():
+            height += bar.sizeHint().height()
+        table.setFixedHeight(height)
+
     def _fit_plan_columns(self):
         # The selected row always shows full names, code origin and any hidden warnings.
         table = self.plan_table
         width = self.viewport().width() - 96
         unit = table.fontMetrics().horizontalAdvance('队')
-        table.setColumnHidden(CODE_COLUMN, width < 91 * unit)
-        table.setColumnHidden(KIND_COLUMN, width < 61 * unit)
         table.setColumnHidden(SUGGEST_COLUMN, width < 51 * unit)
-        table.setColumnHidden(HINT_COLUMN, width < 83 * unit)
-        compact = width < 83 * unit
+        table.setColumnHidden(HINT_COLUMN, width < 72 * unit)
+        compact = width < 72 * unit
         header = table.horizontalHeader()
         header.setStretchLastSection(compact)
-        for column, share in ((TEAM_COLUMN, .28), (AXIS_COLUMN, .24), (BUFF_COLUMN, .12)):
+        for column, share in ((TEAM_COLUMN, .28), (AXIS_COLUMN, .30), (BUFF_COLUMN, .12)):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed if compact
                                         else QHeaderView.ResizeMode.ResizeToContents)
             if compact:
@@ -1086,6 +1092,7 @@ class EndgameTab(EndgameRuns, CustomTab):
                 show = table.columnWidth(TEAM_COLUMN) >= 18 * unit
                 if show == combo.itemIcon(0).isNull():
                     combo.setItemIcon(0, combo.portrait if show else QIcon())
+        self._fit_plan_table()
 
     def _toggle_details(self, expanded):
         self.details_button.set_icon('chevron-up' if expanded else 'chevron-down')
@@ -1438,10 +1445,8 @@ class EndgameTab(EndgameRuns, CustomTab):
             text = axis_text(picked.entry)
         else:
             text = f'自动 · {axis_text(picked.entry)}'
-        count = len(self._team_axes(picked.entry))
-        if count > 1 and stored != NATIVE_PICK:
-            text += f'  · 共 {count} 份'
         combo.addItem(text)
+        combo.set_tag(axis_tag(picked.entry, 0 if stored == NATIVE_PICK else len(self._team_axes(picked.entry))))
         combo.setToolTip(self._choice_tip(picked))
         return combo
 
@@ -1480,7 +1485,7 @@ class EndgameTab(EndgameRuns, CustomTab):
             team.setIcon(team_icon(item.members, None, ratio))
         fatigue = f'每人扣 {item.cost} 点疲劳' if item.members else ''
         notes = [part for part in (fatigue, item.note) if part]
-        values = {0: item.slot, TEAM_COLUMN: team, AXIS_COLUMN: '复写(不用打)', KIND_COLUMN: '',
+        values = {SLOT_COLUMN: item.slot, TEAM_COLUMN: team, AXIS_COLUMN: '复写(不用打)',
                   HINT_COLUMN: ';  '.join(notes)}
         for column in range(len(PLAN_COLUMNS)):
             value = values.get(column, '')

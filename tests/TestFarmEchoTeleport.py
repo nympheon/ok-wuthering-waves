@@ -1,8 +1,10 @@
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, PropertyMock, patch
 
+import numpy as np
 from ok import Box, TaskDisabledException
 from src.coco import boss_book, boss_entry
+from src.task import boss_picker
 from src.task.FarmEchoTask import FarmEchoTask
 from src.task.WWOneTimeTask import WWOneTimeTask
 
@@ -49,11 +51,12 @@ class TestFarmEchoTeleport(unittest.TestCase):
     def test_other_game_languages_retain_positional_teleport(self):
         task = make_task({'Teleport to Boss': 'Boss Challenge', 'Which Boss Challenge to Teleport': 3})
         task.game_lang = 'en_US'
-        with patch.object(boss_book, 'open_category'), patch.object(boss_book, 'click_boss') as click_boss, \
-                patch.object(boss_entry, 'wait_after_book_click', return_value=False):
-            self.assertFalse(task.teleport_to_configured_boss())
+        task.book_targets = []
+        task.click_on_book_target = lambda serial, total, structure=None: task.book_targets.append(
+            (serial, total, structure)) or False
+        self.assertFalse(task.teleport_to_configured_boss())
 
-        click_boss.assert_called_once_with(task, 'qiangdi', '', 3)
+        self.assertEqual([(3, 25, None)], task.book_targets)
         task.wait_click_travel.assert_called_once_with()
         task.wait_in_team_and_world.assert_called_once_with(time_out=120)
 
@@ -171,6 +174,97 @@ class TestFarmEchoTeleport(unittest.TestCase):
         task.teleport_to_nearest_boss.assert_called_once_with()
         task.execute_treasure_hunt.assert_called_once_with()
         task.wait_until.assert_called_once_with(task.in_combat, raise_if_not_found=False, time_out=300)
+
+    def make_entry(self, mode, screens):
+        task = make_task({'Teleport to Boss': mode})
+        task._find_book_scroll_top = lambda: 0.25
+        task._field_boss_target = Mock(return_value=None)
+        task._book_proceed_buttons = lambda: [Mock()]
+        task.draw_boxes = Mock()
+        task.in_team = lambda: (task.screen == 'realm', 0, 3)
+        task.in_realm = lambda: task.screen == 'realm'
+        task.in_world = lambda: False
+
+        def find_one(features, *args, **kwargs):
+            if isinstance(features, str):
+                return task.screen == 'story'
+            if task.screen in ('team', 'map'):
+                name = 'team_close' if task.screen == 'team' else 'gray_teleport'
+                return Box(0, 0, 10, 10, name=name)
+
+        task.find_one = find_one
+        task.next_frame = Mock()
+        task.ocr = Mock()
+        task.init_parameters = Mock()
+        task.log_info = Mock()
+        task.walk_after_boss_teleport = Mock()
+
+        def wait_until(check, **kwargs):
+            while screens:
+                task.screen = screens.pop(0)
+                result = check()
+                if result:
+                    return result
+            raise TimeoutError()
+
+        task.wait_until = wait_until
+        return task
+
+    @staticmethod
+    def story_boxes():
+        return [[Box(0, 0, 10, 10, name=text)] for text in
+                ('提前到达目标位置可能影响剧情体验，是否确认前往？', '取消', '确认')]
+
+    def test_story_then_loading_directly_into_boss_realm(self):
+        task = self.make_entry('Boss Challenge', ['story', 'loading', 'realm'])
+        second_read = self.story_boxes()
+        task.ocr.side_effect = self.story_boxes() + second_read
+        task.teleport_to_configured_boss_and_prepare()
+        self.assertIs(task.click.call_args.args[0], second_read[-1][0])
+        self.assertTrue(task._in_realm)
+        self.assertTrue(task._just_entered_boss_realm)
+        self.assertEqual(task._teleport_walk_result, 'realm')
+        self.assertEqual(task.click.call_count, 2)
+        task.wait_click_travel.assert_not_called()
+        task.walk_after_boss_teleport.assert_not_called()
+
+    def test_weekly_story_uses_boss_entry_retry(self):
+        task = self.make_entry('Weekly Challenge', ['story', 'team'])
+        task.ocr.side_effect = self.story_boxes() + self.story_boxes()
+        with patch.object(boss_entry, 'enter_challenge') as enter:
+            self.assertTrue(task.teleport_to_configured_boss())
+        enter.assert_called_once_with(task)
+
+    def test_ordinary_map_without_story_does_not_confirm(self):
+        task = self.make_entry('Boss Challenge', ['map'])
+        self.assertFalse(task.teleport_to_configured_boss())
+        task.wait_click_travel.assert_called_once()
+        task.ocr.assert_not_called()
+        self.assertEqual(task.click.call_count, 1)
+
+    def test_fusion_migrates_legacy_coco_names_and_links_all_profiles(self):
+        self.assertEqual(boss_picker.DISPLAY['划定时代之锚'], '沙多里斯 · 划定时代之锚')
+        self.assertEqual(len(boss_picker.DISPLAY), 12)
+        self.assertEqual(boss_picker.code_for_name(boss_picker.WEEKLY, '达妮娅（虚妄诞生之种）'), 4)
+        self.assertEqual(boss_picker.code_for_name(boss_picker.FIELD, '芬莱克'), 11)
+        nightmare_cfg = {'Teleport to Boss': 'Special Nightmare', 'Special Nightmare Name': '梦魇·赫卡忒', 'Boss': 'Other'}
+        self.assertEqual(boss_picker.profile(nightmare_cfg), 'Nightmare: Hecate')
+        task = make_task(nightmare_cfg)
+        self.assertEqual(task._boss_profile(), 'Nightmare: Hecate')
+
+    def test_non_16_9_portrait_falls_back_to_coco_boss_book(self):
+        sample = boss_picker.catalog(boss_picker.FIELD)[11][1]
+        task = make_task({'Teleport to Boss': 'Boss Challenge', '_field_portrait': 11})
+        task._portrait_target = (boss_picker.FIELD, 11, '芬莱克', sample)
+        task._wait_book_destination = Mock(return_value=False)
+        ultrawide = np.zeros((1080, 2560, 3), dtype=np.uint8)  # 21:9 ultrawide
+        with patch.object(StaticGameLangFarm, 'frame', new_callable=PropertyMock, return_value=ultrawide), \
+                patch.object(boss_book, 'open_category') as open_category, \
+                patch.object(boss_book, 'click_boss', return_value='芬莱克') as click_boss:
+            self.assertFalse(task.teleport_to_configured_boss())
+        open_category.assert_called_once_with(task, 'qiangdi')
+        click_boss.assert_called_once_with(task, 'qiangdi', '芬莱克', 11)
+        task.wait_click_travel.assert_called_once_with()
 
 
 if __name__ == '__main__':

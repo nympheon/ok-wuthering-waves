@@ -173,10 +173,15 @@ cloud_config_option = ConfigOption('Cloud Game', {
     'Screen Resolution': '1920x1080',
     'Middle Click Without Moving': True,
     'Hide System Cursor': True,
+    'Mouse Lock Mode': 'Fake Lock (legacy)',
 }, config_type={
     'Screen Resolution': {
         'type': 'drop_down',
         'options': ['1920x1080', '1600x900', '1280x720'],
+    },
+    'Mouse Lock Mode': {
+        'type': 'drop_down',
+        'options': ['Real Pointer Lock', 'Absolute Coordinates', 'Fake Lock (legacy)'],
     },
 }, config_description={
     'Enable Cloud Game': 'Turn off to remove the browser from the device list. Restart EchoDesk to apply.',
@@ -184,6 +189,7 @@ cloud_config_option = ConfigOption('Cloud Game', {
     'Screen Resolution': 'Browser viewport size. Restart EchoDesk to apply.',
     'Middle Click Without Moving': 'Keep the pointer in place when centering the camera in cloud games.',
     'Hide System Cursor': 'Hide the pointer over the cloud game until you switch devices or disable this option.',
+    'Mouse Lock Mode': 'How the cloud game page is allowed to lock the mouse. Fake Lock (legacy) is the default and keeps the previous behaviour. Real Pointer Lock: let the page lock it, so the platform hides its in-game pointer and camera input is exact; the window must stay in the foreground. Absolute Coordinates: refuse the lock, the pointer always follows the page coordinates and the in-game pointer stays visible.',
 })
 
 config = {
@@ -215,6 +221,7 @@ config = {
         ["src.gui.CharacterCodeTab", "CharacterCodeTab"],
         ["src.coco.gui.EndgameTab", "EndgameTab"],
         ["src.coco.gui.CombatAnalysisTab", "CombatAnalysisTab"],
+        ["src.coco.gui.GachaTab", "GachaTab"],
     ],
     'ocr': {
         'lib': 'onnxocr',

@@ -7,6 +7,7 @@ from ok.ui.qt.kit.feedback import show_toast
 from ok.ui.qt.kit.inputs import ComboBox, NumberBox
 from ok.ui.qt.kit.labels import Label
 from src.coco.gui.compact import FlowLayout
+from src.coco.gui.endgame_pickers import CHECK_GAP
 from src.coco.endgame.axis_catalog import MODE_MATRIX, MODE_TOWER, MODE_WASTES
 from src.coco.endgame.settings import STYLE_AUTO, STYLE_PLAN
 from src.coco.endgame.matrix_run import FULL_LEVEL, LOW_CHOICES, LOW_TEMPLATE
@@ -43,7 +44,7 @@ class EndgameRuns:
         layout.setContentsMargins(0, 0, 0, 0)
         self.tower_caption = Label(RUN_CAPTIONS[MODE_TOWER][STYLE_PLAN], role='caption', word_wrap=True)
         layout.addWidget(self.tower_caption)
-        row = FlowLayout()
+        row = FlowLayout(spacing=CHECK_GAP)
         row.addWidget(QLabel('输了重打'))
         self.tower_retry_box = NumberBox(1, 0, 5)
         self.tower_retry_box.setToolTip('一层打输了再打几次, 用完跳过这层')
@@ -199,7 +200,7 @@ class EndgameRuns:
         limit_row.addWidget(QLabel('停'))
         limit_row.addStretch(1)
         layout.addLayout(limit_row)
-        checks = FlowLayout()
+        checks = FlowLayout(spacing=CHECK_GAP)
         self.matrix_resist_check = QCheckBox('避开怪抗的属性')
         self.matrix_resist_check.setToolTip('怪抗某个属性时, 先上主C不是这个属性的队')
         self.matrix_resist_check.toggled.connect(
@@ -375,7 +376,7 @@ class EndgameRuns:
         layout.setContentsMargins(0, 0, 0, 0)
         self.wastes_caption = Label(RUN_CAPTIONS[MODE_WASTES][STYLE_PLAN], role='caption', word_wrap=True)
         layout.addWidget(self.wastes_caption)
-        row = FlowLayout()
+        row = FlowLayout(spacing=CHECK_GAP)
         self.wastes_rehearsal_check = QCheckBox('只编队不开打')
         self.wastes_rehearsal_check.setToolTip('只给每层编好两队、换好信物就退回地图, 不点开始挑战')
         self.wastes_rehearsal_check.toggled.connect(

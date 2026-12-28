@@ -52,10 +52,12 @@ CON_HUE_TOLERANCE = 8
 CON_MIN_SATURATION = 100  # 有协奏的弧 130~160, 空槽的灰色 40~65
 CON_MIN_VALUE = 170  # 有协奏的弧 215~235, 空槽 120~170
 CON_MIN_PIXELS_PER_BIN = 3
+CON_REFERENCE_HEIGHT = 63  # 1080p 下的协奏框高, 低于此高度先放大再计算以防单格像素不足 (#1971)
 # 认 HUD: 刻度白点
 CON_TICK_RADIUS = (0.42, 0.50)  # 白点离环心 (框高的倍数), 2K 实测 0.435~0.47
 CON_TICK_HALF_WIDTH = 0.035  # 白点偏离正上/下/左/右的容差 (框不完全对正环心也认得到)
 CON_TICK_MIN_VALUE = 200
+CON_TICK_LOW_RES_MIN_VALUE = 165  # 低于 1080p 时 1px 白色刻度点会和暗底抗锯齿混合, 亮度相应降低
 CON_TICK_MAX_SATURATION = 90  # 彩色背景上白点会被染色, 录屏里最高到 89
 CON_TICK_PURE_SATURATION = 60  # 这么白就不用跟背景比
 CON_TICK_SATURATION_DROP = 25  # 否则饱和度要比窗口里背景的中位数低这么多
@@ -121,7 +123,7 @@ def _geometry(h, w):
     return geometry
 
 
-def _count_ticks(hsv, geometry):
+def _count_ticks(hsv, geometry, min_value=CON_TICK_MIN_VALUE):
     """4 个刻度窗口里看到白点的有几个。白点: 很亮、不怎么饱和, 而且明显比窗口里的背景白。"""
     saturation, value = hsv[..., 1].astype(np.int16), hsv[..., 2]
     found = 0
@@ -130,18 +132,31 @@ def _count_ticks(hsv, geometry):
         if s.size == 0:
             continue
         background = int(np.median(s))
-        white = (v >= CON_TICK_MIN_VALUE) & (s <= CON_TICK_MAX_SATURATION) & (
+        white = (v >= min_value) & (s <= CON_TICK_MAX_SATURATION) & (
                 (s <= CON_TICK_PURE_SATURATION) | (s <= background - CON_TICK_SATURATION_DROP))
         found += int(np.count_nonzero(white) >= geometry.tick_pixels)
     return found
+
+
+def _tick_min_value(height):
+    return CON_TICK_MIN_VALUE if height >= CON_REFERENCE_HEIGHT else CON_TICK_LOW_RES_MIN_VALUE
+
+
+def _scale_con_image(image):
+    h = image.shape[0]
+    if h < CON_REFERENCE_HEIGHT:
+        scale = CON_REFERENCE_HEIGHT / h
+        return cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_LINEAR)
+    return image
 
 
 def con_hud_visible(image):
     """协奏框里看得到 HUD 没有: 环外上下左右 4 个刻度白点至少看到 CON_TICK_MIN_FOUND 个。"""
     if image is None or image.size == 0:
         return False
-    geometry = _geometry(*image.shape[:2])
-    return _count_ticks(cv2.cvtColor(image, cv2.COLOR_BGR2HSV), geometry) >= CON_TICK_MIN_FOUND
+    h, w = image.shape[:2]
+    geometry = _geometry(h, w)
+    return _count_ticks(cv2.cvtColor(image, cv2.COLOR_BGR2HSV), geometry, _tick_min_value(h)) >= CON_TICK_MIN_FOUND
 
 
 def measure_con_arc(image, ring_index):
@@ -153,10 +168,17 @@ def measure_con_arc(image, ring_index):
     """
     if image is None or image.size == 0 or not 0 <= ring_index < len(con_hues):
         return 0.0
-    geometry = _geometry(*image.shape[:2])
-    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    if _count_ticks(hsv, geometry) < CON_TICK_MIN_FOUND:
+    raw_h, raw_w = image.shape[:2]
+    raw_geometry = _geometry(raw_h, raw_w)
+    raw_hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    if _count_ticks(raw_hsv, raw_geometry, _tick_min_value(raw_h)) < CON_TICK_MIN_FOUND:
         return 0.0
+    scaled = _scale_con_image(image)
+    if scaled is image:
+        geometry, hsv = raw_geometry, raw_hsv
+    else:
+        geometry = _geometry(*scaled.shape[:2])
+        hsv = cv2.cvtColor(scaled, cv2.COLOR_BGR2HSV)
     hue_diff = np.abs(hsv[..., 0].astype(np.int16) - con_hues[ring_index])
     hue_diff = np.minimum(hue_diff, 180 - hue_diff)
     colored = ((hue_diff <= CON_HUE_TOLERANCE) & (hsv[..., 1] >= CON_MIN_SATURATION)

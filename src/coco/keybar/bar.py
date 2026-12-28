@@ -1,4 +1,5 @@
-"""悬浮按键框的窗口: 点得穿、不抢焦点, 只在游戏在前台时显示。截图是按游戏窗口截的, 截不到它。
+"""悬浮按键框的窗口: 点得穿、不抢焦点。游戏在前台时置顶; 在后台时只比游戏高一层, 盖住游戏的窗口也盖住它。
+截图是按游戏窗口截的, 截不到它。
 
 按键从 watch 来: 轴的线程把事件放下就走, 界面线程取来整理、重画。
 普攻打出来几下从游戏日志来, 打的时候每 TICK_MS 顺带读一次。
@@ -76,8 +77,40 @@ class _AsyncLiveLog:
 user32 = ctypes.WinDLL('user32', use_last_error=True)
 user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
 user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
-HWND_TOPMOST = wintypes.HWND(-1)
-SWP_NOACTIVATE = 0x0010
+user32.GetWindow.argtypes, user32.GetWindow.restype = [wintypes.HWND, wintypes.UINT], wintypes.HWND
+user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.IsIconic.argtypes = [wintypes.HWND]
+dwmapi = ctypes.WinDLL('dwmapi')
+dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+HWND_TOPMOST, HWND_NOTOPMOST = -1, -2
+GW_HWNDPREV, GWL_EXSTYLE, WS_EX_TOPMOST = 3, -20, 0x0008
+DWMWA_CLOAKED = 14
+SWP_NOACTIVATE, SWP_NOZORDER = 0x0010, 0x0004
+
+
+def on_screen(game):
+    """在后台的游戏还摆在桌面上: 没最小化, 也不在别的虚拟桌面里。"""
+    cloaked = wintypes.DWORD()
+    dwmapi.DwmGetWindowAttribute(game, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+    return not user32.IsIconic(game) and not cloaked.value
+
+
+def layer(bar, game, front):
+    """框该排到哪个窗口后面(SetWindowPos 的 hWndInsertAfter), 已经在该在的那层就是 None。"""
+    topmost = user32.GetWindowLongW(bar, GWL_EXSTYLE) & WS_EX_TOPMOST
+    if front or user32.GetWindowLongW(game, GWL_EXSTYLE) & WS_EX_TOPMOST:
+        return None if topmost else HWND_TOPMOST
+    above = user32.GetWindow(game, GW_HWNDPREV)
+    if above == bar:
+        return None
+    if above:
+        ctypes.set_last_error(0)
+        ex = user32.GetWindowLongW(above, GWL_EXSTYLE)
+        if not (ex & WS_EX_TOPMOST) and (ex or not ctypes.get_last_error()):
+            return above
+    # 游戏上面只有置顶(或跨权限不可读)的窗口: 排在它们后面会跟着变成置顶或失败, 改成不置顶的里面最高的。
+    # HWND_TOP 越不过正用着的窗口, 可能还在游戏下面: 先置顶, 下一次再取消
+    return HWND_NOTOPMOST if topmost else HWND_TOPMOST
 
 
 class KeyBar(QWidget):
@@ -205,19 +238,22 @@ class KeyBar(QWidget):
         top = PLACES.get(self._config.get(PLACE))
         if (top is None or window is None or getattr(window, 'is_child_session', False)
                 or not hasattr(window, 'get_capture_origin')
-                or not window.visible or not window.height):
+                or not window.hwnd or not window.height
+                or (not window.visible and not on_screen(window.hwnd))):
             self.hide()
             return
         x, y = window.get_capture_origin()
         scale = window.height / 1440
         width, height = round(WIDTH * scale), round(HEIGHT * scale)
         want = (x + (window.width - width) // 2, y + round(window.height * top - ABOVE * scale), width, height)
-        hwnd = wintypes.HWND(int(self.winId()))
+        hwnd = int(self.winId())
         rect = wintypes.RECT()
         user32.GetWindowRect(hwnd, ctypes.byref(rect))
         shown = self.isVisible()
-        if not shown or want != (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top):
-            user32.SetWindowPos(hwnd, HWND_TOPMOST, *want, SWP_NOACTIVATE)
+        after = layer(hwnd, window.hwnd, window.visible)
+        if (not shown or after is not None
+                or want != (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)):
+            user32.SetWindowPos(hwnd, after, *want, SWP_NOACTIVATE | (SWP_NOZORDER if after is None else 0))
         if not shown:
             self.show()
 
