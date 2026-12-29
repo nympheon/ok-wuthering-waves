@@ -1,6 +1,7 @@
 """Consumer decisions with synthetic Client.log events and independent HUD readings."""
 import time
 import unittest
+from threading import get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
@@ -8,6 +9,7 @@ from src.coco.endgame.MatrixTask import MatrixTask
 from src.coco.gamelog_hub import LiveCombatState
 from src.coco.macro_export import inline_macrokit
 from src.coco.macrokit import MacroKit
+from src.coco.recorder import timing
 from src.task.BaseCombatTask import BaseCombatTask
 from src.task.DomainTask import DomainTask
 from src.task.MergeEchoTask import MergeEchoTask
@@ -146,26 +148,93 @@ class FusionTest(unittest.TestCase):
         self.task.log_switch_arrived.assert_not_called()
         self.task.log_visual_switch.assert_called_once()
 
+    def _check_concerto_waits(self, macro):
+        macro.hud_ok = Mock(return_value=True)
+        macro.macro_mark = Mock()
+        macro.CON_SAMPLE_MAX = 4
+        macro.CON_ENOUGH = .99
+        macro.CON_POLL = .1
+        for wait, options in ((macro.wait_con_full, dict(poke=False)), (macro.con_wait, dict(poke_after=2))):
+            for required, frames in ((2, 4), (1, 1)):
+                with self.subTest(method=wait.__name__, required=required):
+                    macro.CON_FULL_CONFIRM = required
+                    macro.task.next_frame = Mock()
+                    macro.con_now = Mock(side_effect=[1, .5, 1, 1])
+                    macro.macro_wait = Mock()
+                    self.assertTrue(wait('Anna', 1, 'test', **options))
+                    self.assertEqual(macro.task.next_frame.call_count, frames)
+                    self.assertEqual(macro.con_now.call_count, frames)
+                    self.assertEqual(macro.macro_wait.call_count, frames - 1)
+
+    def test_full_log_signal_cannot_replace_consecutive_concerto_frames(self):
+        macro = MacroKit()
+        macro.cur = self.source
+        macro.task = SimpleNamespace(LOG_FUSION_API=2, log_concerto_full=Mock(return_value=True))
+        self._check_concerto_waits(macro)
+        macro.task.log_concerto_full.assert_not_called()
+
+    def test_concerto_timing_uses_first_observation_without_changing_inputs(self):
+        def replay(method, enabled):
+            clock = SimpleNamespace(now=10.0)
+            clock.monotonic = lambda: clock.now
+            clock.time = lambda: 1000 + clock.now
+            with patch('src.coco.macrokit.time', clock), patch('src.coco.gamelog_hub.time', clock), \
+                    patch.object(timing, 'time', clock.time), patch.object(timing, 'monotonic', clock.monotonic):
+                task = self.make_task()
+                stats = timing.CombatTiming() if enabled else None
+                run = SimpleNamespace(task=task, scheduled_task=task, thread_id=get_ident(), timing=stats)
+                task.executor.current_task = task
+                task.executor._axis_recording = SimpleNamespace(run=run)
+                state = LiveCombatState()
+                snapshots = Mock(side_effect=state.copy_snapshot)
+                hub = SimpleNamespace(snapshot=snapshots, set_combat_active=Mock())
+                task._log_hub = Mock(return_value=hub)
+                actions = Mock()
+                frames = iter((10.1, 10.12))
+
+                def frame():
+                    clock.now = next(frames)
+                    if clock.now == 10.1:
+                        state.apply([dict(k='con', t=1010.06, w=1)], clock.time(),
+                                    {1: dict(kind='Player', bp='Anna')}, clock.now)
+
+                task.next_frame = actions.frame
+                actions.frame.side_effect = frame
+                macro = MacroKit()
+                macro.task, macro.cur = task, task.chars[0]
+                macro.hud_ok = lambda: True
+                macro.con_now = lambda: 1.0
+                macro.click, macro.tap = actions.click, actions.tap
+                macro.macro_wait, macro.macro_mark = actions.wait, actions.mark
+                macro.CON_SAMPLE_MAX, macro.CON_ENOUGH, macro.CON_FULL_CONFIRM = 4, .99, 2
+                macro.A_INTERVAL, macro.CON_POLL = .5, .02
+                self.assertTrue(getattr(macro, method)('Anna', 1, 'test'))
+                hub.set_combat_active.assert_not_called()
+                if enabled:
+                    self.assertEqual(task._log_hub.call_args_list, [call(auto_start=False)] * 2)
+                    result = stats.summary()
+                    self.assertEqual(result['ms']['log/concerto/lead']['mean'], 20)
+                    self.assertEqual(result['ms']['log/concerto/visual']['count'], 1)
+                    self.assertNotIn('log/concerto/used', result['counts'])
+                else:
+                    task._log_hub.assert_not_called()
+                return actions.mock_calls
+
+        for method in ('wait_con_full', 'con_wait'):
+            with self.subTest(method=method):
+                self.assertEqual(replay(method, True), replay(method, False))
+
     def test_exported_concerto_wait_without_cur_or_without_bridge(self):
         exported = {}
         exec(inline_macrokit('from src.combat.MacroKit import MacroKit'), exported)
-        for bridge in (None, Mock(return_value=True)):
-            macro = exported['MacroKit']()
-            macro.task = SimpleNamespace(next_frame=Mock())
-            if bridge:
-                macro.task.LOG_FUSION_API = 2
-                macro.task.log_concerto_full = bridge
-            macro.hud_ok = Mock(return_value=True)
-            macro.con_now = Mock(return_value=1)
-            macro.macro_wait = macro.macro_mark = Mock()
-            macro.CON_SAMPLE_MAX = 4
-            macro.CON_ENOUGH = .99
-            macro.CON_FULL_CONFIRM = 2
-            macro.CON_POLL = .1
-            self.assertTrue(macro.wait_con_full('Anna', 1, 'test', poke=False))
-            self.assertEqual(macro.con_now.call_count, 2)
-            if bridge:
-                bridge.assert_not_called()
+        macro = exported['MacroKit']()
+        macro.cur = self.source
+        macro.task = SimpleNamespace()
+        self._check_concerto_waits(macro)
+        del macro.cur
+        macro.task = SimpleNamespace(LOG_FUSION_API=2, log_concerto_full=Mock(return_value=True))
+        self._check_concerto_waits(macro)
+        macro.task.log_concerto_full.assert_not_called()
 
     def test_export_does_not_pass_actor_to_the_legacy_bridge(self):
         exported = {}

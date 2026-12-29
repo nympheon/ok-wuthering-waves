@@ -35,6 +35,29 @@ def _log_bridge(task, name):
         return getattr(task, name, None)
 
 
+def _sample_full_con(macro, start, samples, hits):
+    """两种等满方式共用视觉计数。没有队伍界面的帧不参与判定。"""
+    if not macro.hud_ok():
+        if len(samples) < macro.CON_SAMPLE_MAX:
+            samples.append(f'{time.time() - start:.2f}:无HUD')
+        return hits
+
+    # 先观察本帧已到的日志，避免只在判满后看快照，把早到的事件记成迟到。
+    observe = _log_bridge(macro.task, 'observe_concerto')
+    char = getattr(macro, 'cur', None)
+    timing = observe() if observe and char is not None else None
+    try:
+        con = macro.con_now()
+    except Exception:
+        con = 0.0
+    if len(samples) < macro.CON_SAMPLE_MAX:
+        samples.append(f'{time.time() - start:.2f}:{con:.2f}')
+    hits = hits + 1 if con >= macro.CON_ENOUGH else 0
+    if timing is not None and hits >= macro.CON_FULL_CONFIRM:
+        timing.log_visual('concerto', start, char)
+    return hits
+
+
 def update_team_hud(history, visible, frame_at):
     """Track the last visible frame and the current span of missing HUD frames."""
     seen, missing, gone = history
@@ -1359,24 +1382,9 @@ class MacroKit:
                 self.click()
                 next_click = now + self.A_INTERVAL
             self.task.next_frame()
-            if not self.hud_ok():
-                if len(samples) < self.CON_SAMPLE_MAX:
-                    samples.append(f'{time.time() - start:.2f}:无HUD')
-                self.macro_wait(self.CON_POLL)
-                continue
-            try:
-                con = self.con_now()
-            except Exception:
-                con = 0.0
-            if len(samples) < self.CON_SAMPLE_MAX:
-                samples.append(f'{time.time() - start:.2f}:{con:.2f}')
-            hits = hits + 1 if con >= self.CON_ENOUGH else 0
+            hits = _sample_full_con(self, start, samples, hits)
             if hits >= self.CON_FULL_CONFIRM:
                 self.macro_mark(f'{tag}(满,{time.time() - start:.2f}s)')
-                return True
-            log_con = _log_bridge(self.task, 'log_concerto_full')
-            if con >= 0.99 and getattr(self, 'cur', None) is not None and log_con and log_con(self.cur):
-                self.macro_mark(f'{tag}(满|log,{time.time() - start:.2f}s)')
                 return True
             self.macro_wait(self.CON_POLL)
         self.macro_mark(f'{tag}(没满,{time.time() - start:.2f}s)')
@@ -1460,24 +1468,9 @@ class MacroKit:
                 clicks += 1
                 next_click = time.time() + self.A_INTERVAL
             self.task.next_frame()
-            if not self.hud_ok():
-                if len(samples) < self.CON_SAMPLE_MAX:
-                    samples.append(f'{time.time() - start:.2f}:无HUD')
-                self.macro_wait(self.CON_POLL)
-                continue
-            try:
-                con = self.con_now()
-            except Exception:
-                con = 0.0
-            if len(samples) < self.CON_SAMPLE_MAX:
-                samples.append(f'{time.time() - start:.2f}:{con:.2f}')
-            hits = hits + 1 if con >= self.CON_ENOUGH else 0
+            hits = _sample_full_con(self, start, samples, hits)
             if hits >= self.CON_FULL_CONFIRM:
                 self.macro_mark(f'{tag}(满,{time.time() - start:.2f}s,A x{clicks})')
-                return True
-            log_con = _log_bridge(self.task, 'log_concerto_full')
-            if con >= 0.99 and getattr(self, 'cur', None) is not None and log_con and log_con(self.cur):
-                self.macro_mark(f'{tag}(满|log,{time.time() - start:.2f}s)')
                 return True
             self.macro_wait(self.CON_POLL)
         self.macro_mark(f'{tag}(没满,{time.time() - start:.2f}s,A x{clicks})')

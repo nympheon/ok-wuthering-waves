@@ -289,10 +289,13 @@ class CombatTiming:
             samples = self._log_samples[kind]
             for since, until, observed, name in visuals:
                 candidates = [(t, arrival, bp) for t, arrival, bp in samples if since <= t <= until]
+                if kind == 'concerto' and len(candidates) > 1:
+                    # Other party members can fill their rings in the same interval.
+                    candidates = [event for event in candidates if event[2] == name]
                 if not candidates and kind == 'switch':
                     candidates = [(t, arrival, bp) for t, arrival, bp in self._log_samples['switch_exec']
                                   if since <= t <= until]
-                if len(candidates) != 1:
+                if len(candidates) != 1 or (kind == 'concerto' and not name):
                     counts[f'log/{kind}/unpaired'] += 1
                     continue
                 t, arrival, bp = candidates[0]

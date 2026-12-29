@@ -615,22 +615,27 @@ class BaseWWTask(BaseTask):
             self.info['Echo per Hour'] = round(
                 self.info.get('Echo Count', 0) / max(time.time() - self.start_time, 1) * 3600)
 
+    def _log_hub(self, *, auto_start):
+        hub = getattr(self, '_gamelog_hub', None)
+        if hub is not None:
+            return hub
+        from src.coco.gamelog_hub import get_gamelog_hub, is_live_fusion_enabled, local_log_allowed
+        if not local_log_allowed(self) or not is_live_fusion_enabled():
+            return None
+        hub = get_gamelog_hub(auto_start=auto_start)
+        return hub if hub and hub.running else None
+
     def log_state(self, *, max_age=3.5):
         """Return fresh LiveCombatState when local PC Client.log fusion is active, else None."""
-        hub = getattr(self, '_gamelog_hub', None)
+        hub = self._log_hub(auto_start=True)
         if hub is None:
-            from src.coco.gamelog_hub import get_gamelog_hub, is_live_fusion_enabled, local_log_allowed
-            if not local_log_allowed(self) or not is_live_fusion_enabled():
-                return None
-            hub = get_gamelog_hub(auto_start=True)
-            if hub is None or not hub.running:
-                return None
+            return None
         if getattr(self, '_in_combat', False):
             hub.set_combat_active(True)
             self._active_gamelog_hub = hub
         snap = hub.snapshot()
         observe_log_state(self, snap)
-        return snap.for_control() if snap.is_fresh(max_age=max_age) else None
+        return snap.for_control(max_age=max_age)
 
     def should_check_monthly_card(self):
         if not getattr(self, 'monthly_card_config', {}).get('Check Monthly Card', True):

@@ -135,6 +135,15 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
     def log_visual_liberation(self, since, char):
         note_log_visual(self, 'liberation', since, char=char)
 
+    def observe_concerto(self):
+        """Observe published events without starting a reader or changing its polling rate."""
+        timing = timing_for(self.executor, self)
+        if timing is not None:
+            hub = self._log_hub(auto_start=False)
+            if hub is not None:
+                timing.log_events(hub.snapshot())
+        return timing
+
     def log_concerto_full(self, char=None):
         if char is None:
             return False

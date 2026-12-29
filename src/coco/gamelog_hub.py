@@ -645,10 +645,10 @@ class LiveCombatState:
         wall = time.time() if now_wall is None else now_wall
         return 0 <= now - self.last_chunk_mono <= max_age and -0.1 <= wall - self.last_log_wall <= max_age
 
-    def for_control(self):
-        """An unrelated line cannot prolong a flag whose closing event was lost."""
+    def for_control(self, *, max_age=STALE_LOG_SEC):
+        """Callers can shorten the stream lifetime. Individual flags expire independently."""
         now = time.time()
-        if not self.is_fresh(now_wall=now):
+        if not self.is_fresh(now_wall=now, max_age=min(max_age, STALE_LOG_SEC)):
             return None
         result = self
         for flag, stamp, ttl in (

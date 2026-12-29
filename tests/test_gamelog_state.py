@@ -62,6 +62,22 @@ class StateTest(unittest.TestCase):
                 window.hwnd = 45
                 self.assertTrue(task.log_state().is_fresh())
 
+    def test_control_checks_freshness_once_and_observes_even_expired_snapshots(self):
+        task = BaseWWTask.__new__(BaseWWTask)
+        clock = SimpleNamespace(time=lambda: 1000, monotonic=lambda: 100)
+        for age, limit, accepted in ((0.5, 0.5, True), (0.6, 0.5, False), (3.5, 10, True), (3.6, 10, False)):
+            with self.subTest(age=age, limit=limit), patch.object(hub, 'time', clock):
+                snap = self.s.copy_snapshot()
+                snap.last_log_wall = 1000 - age
+                snap.last_chunk_mono = 100 - age
+                self.assertIs(snap.for_control(), snap if age <= 3.5 else None)
+                task._gamelog_hub = SimpleNamespace(snapshot=Mock(return_value=snap))
+                with patch.object(snap, 'is_fresh', wraps=snap.is_fresh) as fresh, \
+                        patch('src.task.BaseWWTask.observe_log_state') as observe:
+                    self.assertIs(task.log_state(max_age=limit), snap if accepted else None)
+                    observe.assert_called_once_with(task, snap)
+                    fresh.assert_called_once()
+
     def test_unrelated_activity_does_not_renew_state_or_pair_two_actors(self):
         self.emit('ui', -90, n='LoadingView')
         self.emit('stop', -90, w=1, x='u')
@@ -204,6 +220,30 @@ class StateTest(unittest.TestCase):
 
 
 class SignalTimingTest(unittest.TestCase):
+    def test_concerto_pairs_only_one_matching_actor_in_the_current_wait(self):
+        # The wait begins at 10.0, the HUD confirms at 10.12, the next poll is at 10.15.
+        def compare(*events, actor='Anna'):
+            with patch.object(timing, 'time') as wall, patch.object(timing, 'monotonic') as mono:
+                mono.return_value = 10.0
+                stats = timing.CombatTiming()
+                mono.return_value, wall.return_value = 10.12, 1010.12
+                stats.log_visual('concerto', 1010.0, actor)
+                mono.return_value, wall.return_value = 10.15, 1010.15
+                history = [dict(k='con', bp=bp, t=1000+t, seen=seen, published=seen)
+                           for bp, t, seen in events]
+                stats.log_events(SimpleNamespace(history=history, aliases={}))
+                return stats.summary()
+
+        anna, denia = ('Anna', 10.06, 10.14), ('Daniya', 10.04, 10.14)
+        result = compare(denia, anna)
+        self.assertEqual(result['ms']['log/concerto/late']['mean'], 30)
+        self.assertEqual(compare(denia)['counts']['log/concerto/conflict'], 1)
+        for result in (compare(), compare(anna, anna), compare(anna, actor=None),
+                       compare(('Anna', 9.9, 10.14)), compare(('Anna', 9.8, 9.9))):
+            self.assertEqual(result['counts']['log/concerto/unpaired'], 1)
+            self.assertNotIn('log/concerto/lead', result['ms'])
+            self.assertNotIn('log/concerto/late', result['ms'])
+
     def test_independent_late_assisted_conflict_and_previous_battle(self):
         state = hub.LiveCombatState()
         with patch.object(timing, 'time') as wall, patch.object(timing, 'monotonic') as mono:
