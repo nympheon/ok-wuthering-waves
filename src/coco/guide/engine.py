@@ -76,6 +76,9 @@ _IGNORE = re.compile('被动|协同|变奏|延奏|触发|判断|闪避|反击|�
 _SKILLS = ('E', 'Q', 'R')
 _MATCH_SECONDS = 1.0
 _TAP_SECONDS = .3
+_SWITCH_GRACE = .65
+_IMAGE_PRIORITY = .100
+_SIMPLE_TAPS = ('闪', '跳', 'F')
 
 
 def _action(name):
@@ -108,6 +111,7 @@ class _Play:
     retry: float = 0.0
     state: str = ''
     held_since: float | None = None
+    attack_started: bool = False
 
 
 @dataclass
@@ -133,6 +137,9 @@ class Engine:
         self._seen = deque(maxlen=128)
         self._actors = {}
         self._hud = None
+        self._last_image = None
+        self._field_at = self._prefer_until = 0.
+        self._switch_log = None
         self._conflict = None
         self._warning = ''
         self._status = '进行中'
@@ -177,6 +184,11 @@ class Engine:
         if key == play.step.key:
             return play.index
         if key.isdigit():
+            # A string of slot keys cannot stand in for an entire visit.
+            # A real attack/hold may be cancelled by switching immediately.
+            if (self._past and self._past[-1].step.key.isdigit()
+                    and not play.attack_started and play.held_since is None):
+                return None
             for i in range(play.index, play.index + len(self._steps)):
                 switch = self._step(i).key
                 if switch.isdigit():
@@ -189,6 +201,15 @@ class Engine:
         target = self._target(key)
         if target is None:
             return
+        if key.isdigit():
+            if self._switch_log:
+                # A rapid return can beat the image deadline. Keep proof of
+                # the intervening visit without flashing an obsolete cue.
+                previous, _ = self._switch_log
+                previous.state = 'done'
+            self._switch_log = None
+            self._prefer_until = 0.
+            self._conflict = None
         self._warning = ''
         while self._current.index < target:
             self._advance(at, 'skipped')
@@ -254,6 +275,7 @@ class Engine:
                 label = '重击' if play.step.attacks[play.count] == '重击' else '普攻'
                 if down:
                     self._burst = None
+                    play.attack_started = True
                     play.state = 'attacking'
                     self._status = f'{label}进行中'
                 elif play.state == 'attacking':
@@ -264,8 +286,17 @@ class Engine:
             if play.held_since is not None and play.step.key == key and at >= play.held_since:
                 self._finish(at, play.state == 'pending')
             return
-        if key.isdigit() and int(key) == self._current.step.slot:
+        if key.isdigit() and int(key) == play.step.slot:
+            switch = self._last_switch()
+            if switch and switch.state == 'pending' and switch.step.key == key:
+                switch.retry = at
             return
+        if key in _SIMPLE_TAPS and self._past and self._past[-1].step.key == key:
+            prev = self._past[-1]
+            if ((play.step.attacks and not play.attack_started)
+                    or (play.step.key == key and at - max(prev.retry, prev.at) < _TAP_SECONDS)):
+                prev.retry = at
+                return
         if self._retry(key, at):
             return
         self._accept(key, at, key in ('E', 'Q', 'R', '1', '2', '3'))
@@ -313,6 +344,7 @@ class Engine:
             return
         if play is self._current:
             self._burst = None
+            play.attack_started = True
         expected = play.step.attacks[play.count]
         if token != expected and not (expected == 'A' and token.startswith('A')):
             if play is self._current:
@@ -426,29 +458,97 @@ class Engine:
                 self._resolve(play, kind != 'rej')
         self._track_cast(event, token, slot, at)
 
+    def _last_switch(self, at=float('inf')):
+        return next((p for p in reversed(self._past) if p.step.key.isdigit() and p.at <= at), None)
+
+    def prefer_image(self, at):
+        """The key already advanced the guide. Give the HUD first chance to confirm."""
+        switch = self._last_switch()
+        if switch and switch.at == at and switch.state == 'pending':
+            self._prefer_until = at + _IMAGE_PRIORITY
+
+    def flush_switches(self, now):
+        if self._switch_log and now >= self._prefer_until:
+            switch, at = self._switch_log
+            self._switch_log = None
+            if switch.state == 'pending' and not self._stopped:
+                self._resolve(switch, True)
+                self._field_at = max(at, self._field_at)
+
+    def _unconfirmed_origin(self):
+        # A quick 1 -> 2 -> 1 can still show the old 1 throughout. Until we
+        # see 2 or confirm its action this is not proof of either hand-off.
+        if self._current.count or self._current.state == 'done':
+            return None
+        first = None
+        for play in reversed(self._past):
+            if play.count or (play.state == 'done' and play.step.key not in _SIMPLE_TAPS):
+                break
+            if play.step.key.isdigit() and play.state == 'pending':
+                first = play
+        return first
+
+    def _still_on_origin(self, switch, slot, at, previous):
+        first = self._unconfirmed_origin()
+        if not first:
+            return False
+        if first is not switch and first.step.slot != slot and switch.step.slot == slot:
+            # The first image of 2 can trail a fast 2 E 1 sequence.
+            prior = next((p for p in reversed(self._past)
+                          if p.index >= first.index and p.step.key == str(slot)), None)
+            if prior:
+                self._resolve(prior, True)
+                first = switch
+        if first.step.slot != slot:
+            return False
+        if (at - max(switch.at, switch.retry) >= _SWITCH_GRACE and previous
+                and previous[0] == slot and switch.at <= previous[1] < at):
+            while self._past[-1] is not first:
+                self._past.pop()
+            self._switch_log = None
+            self._field_at = at
+            self._resolve(first, False)
+        return True
+
     def _field(self, slot, at, visual=False):
-        play = self._pending(str(slot), slot, at)
-        if play:
-            self._resolve(play, True)
-        if at < self._current.since:
+        switch = self._last_switch()
+        if switch and at < switch.at:
+            # Only settle a historical visit, never use it as a new input.
+            old = self._last_switch(at)
+            if old and old.state == 'pending' and old.step.key == str(slot):
+                self._resolve(old, True)
             return
-        if slot == self._current.step.slot or play:
+        if at < self._field_at:
+            return
+        previous = self._last_image
+        if visual:
+            self._last_image = slot, at
+        if switch and switch.state == 'pending':
+            if visual and self._still_on_origin(switch, slot, at, previous):
+                return
+            if not visual and slot == switch.step.slot and self._unconfirmed_origin():
+                return  # a late report of the departing character is not another switch
+        if slot == self._current.step.slot:
+            if switch and switch.state == 'pending':
+                if not visual and at < self._prefer_until:
+                    self._switch_log = switch, at
+                    return
+                self._switch_log = None
+                self._resolve(switch, True)
+            self._field_at = at
             if self._conflict:
                 self._warning = ''
             self._conflict = None
             return
+        if at < self._current.since:
+            return
         # A frame or possess log showing the previous actor can trail several inputs.
-        switch = next((p for p in reversed(self._past) if p.step.key.isdigit()), None)
         if switch and switch.step.slot == slot:
-            if at - switch.at < (0.65 if visual else 0.15):
+            if at - max(switch.at, switch.retry) < (_SWITCH_GRACE if visual else .15):
                 return
-            committed = self._current.count or self._current.state == 'done' or any(
-                p.index > switch.index and (p.state == 'done' or p.count) for p in self._past)
-            if visual and switch.state == 'pending' and not committed:
-                while self._past[-1] is not switch:
-                    self._past.pop()
-                self._resolve(switch, False)
-                return
+        if visual and switch and (not previous or previous[0] != slot or previous[1] >= at):
+            return  # a single contradictory frame is not a new switch
+        self._field_at = at
         if self._target(str(slot)) is not None:
             self._accept(str(slot), at, False)
             self._conflict = None
@@ -466,6 +566,8 @@ class Engine:
         if self._stopped:
             return
         if gap:
+            self._switch_log = self._last_image = None
+            self._prefer_until = 0.
             if self._burst and self._current.step.attacks:
                 self._burst = _SkillBurst(self._burst.play)
             else:
@@ -492,6 +594,10 @@ class Engine:
                 if who is not None and slot:
                     self._actors[who] = slot
                 self._skill(event, slot or self._actors.get(who))
+
+    def observe_slot(self, slot: int, at: float):
+        if not self._stopped:
+            self._field(slot, at, visual=True)
 
     def observe(self, slot: int | None, at: float, cooldowns: frozenset[str] = frozenset()):
         if self._stopped or slot is None:

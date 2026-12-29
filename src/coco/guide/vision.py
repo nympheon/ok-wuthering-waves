@@ -14,6 +14,7 @@ from ok.util.window import is_foreground_window
 from src.coco.concerto import con_hud_visible, con_colors, measure_con_arc
 from src.coco.mapoverlay import grab
 from src.coco.thread_priority import pin_background_thread_to_ecores
+from .slot_reader import SlotReader
 
 _LOG = logging.getLogger(__name__)
 _TEMPLATES = Path(__file__).resolve().parents[3] / 'assets' / 'templates'
@@ -232,21 +233,76 @@ def _foreground():
 
 
 class Vision:
-    """每秒最多看十帧。停止时通知线程自行释放 GDI，不让界面等截图或 OCR。"""
+    """整帧每秒最多十次。切人时独立观察队伍栏，不让小图等整帧、头像或 OCR。"""
 
-    def __init__(self, callback):
+    def __init__(self, callback, slot_callback=None):
         self.callback = callback
+        self.slot_callback = slot_callback
         self._stop = None
+        self._wake = threading.Event()
+        self._watch = None
 
     def start(self):
         if self._stop is None:
             self._stop = threading.Event()
             threading.Thread(target=self._run, args=(self._stop,), name='guide-vision', daemon=True).start()
+            if self.slot_callback:
+                threading.Thread(target=self._slots, args=(self._stop,), name='guide-slots', daemon=True).start()
 
     def stop(self):
         if self._stop is not None:
             self._stop.set()
+            self._watch = None
+            self._wake.set()
             self._stop = None
+
+    def watch_switch(self, hwnd):
+        # Repeat presses extend this short burst, never queue more workers.
+        self._watch = hwnd, time.monotonic() + .22
+        self._wake.set()
+
+    def _slots(self, stop):
+        pin_background_thread_to_ecores()
+        screen = BitBltCtxDummy()
+        reader = None
+        try:
+            while not stop.is_set():
+                self._wake.wait()
+                self._wake.clear()
+                while not stop.is_set():
+                    watch = self._watch
+                    if not watch:
+                        break
+                    hwnd, until = watch
+                    started = time.monotonic()
+                    if started >= until:
+                        break
+                    try:
+                        if _foreground() != hwnd:
+                            break
+                        x, y, width, height = grab.client_rect(hwnd)
+                        if reader is None:
+                            reader = SlotReader()
+                        region = reader.region(width, height)
+                        if not region:
+                            break
+                        left, top, w, h = region
+                        if stop.is_set() or _foreground() != hwnd:
+                            break
+                        at = time.time()
+                        frame = capture_desktop_by_bitblt(screen, w, h, x + left, y + top)
+                        if frame is None or stop.is_set() or _foreground() != hwnd:
+                            break
+                        slot = reader.read(cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR), at)
+                        if slot and not stop.is_set():
+                            self.slot_callback(slot, at)
+                    except Exception:
+                        _LOG.exception('队伍栏快速识别失败，本次切人继续使用整帧与日志')
+                        reader = None
+                        break
+                    stop.wait(max(0, .016 - (time.monotonic() - started)))
+        finally:
+            clean_up_desktop_bitblt(screen)
 
     def _run(self, stop):
         pin_background_thread_to_ecores()

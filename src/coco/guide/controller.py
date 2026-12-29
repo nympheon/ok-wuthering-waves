@@ -41,6 +41,7 @@ class GuideController(QObject):
     status_changed = Signal(str)
     _pressed = Signal(str, float, bool)
     _observed = Signal(object)
+    _slot_seen = Signal(int, float)
 
     def __init__(self, parent=None, store=None):
         super().__init__(parent)
@@ -53,6 +54,7 @@ class GuideController(QObject):
         self._timer.timeout.connect(self._tick)
         self._pressed.connect(self._on_input, Qt.QueuedConnection)
         self._observed.connect(self._on_visual, Qt.QueuedConnection)
+        self._slot_seen.connect(self._on_slot, Qt.QueuedConnection)
         self._controls = self._vision = self._overlay = self._session = None
         self._hub = self._sub = None
         self._hwnd = 0
@@ -95,7 +97,7 @@ class GuideController(QObject):
             self._overlay.set_layout(self._layout)
             self._overlay.moved.connect(self._remember)
             self._controls = PhysicalControls(keys, self._pressed.emit)
-            self._vision = Vision(self._observed.emit)
+            self._vision = Vision(self._observed.emit, self._slot_seen.emit)
             self._controls.start()
             self._vision.start()
             self._timer.start()
@@ -133,6 +135,14 @@ class GuideController(QObject):
     def _on_input(self, key, at, down):
         if self.running and self._hwnd:
             self._session.input(key, at, down)
+            if down and key.isdigit() and self._session.active:
+                self._session.engine.prefer_image(at)
+                self._vision.watch_switch(self._hwnd)
+            self._render()
+
+    def _on_slot(self, slot, at):
+        if self.running and self._hwnd and self._session.active and at >= self._session.since:
+            self._session.slot_visual(slot, at)
             self._render()
 
     def _on_visual(self, sample):
@@ -189,6 +199,7 @@ class GuideController(QObject):
                 events, _, gap = self._sub.drain(with_gap=True)
                 if events or gap:
                     self._session.log(events, now, self._hub.snapshot(), gap=gap)
+            self._session.engine.flush_switches(now)
             self._render()
         except Exception as exc:
             self.stop()

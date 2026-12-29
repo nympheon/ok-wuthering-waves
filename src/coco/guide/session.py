@@ -24,10 +24,11 @@ class GuideSession:
         self.restart = restart
         self.since = now
         self.slot = None
+        self._visual_at = self._slot_since = now
         self.concerto = None
         self._waiting = deque(maxlen=64)
         self._opening = deque(maxlen=256)
-        self._visits = deque(maxlen=48)
+        self._visits = deque(maxlen=48)  # (wall time, slot, first step of this visit)
         self._settle_at = 0
         self._left_fight = 0
         self._last_key = now
@@ -45,6 +46,7 @@ class GuideSession:
         self._last_swap = None
         self._settle_at = self._absent = self._left_fight = 0
         self.slot = self.concerto = None
+        self._visual_at = self._slot_since = now
         if self.active:
             self.engine.feed([], gap=True)
 
@@ -60,7 +62,7 @@ class GuideSession:
         self.active = True
         self.restart = False
         self.since = max(self.since, at - self.LEAD)
-        self._visits.append((self.since, self.first))
+        self._visits.append((self.since, self.first, 0))
         for key, when, down in self._waiting:
             if when >= self.since:
                 self._press(key, when, down)
@@ -71,9 +73,27 @@ class GuideSession:
         self._opening.clear()
 
     def _press(self, key, at, down):
+        switch = down and key.isdigit()
+        if switch:
+            before = self.engine.view()
         self.engine.press(key, at, down)
-        if key.isdigit() and down and self.engine.view().slot == int(key):
-            self._visits.append((at, int(key)))
+        if switch:
+            self._track_visit(before, int(key), at)
+
+    def _track_visit(self, before, slot, at, *, observed=False):
+        """Keep the first timestamp of a visit for late, unlabelled skill logs."""
+        after = self.engine.view()
+        if after.stopped or after.slot != slot:
+            return
+        if after.step_id < before.step_id:
+            # A failed 1→2→1 can undo several visits even when the slot did not change.
+            while self._visits and self._visits[-1][2] > after.step_id:
+                self._visits.pop()
+        switched = after.step_id > before.step_id and before.slot != slot
+        if not switched and not (observed and not self._visits):
+            return
+        if not self._visits or self._visits[-1][1] != slot:
+            self._visits.append((at, slot, after.step_id))
 
     def input(self, key, at, down=True):
         if at < self.since:
@@ -87,9 +107,17 @@ class GuideSession:
         if self.active:
             self._press(key, at, down)
         elif self.slot in (None, self.first) or key == str(self.first):
-            if down and key == str(self.first) and self.slot != self.first:
-                self._waiting.clear()
-                self.slot = self.first
+            if key.isdigit():
+                # Preserve the opener during a run of taps before combat is detected.
+                if not down:
+                    return
+                if key == str(self.first) and self.slot not in (None, self.first):
+                    self._waiting.clear()
+                    self.slot = self.first
+                # The first tap fixes the hand-off time, the last can fall inside
+                # the lead-in even if the first tap is already too old.
+                if len(self._waiting) >= 2 and self._waiting[-1][0] == self._waiting[-2][0] == key:
+                    self._waiting.pop()
             self._waiting.append((key, at, down))
             if self.restart and down and self.slot in (None, self.first):
                 first = self.plan.sections[0].turns[0].actions[0].token
@@ -97,10 +125,30 @@ class GuideSession:
                 if key == expected:
                     self._begin(at)
 
-    def visual(self, sample):
-        if sample.at < self.since or sample.error:
+    def slot_visual(self, slot, at):
+        """A small HUD crop supplies only the active slot, never combat state or cooldowns."""
+        if not self.active or slot not in (1, 2, 3) or at < max(self.since, self._visual_at):
             return
-        self.slot = sample.slot
+        if slot != self.slot:
+            self._slot_since = at
+            self.concerto = None
+        self._visual_at = at
+        self.slot = slot
+        before = self.engine.view()
+        self.engine.observe_slot(slot, at)
+        self._track_visit(before, slot, at, observed=True)
+
+    def visual(self, sample):
+        # A full frame can arrive behind a newer slot crop. Keep its richer readings
+        # only when they still describe the same visit, including a rapid 1→2→1.
+        if sample.at < max(self.since, self._slot_since) or sample.error:
+            return
+        if sample.slot != self.slot:
+            if sample.at < self._visual_at:
+                return
+            self._slot_since = sample.at
+            self.slot = sample.slot
+        self._visual_at = max(self._visual_at, sample.at)
         self.names.update(sample.names)
         self.concerto = sample.concerto
         if sample.settled:
@@ -120,10 +168,9 @@ class GuideSession:
             return
         if sample.slot:
             self._absent = 0
+            before = self.engine.view()
             self.engine.observe(sample.slot, sample.at, sample.cooldowns)
-            if not self._visits or self._visits[-1][1] != sample.slot:
-                if self.engine.view().slot == sample.slot:
-                    self._visits.append((sample.at, sample.slot))
+            self._track_visit(before, sample.slot, sample.at, observed=True)
         elif self._settle_at and self._settle_at <= sample.at <= self._settle_at + 2 and not sample.fighting:
             # Require fresh independent frames after a result event, not a transient hidden HUD.
             self._absent += 1
@@ -142,8 +189,13 @@ class GuideSession:
     def _action(self, event, slot):
         if not slot and event.get('how') in ('in', 'cache'):
             at = event.get('t0') or event['t']
-            slot = next((s for t, s in reversed(self._visits) if t <= at), None)
+            slot = next((s for t, s, _ in reversed(self._visits) if t <= at), None)
+        switch = slot and event['k'] in ('swap_exec', 'possess')
+        if switch:
+            before = self.engine.view()
         self.engine.feed([{**event, 'slot': slot}])
+        if switch:
+            self._track_visit(before, slot, event['t'], observed=True)
 
     def log(self, events, now, snapshot=None, gap=False):
         if gap:

@@ -1,3 +1,4 @@
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -143,6 +144,35 @@ class TestGuideVision(unittest.TestCase):
 
 
 class TestGuideCapture(unittest.TestCase):
+    def test_slot_worker_uses_only_the_digit_strip_and_aborts_on_focus_loss(self):
+        image = screenshot('ok_templates/hiyuki-skin-inactive.png')
+        for lost in (False, True):
+            with self.subTest(lost=lost):
+                received = []
+                worker = vision.Vision(None, lambda slot, at: received.append(slot))
+                worker._stop = stop = threading.Event()
+
+                def capture(ctx, width, height, left, top):
+                    self.assertLess(width * height, 3840 * 2160 * .005)
+                    x, y = left + 1920, top - 25
+                    crop = image[y:y + height, x:x + width]
+                    return cv2.cvtColor(crop, cv2.COLOR_BGR2BGRA)
+
+                with patch.object(vision, 'pin_background_thread_to_ecores'), \
+                        patch.object(vision.grab, 'client_rect', return_value=(-1920, 25, 3840, 2160)), \
+                        patch.object(vision, '_foreground', side_effect=[2, 2, None if lost else 2]), \
+                        patch.object(vision, 'capture_desktop_by_bitblt', side_effect=capture) as read, \
+                        patch.object(vision, 'clean_up_desktop_bitblt') as cleanup:
+                    worker.watch_switch(2)
+                    worker.watch_switch(2)
+                    with patch.object(worker._wake, 'wait') as wake, \
+                            patch.object(stop, 'wait', side_effect=lambda _: worker.stop()):
+                        wake.side_effect = lambda: worker.stop() if wake.call_count > 1 else True
+                        worker._slots(stop)
+                self.assertEqual(received, [] if lost else [3])
+                read.assert_called_once()
+                cleanup.assert_called_once_with(read.call_args.args[0])
+
     def test_foreground_must_be_local_game(self):
         window = SimpleNamespace(hwnd=91, exe_full_path='Client-Win64-Shipping.exe')
         manager = Mock(hwnd_window=window)

@@ -38,6 +38,7 @@ def _demo_views():
     for at, key in ((.55, 'E'), (1.15, 'A1'), (1.8, 'A3'), (2.8, 'A2'), (3.45, 'A3'), (4.15, 'R'),
                     (4.95, '2'), (5.75, 'Q'), (5.84, 'E'), (5.94, '1')):
         if key.isdigit():
+            engine.press(key, at)
             engine.observe(int(key), at)
         else:
             slot = engine.view().slot

@@ -152,6 +152,123 @@ class FollowTests(unittest.TestCase):
         self.assertTrue(session.active)
         self.assertEqual(session.view().current, '切 1 号位')
 
+    def test_same_slot_taps_preserve_the_opener_and_delayed_skill_attribution(self):
+        session = self.guide('1 E\n2 A1 R')
+        session.input('E', 10.01)
+        for i in range(60):
+            session.input('1', 10.02 + .005 * i)
+            session.input('1', 10.023 + .005 * i, False)
+        session.log([dict(t=10.4, k='infight', v=True)], 10.4)
+        self.assertEqual(session.view().current, '切 2 号位')
+        session.input('3', 10.45)  # unplanned switch
+        session.input('2', 10.5)
+        for i in range(60):
+            session.input('2', 10.55 + .005 * i)
+            session.input('2', 10.553 + .005 * i, False)
+        self.assertEqual(list(session._visits), [(10, 1, 0), (10.5, 2, 2)])
+        session.log([dict(t=10.51, k='skill', w=42, id=1, how='in', n='普攻1')], 10.9)
+        self.assertEqual(session.view().current, 'R')
+
+    def test_fast_switches_separate_same_skill_and_ignore_late_confirmations(self):
+        session = self.guide('1 E\n2 E\n1 E Q')
+        session.visual(VisualSample(10, 1, fighting=True))
+        for key, when in [('E', 10.02), ('2', 10.06), ('2', 10.07), ('E', 10.08),
+                          ('1', 10.11), ('1', 10.12), ('E', 10.13)]:
+            session.input(key, when)
+        session.log([dict(t=10.03, k='skill', id=7, w=41, how='in', n='E'),
+                     dict(t=10.065, k='possess', bp='Denia'),
+                     dict(t=10.09, k='skill', id=7, w=42, how='cache', n='E'),
+                     dict(t=10.115, k='possess', bp='Anna'),
+                     dict(t=10.14, k='skill', id=7, w=41, how='in', n='E')], 10.2)
+        self.assertEqual(list(session._visits), [(10, 1, 0), (10.06, 2, 2), (10.11, 1, 4)])
+        self.assertEqual(session.view().current, 'Q')
+        self.assertEqual([p.state for p in session.engine._past], ['done'] * 5)
+
+    def test_last_tap_inside_lead_in_survives_when_the_first_expires(self):
+        session = self.guide('1 E\n2 Q')
+        session.visual(VisualSample(10, 1))
+        for at in (10.1, 10.2, 11.4):
+            session.input('2', at)
+        session.visual(VisualSample(11.8, 2, fighting=True))
+        self.assertTrue(session.active)
+        self.assertEqual(list(session._visits), [(10.3, 1, 0), (11.4, 2, 2)])
+
+    def test_possess_can_start_a_visit_without_a_key_and_duplicates_do_not_move_it(self):
+        session = self.guide('1 Q\n2 A1 R')
+        session.visual(VisualSample(10, 1, fighting=True))
+        session.log([dict(t=10.1, k='possess', bp='Denia'),
+                     dict(t=10.15, k='possess', bp='Denia'),
+                     dict(t=10.12, k='skill', id=8, w=7, how='in', n='普攻1')], 10.18)
+        self.assertEqual(list(session._visits), [(10, 1, 0), (10.1, 2, 2)])
+        self.assertEqual(session.view().current, 'R')
+        session.interrupted(10.2)
+        session.input('2', 10.21)
+        self.assertFalse(session._visits)
+        session.visual(VisualSample(10.4, 2))
+        self.assertEqual(list(session._visits), [(10.4, 2, 3)])
+
+    def test_failed_switch_does_not_leave_a_false_visit(self):
+        session = self.guide('1 Q\n2 E')
+        session.visual(VisualSample(10, 1, fighting=True))
+        session.input('2', 10.1)
+        session.visual(VisualSample(10.14, 1))
+        session.visual(VisualSample(10.9, 1))
+        self.assertEqual(session.view().current, '切 2 号位')
+        self.assertEqual(list(session._visits), [(10, 1, 0)])
+        session.input('2', 11)
+        self.assertEqual(list(session._visits), [(10, 1, 0), (11, 2, 2)])
+
+    def test_unconfirmed_round_trip_is_removed_when_the_hud_never_changed(self):
+        session = self.guide('1 Q\n2 E\n1 R')
+        session.visual(VisualSample(10, 1, fighting=True))
+        for key, when in (('2', 10.1), ('E', 10.15), ('1', 10.2)):
+            session.input(key, when)
+        self.assertEqual(session.view().current, 'R')
+        session.slot_visual(1, 10.23)
+        session.slot_visual(1, 10.95)
+        self.assertEqual(session.view().current, '切 2 号位')
+        self.assertEqual(list(session._visits), [(10, 1, 0)])
+
+    def test_slot_crops_do_not_start_combat_clear_cooldowns_or_affect_settlement(self):
+        session = self.guide('1 E\n2 R')
+        session.slot_visual(2, 10.01)
+        self.assertFalse(session.active)
+        self.assertIsNone(session.slot)
+        session.visual(VisualSample(10.1, 1, fighting=True, cooldowns=frozenset('E'), concerto=.7))
+        session.log([dict(k='settle', t=10.15)], 10.2)
+        session.slot_visual(1, 10.25)
+        self.assertEqual(session.concerto, .7)
+        self.assertEqual(session.engine._hud[1], frozenset('E'))
+        self.assertEqual(session._settle_at, 10.15)
+        session.slot_visual(2, 10.3)
+        self.assertIsNone(session.concerto)
+        self.assertEqual((session.slot, session.view().slot), (2, 2))
+        self.assertEqual(list(session._visits), [(10, 1, 0), (10.3, 2, 2)])
+        session.slot_visual(2, 10.35)
+        self.assertTrue(session.active)
+        session.visual(VisualSample(10.4))
+        session.visual(VisualSample(10.5))
+        self.assertFalse(session.active)
+
+    def test_late_crops_and_frames_cannot_restore_a_previous_visit(self):
+        session = self.guide('1 Q\n2 E\n1 R')
+        session.visual(VisualSample(10.2, 1, fighting=True, concerto=.4))
+        session.slot_visual(2, 10.1)
+        self.assertEqual((session.slot, session.concerto), (1, .4))
+        session.slot_visual(2, 10.3)
+        session.slot_visual(1, 10.29)
+        session.visual(VisualSample(10.28, 1, concerto=.55))
+        self.assertEqual((session.slot, session.concerto), (2, None))
+        session.slot_visual(2, 10.5)
+        session.visual(VisualSample(10.4, 2, concerto=.68))
+        self.assertEqual((session.slot, session.concerto), (2, .68))
+        session.slot_visual(1, 10.6)
+        session.visual(VisualSample(10.27, 1, concerto=.99))
+        self.assertEqual((session.slot, session.concerto), (1, None))
+        session.interrupted(10.7)
+        session.slot_visual(2, 10.65)
+        self.assertIsNone(session.slot)
+
     def test_late_frame_and_missing_stop_start(self):
         session = self.guide('1 E R')
         session.visual(VisualSample(10.1, 1, fighting=True))
