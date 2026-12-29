@@ -76,6 +76,8 @@ class Worker(threading.Thread):
         self._held = None  # 小地图对不上、先没信的读数: (坐标, 时刻, 从几时起一直是它)
         self._opened_at = None  # 开大地图时角色在哪
         self._sure_when_opened = False
+        self._log_area_id = None
+        self._log_instance_id = None
 
     def _start_over(self, atlas):
         self.atlas, self.mapper, self._which = atlas, Mapper(atlas), WhichMap(atlas)
@@ -146,6 +148,23 @@ class Worker(threading.Thread):
             return GONE_SECONDS
         if not self._find_game():
             return 1 if self.state == NO_GAME else .3
+        try:
+            from src.coco.gamelog_hub import get_gamelog_hub, is_live_fusion_enabled
+            if is_live_fusion_enabled():
+                hub = get_gamelog_hub(auto_start=False)
+                if hub is not None and hub.running:
+                    snap = hub.snapshot()
+                    if snap.is_fresh():
+                        if snap.loading or snap.black_screen:
+                            return .25
+                        if snap.area_id is not None and snap.area_id != self._log_area_id:
+                            self._log_area_id = snap.area_id
+                            self._layer_at = 0
+                        if snap.instance_id is not None and snap.instance_id != self._log_instance_id:
+                            self._log_instance_id = snap.instance_id
+                            self._layer_at = 0
+        except Exception:
+            pass
         if not self.in_map and self._read_position():
             self._page = None
         else:

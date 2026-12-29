@@ -112,12 +112,20 @@ class EchoHunt:
         if not selected or self._combat_resumed():
             return False
 
+        import time
+        press_at = time.time()
         self.send_key('f')
         self._pickup_pending = True
         previous = None
 
         def confirmed():
             nonlocal previous
+            log_state_fn = getattr(self, 'log_state', None)
+            log_state = log_state_fn() if log_state_fn is not None else None
+            if log_state is not None and log_state.last_calabash_at >= press_at - 0.1:
+                from src.coco.recorder.timing import note_count
+                note_count(self, 'log_echo_hits')
+                return 'clear'
             state = self._pickup_clear()
             if state in ('dialog', 'combat'):
                 return state

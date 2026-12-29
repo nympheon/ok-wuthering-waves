@@ -123,6 +123,15 @@ def runtime_info(executor):
         status = provider.get_ocr_backend_status()
         if status['ready']:
             details.update(ocr_mode=status['scheduling_mode'], ocr_threads=status['threads'])
+    log_hub = sys.modules.get('src.coco.gamelog_hub')
+    if log_hub is not None:
+        log_status = log_hub.get_gamelog_hub_status()
+        if log_status.get('ready'):
+            details.update(
+                gamelog_engine=log_status['engine_label'],
+                gamelog_ecore=log_status['ecore_count'] if log_status['ecore_pinned'] else 0,
+                gamelog_scan_us=log_status['avg_scan_us'],
+            )
     method = getattr(executor, 'method', None)
     if method is not None:
         details['capture'] = type(method).__name__

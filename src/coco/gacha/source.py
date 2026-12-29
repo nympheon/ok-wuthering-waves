@@ -5,6 +5,7 @@
 接口只给最近 6 个月的。
 """
 import json
+import mmap
 import os
 import re
 import time
@@ -14,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 
 from ok import Logger
+from src.coco import gamelog_accel
 from src.coco.gacha.records import POOLS, Pull
 from src.coco.gacha.net_ssl import open_url
 from src.coco.recorder.gamelog import _XOR, BACKUP_RE, LOG_NAME, _open_shared, game_exe_paths, log_dir_from_exe, log_format
@@ -21,6 +23,8 @@ from src.coco.recorder.gamelog import _XOR, BACKUP_RE, LOG_NAME, _open_shared, g
 logger = Logger.get_logger(__name__)
 
 RECORD_LINK = re.compile(rb'https://aki-gm-resources[^"\s]*record[^"\s]*')
+LINK_NEEDLE = b'https://aki-gm-resources'
+LINK_CACHE_PATH = os.path.join('cache', 'gacha', 'link_cache.json')
 PASTED_LINK = re.compile(r'https://aki-gm-resources[a-z-]*\.aki-game\.(?:com|net)/[^"\'\s]*')
 API_URL = 'https://gmserver-api.aki-game2.{}/gacha/record/query'
 MAX_LOGS = 20
@@ -88,32 +92,96 @@ def pasted_link(text):
     return parse_link(match.group()) if match else None
 
 
+def _save_cached_link(link, cache_path=None):
+    path = cache_path or LINK_CACHE_PATH
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        part = path + '.part'
+        payload = {
+            'host_suffix': link.host_suffix,
+            'player_id': link.player_id,
+            'server_id': link.server_id,
+            'record_id': link.record_id,
+            'resources_id': link.resources_id,
+            'saved_at': time.time(),
+        }
+        with open(part, 'w', encoding='utf-8', newline='\n') as f:
+            json.dump(payload, f, ensure_ascii=False, separators=(',', ':'))
+        os.replace(part, path)
+    except OSError:
+        pass
+
+
+def _load_cached_link(cache_path=None):
+    path = cache_path or LINK_CACHE_PATH
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return None
+        values = [data.get(k) for k in ('host_suffix', 'player_id', 'server_id', 'record_id', 'resources_id')]
+        if not all(isinstance(v, str) and v for v in values):
+            return None
+        return RecordLink(*values)
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _clear_cached_link(cache_path=None):
+    path = cache_path or LINK_CACHE_PATH
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
 def link_in_log(path):
-    """这份日志里最后一次打开唤取记录页的链接; 没有返回 None。"""
+    """这份日志里最后一次打开唤取记录页的链接; 没有返回 None。密文空间逆向 rfind, 零全量解密。"""
     with _open_shared(path) as f:
-        data = f.read()
-    if log_format(data[:64]) != 'plain':
-        data = data.translate(_XOR)
-    for match in reversed(RECORD_LINK.findall(data)):
-        link = parse_link(match.decode('utf-8', 'ignore'))
-        if link:
-            return link
+        size = f.seek(0, os.SEEK_END)
+        if size <= 0:
+            return None
+        f.seek(0)
+        head = f.read(64)
+        is_xor = log_format(head) != 'plain'
+        with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+            end = size
+            while end > 0:
+                pos = gamelog_accel.rfind_ciphertext(mm, LINK_NEEDLE, end=end, is_xor=is_xor)
+                if pos < 0:
+                    return None
+                snippet_raw = mm[pos:min(size, pos + 2048)]
+                snippet = gamelog_accel.decrypt_bytes(snippet_raw) if is_xor else snippet_raw
+                match = RECORD_LINK.match(snippet)
+                if match:
+                    link = parse_link(match.group().decode('utf-8', 'ignore'))
+                    if link:
+                        return link
+                end = pos
     return None
 
 
-def find_link(folders=None):
+def find_link(folders=None, *, use_cache=None, cache_path=None):
+    if use_cache is None:
+        use_cache = folders is None
     paths = log_files(log_folders() if folders is None else folders)
-    if not paths:
-        raise GachaError(NO_LOG)
-    for path in paths:
-        try:
-            link = link_in_log(path)
-        except OSError as e:
-            logger.warning(f'read game log failed: {type(e).__name__}')
-            continue
-        if link:
-            return link
-    raise GachaError(NO_LINK)
+    if paths:
+        for path in paths:
+            try:
+                link = link_in_log(path)
+            except OSError as e:
+                logger.warning(f'read game log failed: {type(e).__name__}')
+                continue
+            if link:
+                if use_cache:
+                    _save_cached_link(link, cache_path=cache_path)
+                return link
+    if use_cache:
+        cached = _load_cached_link(cache_path=cache_path)
+        if cached is not None:
+            logger.info('gacha link loaded from local cache')
+            return cached
+    raise GachaError(NO_LINK if paths else NO_LOG)
 
 
 def fetch_pool(link, pool):
@@ -136,6 +204,7 @@ def fetch_pool(link, pool):
             time.sleep(1)
     if answer.get('code') != 0:
         logger.warning(f'gacha api pool {pool}: code {answer.get("code")}')
+        _clear_cached_link()
         raise GachaError(EXPIRED)
     return [Pull(time=row['time'], name=row['name'], quality=int(row['qualityLevel']), kind=row['resourceType'])
             for row in reversed(answer.get('data') or [])]

@@ -20,6 +20,9 @@ from .diagnostics import SwitchTracker
 from .timing import CombatTiming, runtime_info, timing_for, wgc_readbacks
 from .video import VIDEO_FPS, open_writer
 
+LIVE_GAME_LOG_TAIL_DELAY = 1.5
+_LIVE_REPLAY_WANTED = gamelog._WANTED
+
 
 RUN_FOLDER = re.compile(r'\d{8}_\d{6}_\d{6}')
 MEDIA_FILE = re.compile(r'(?:frame_\d+\.jpg|read_\d+\.png|video\.mp4)')
@@ -170,6 +173,8 @@ class Recording:
         self.messages = queue.SimpleQueue()
         self.ending = None
         self.error = None
+        self.live_log_sub = None
+        self.live_log_lines = []
         self.worker = threading.Thread(target=self._write, name='AxisRecording', daemon=True)
 
     def elapsed(self, now=None):
@@ -404,6 +409,15 @@ class Recorder:
             self.workers.append(run.worker)
             self.run = run
             self.executor._axis_recording = self
+            if run.settings.get('game_log'):
+                try:
+                    from src.coco.gamelog_hub import get_gamelog_hub, is_live_fusion_enabled
+                    if is_live_fusion_enabled() and not getattr(task, 'is_browser', lambda: False)():
+                        hub = get_gamelog_hub(auto_start=True)
+                        if hub is not None and hub.running:
+                            run.live_log_sub = hub.subscribe(include_lines=True)
+                except Exception:
+                    run.live_log_sub = None
             if run.settings['logs']:
                 logger.addHandler(self.log_tap)
             run.worker.start()
@@ -418,24 +432,67 @@ class Recorder:
             logger.removeHandler(self.log_tap)
             self.last, self.run = run, None
             if schedule_game_log and run.settings.get('game_log'):
-                timer = threading.Timer(gamelog.CAPTURE_DELAY, self._capture_game_events, args=(run,))
+                delay = LIVE_GAME_LOG_TAIL_DELAY if run.live_log_sub is not None else gamelog.CAPTURE_DELAY
+                timer = threading.Timer(delay, self._capture_game_events, args=(run,))
                 timer.daemon = True
                 if not hasattr(self, '_game_log_timers'):
                     self._game_log_timers = []
                 self._game_log_timers = [t for t in self._game_log_timers if t.is_alive()]
                 self._game_log_timers.append(timer)
                 timer.start()
+            elif run.live_log_sub is not None:
+                run.live_log_sub.close()
+                run.live_log_sub = None
             if getattr(self.executor, '_axis_recording', None) is self:
                 self.executor._axis_recording = None
 
     def _capture_game_events(self, run):
+        sub = getattr(run, 'live_log_sub', None)
         path = run.path / 'events.jsonl'
         if run.error or not path.is_file():
+            if sub is not None:
+                sub.close()
+                run.live_log_sub = None
             return
+        if sub is not None:
+            try:
+                raw_lines = sub.drain_lines()
+            finally:
+                sub.close()
+                run.live_log_sub = None
+            if self._write_live_game_events(path, run, raw_lines):
+                return
         try:
             gamelog.capture(path, run.wall_start, run.wall_start + run.ending['t'], busy=lambda: self.run is not None)
         except (OSError, gamelog.GameLogError) as error:
             logger.info('Game events unavailable for %s: %s', run.path.name, error)
+
+    @staticmethod
+    def _write_live_game_events(run_path, run, raw_lines):
+        if not raw_lines:
+            return False
+        start_s = gamelog.epoch_stamp(run.wall_start - gamelog.MARGIN_BEFORE)
+        end_s = gamelog.epoch_stamp(run.wall_start + run.ending['t'] + gamelog.MARGIN_AFTER)
+        lines = []
+        for stamp, text in raw_lines:
+            if start_s <= stamp <= end_s and _LIVE_REPLAY_WANTED.search(text.encode('utf-8')):
+                lines.append((stamp, text))
+        if not lines:
+            return False
+        lines.sort(key=lambda item: item[0])
+        data = {
+            'v': gamelog.FORMAT,
+            'files': [gamelog.LOG_NAME],
+            'from': -gamelog.MARGIN_BEFORE,
+            'to': round(run.ending['t'] + gamelog.MARGIN_AFTER, 3),
+        }
+        data.update(gamelog.parse_lines(lines, run.wall_start, 0))
+        out_path = gamelog.game_log_path(str(run_path))
+        part = out_path + '.part'
+        with open(part, 'w', encoding='utf-8', newline='\n') as f:
+            json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
+        Path(part).replace(out_path)
+        return True
 
     def frame(self, run, frame):
         with self.lock:

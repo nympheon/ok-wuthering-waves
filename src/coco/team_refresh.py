@@ -68,10 +68,21 @@ class TeamRefresh:
         self.next_check = 0
         self.pending = ()
         self.last_frame_at = None
+        self._party_refresh_seq = None
 
     def check(self, task):
         now = time.monotonic()
-        if not getattr(task, '_in_combat', False) or task.in_liberation or now < self.next_check:
+        if not getattr(task, '_in_combat', False) or task.in_liberation:
+            return
+        log_state_fn = getattr(task, 'log_state', None)
+        log_state = log_state_fn() if log_state_fn is not None else None
+        if log_state is not None:
+            if self._party_refresh_seq is None:
+                self._party_refresh_seq = log_state.party_refresh_seq
+            elif log_state.party_refresh_seq != self._party_refresh_seq:
+                self._party_refresh_seq = log_state.party_refresh_seq
+                self.next_check = 0
+        if now < self.next_check:
             return
         self.next_check = now + self.CHECK_INTERVAL
         if task.frame is None:

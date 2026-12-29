@@ -102,6 +102,74 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
         self.use_liberation = True
         # 由副本恢复循环维护: 本轮从信标直接进本时, 退本即回到信标并自动回血
         self.realm_entry_at_heal_point = False
+        self._gamelog_hub = None
+
+    # ---- Client.log 只读实时融合桥接（复用 BaseWWTask.log_state，云游戏/断流自动退回纯视觉）----
+
+    def log_settlement_reached(self, *, since=None):
+        state = self.log_state()
+        if state is None or not state.settlement_active:
+            return False
+        if since is not None and state.settlement_at < since - 0.5:
+            return False
+        return True
+
+    def log_liberation_active(self):
+        state = self.log_state()
+        return state.in_liberation if state is not None else None
+
+    def log_concerto_full(self, char=None):
+        state = self.log_state()
+        if state is None:
+            return False
+        return state.char_concerto_full(char)
+
+    def log_break_active(self):
+        state = self.log_state()
+        if state is None:
+            return None
+        return True if state.break_active else None
+
+    def log_switch_arrived(self, target_char, since):
+        state = self.log_state()
+        if state is None or target_char is None:
+            return False
+        if state.last_possess_at >= since - 0.05 and state.matches_char(state.last_possess_bp, target_char):
+            return True
+        if state.last_swap_at >= since - 0.05 and state.active_bp and state.matches_char(state.active_bp, target_char):
+            return True
+        return False
+
+    def log_char_left_field(self, source_char, since):
+        state = self.log_state()
+        if state is None or source_char is None:
+            return False
+        if state.last_possess_at >= since - 0.05 and state.last_possess_bp and not state.matches_char(state.last_possess_bp, source_char):
+            return True
+        if state.last_swap_at >= since - 0.05 and state.last_swap_from_eid is not None:
+            bp = state.eid_to_bp.get(state.last_swap_from_eid, '')
+            if bp and state.matches_char(bp, source_char):
+                return True
+        return False
+
+    def log_char_fallen(self, char):
+        state = self.log_state()
+        if state is None or char is None:
+            return False
+        return state.char_is_dead(char)
+
+    def log_skill_on_cd(self, since, *, char=None):
+        state = self.log_state()
+        if state is None or state.last_skill_reject is None:
+            return False
+        t, eid, _sid, _name, _cur, reason = state.last_skill_reject
+        if t < since - 0.05 or 'CD' not in (reason or ''):
+            return False
+        if char is not None and eid is not None:
+            bp = state.eid_to_bp.get(eid, '')
+            if bp and not state.matches_char(bp, char):
+                return False
+        return True
 
     def reset_combat_state(self, reason='combat reset'):
         self.reset_to_false(reason)
@@ -761,6 +829,12 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
             team = self.in_team()
             in_team, current_index, _ = team
             already_switched = evidence.confirmed(self, team, switch_to.index)
+            if not already_switched and self.log_switch_arrived(switch_to, start):
+                already_switched = True
+                note_count(self, 'log_switch_hits')
+            if not already_switched and self.log_char_fallen(switch_to):
+                note_count(self, 'log_fallen_hits')
+                self.raise_not_in_combat('切换角色失败')
             if not already_switched and not (isinstance(switch_to, ShoreKeeper) and has_intro):
                 self.check_combat()
             now = time.time()
@@ -800,6 +874,9 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
                 team = self.in_team()
                 in_team, current_index, _ = team
                 already_switched = evidence.confirmed(self, team, switch_to.index)
+                if not already_switched and self.log_switch_arrived(switch_to, start):
+                    already_switched = True
+                    note_count(self, 'log_switch_hits')
             if not in_team:
                 logger.info(f'切换角色 {current_char} → {switch_to} 时未检测到队伍界面，已耗时 {now - start} 秒')
                 # if self.debug:
@@ -993,6 +1070,9 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
         over = getattr(self, 'fight_over', None)
         if over is None or not (self._abyss_combat_active and (self.skip_combat_check or self.in_liberation)):
             return
+        if self.log_settlement_reached(since=self.combat_start):
+            note_count(self, 'log_settlement_hits')
+            self.stop_at_result('Client.log 检测到战斗结算，宏停手')
         now = time.time()
         if now - self.team_hud[0] < HUD_GONE_LOOK or now - self._over_looked < FIGHT_OVER_INTERVAL:
             return
@@ -1237,6 +1317,10 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
         Returns:
             bool: 如果协奏值已满则返回 True, 否则 False。
         """
+        current = self.get_current_char(raise_exception=False)
+        if current is not None and self.log_concerto_full(current):
+            note_count(self, 'log_concerto_hits')
+            return True
         return self.get_current_con() == 1
 
     def _ensure_ring_index(self):

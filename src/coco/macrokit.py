@@ -157,6 +157,11 @@ class MacroKit:
     def macro_mark(self, name):
         now = time.time()
         self.macro_marks.append(f'{name}@{now - self.macro_t0:.2f}')
+        log_settle = getattr(self.task, 'log_settlement_reached', None)
+        if (log_settle is not None and getattr(self.task, 'fight_over', None) is not None
+                and log_settle(since=getattr(self.task, 'combat_start', None))):
+            self.hud_watch_since = None
+            self.task.stop_at_result(f'{self.name}: Client.log 检测到战斗结算，宏停手')
         started = getattr(self, 'hud_watch_since', None)
         if started is None:
             return
@@ -481,6 +486,16 @@ class MacroKit:
                     self.macro_mark(f'{target.name[:3]}A')
                 self.macro_gap(settle)
                 return True
+            log_arrived = getattr(self.task, 'log_switch_arrived', None)
+            if log_arrived is not None and log_arrived(target, self.switch_key_sent_at):
+                self.handoff(source, target, con_full)
+                self.macro_mark(f'>{target.name[:3]}{"^" if con_full else ""}'
+                                f'({time.perf_counter() - entry:.2f}|log|con{con_cost:.2f}|A x{clicks})')
+                if click:
+                    self.click()
+                    self.macro_mark(f'{target.name[:3]}A')
+                self.macro_gap(settle)
+                return True
         # 【失败时更要打 trace】:
         #   一直是旧角色的 index  -> 游戏真的在拒绝切人(上一个动作还没演完)
         #   带 ? 的都是目标 index -> 切过去了, 是 count 判据把它挡住了
@@ -663,12 +678,15 @@ class MacroKit:
             self.task.next_frame()
             in_team, index, count = self._read_team_hud()
             # 离场角色已经不在 HUD 上了 -> 切人基本已经坐实, 可以开始预输入 R
-            if not (in_team and index == source.index):
+            log_left = getattr(self.task, 'log_char_left_field', None)
+            if not (in_team and index == source.index) or (log_left is not None and log_left(source, entry)):
                 r_open = True
             hit = in_team and index == target.index
             trusted = in_team and count >= team_size
             untrusted_hits = untrusted_hits + 1 if (hit and not trusted) else 0
-            if hit and (trusted or untrusted_hits >= self.UNTRUSTED_CONFIRM):
+            log_arrived = getattr(self.task, 'log_switch_arrived', None)
+            if (hit and (trusted or untrusted_hits >= self.UNTRUSTED_CONFIRM)) or (
+                    log_arrived is not None and log_arrived(target, entry)):
                 arrived = True
                 break
         if arrived:
@@ -720,6 +738,11 @@ class MacroKit:
             # 读屏要 0.04, 挂在一起就等于把重试周期翻倍, 而 R 被接受的时刻
             # 只跟【按键什么时候落下】有关
             if n % self.LIB_READ_EVERY == 0:
+                log_lib = getattr(self.task, 'log_liberation_active', None)
+                if log_lib is not None and log_lib() is True:
+                    char.record_liberation_use()
+                    self.macro_mark(f'{tag}_fired(x{n}|log)')
+                    return True
                 self.task.next_frame()
                 if not self.hud_ok():
                     char.record_liberation_use()
@@ -1202,6 +1225,10 @@ class MacroKit:
         while time.perf_counter() < deadline:
             char.send_liberation_key()
             n += 1
+            log_lib = getattr(self.task, 'log_liberation_active', None)
+            if log_lib is not None and log_lib() is True:
+                fired = True
+                break
             self.task.next_frame()
             if not self.hud_ok():
                 gone += 1
@@ -1313,6 +1340,10 @@ class MacroKit:
         hits = 0
         next_click = 0.0
         while time.time() - start < cap:
+            log_con = getattr(self.task, 'log_concerto_full', None)
+            if log_con is not None and log_con(self.cur):
+                self.macro_mark(f'{tag}(满|log,{time.time() - start:.2f}s)')
+                return True
             now = time.time()
             if poke and now >= next_click:
                 self.click()
@@ -1370,6 +1401,9 @@ class MacroKit:
     def break_prompt(self):
         """怪身上有处决提示(屏幕中间那个 F, 排除拾取 F)。读当前帧。不看顶部的谐度满(f_break_full): 那个比提示早好几秒, 那时按 F 是空按。"""
         task = self.task
+        log_brk = getattr(task, 'log_break_active', None)
+        if log_brk is not None and log_brk() is True:
+            return True
         try:
             hit = task.find_one('f_break', box=task.box_of_screen(0.2, 0.2, 0.75, 0.8, hcenter=True, vcenter=True),
                                 target_height=720, threshold=self.BREAK_CENTER_MIN)
@@ -1409,6 +1443,10 @@ class MacroKit:
         next_click = start + poke_after
         clicks = 0
         while time.time() - start < cap:
+            log_con = getattr(self.task, 'log_concerto_full', None)
+            if log_con is not None and log_con(self.cur):
+                self.macro_mark(f'{tag}(满|log,{time.time() - start:.2f}s)')
+                return True
             now = time.time()
             if now >= next_click:
                 self.tap()

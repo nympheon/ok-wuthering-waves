@@ -110,6 +110,14 @@ class CombatCheck(BaseWWTask):
     def check_f_break(self):
         if self.can_break:
             return True
+        log_brk = getattr(self, 'log_break_active', None)
+        if log_brk is not None:
+            brk_state = log_brk()
+            if brk_state is True:
+                self.logger.debug('Client.log 检测到激活破弱按钮')
+                note_count(self, 'log_break_hits')
+                self.can_break = True
+                return True
         if self.find_one(Labels.f_break_full, threshold=0.92):
             self.logger.debug('检测到完整的 F 键破韧提示（f_break_full）')
             self.can_break = True
@@ -174,6 +182,11 @@ class CombatCheck(BaseWWTask):
         if self._in_combat:
             if self.scene.in_combat() is not None:
                 return self.scene.in_combat()
+            log_state_fn = getattr(self, 'log_state', None)
+            log_state = log_state_fn() if log_state_fn is not None else None
+            if log_state is not None and log_state.in_liberation:
+                note_count(self, 'log_liberation_hits')
+                return True
             self.check_f_break()
             if current_char := self.get_current_char():
                 if current_char.skip_combat_check():
@@ -194,6 +207,11 @@ class CombatCheck(BaseWWTask):
             end_status = self.check_combat_end(has_health)
             if end_status is not None:
                 return end_status
+            if (log_state is not None and not has_health and log_state.in_fight is False
+                    and not getattr(self, '_abyss_combat_active', False)
+                    and log_state.in_fight_at >= getattr(self, 'combat_start', 0)):
+                logger.info('Client.log 确认脱战（NotifyInFight: False）且无可见血条，跳过重锁')
+                return self.reset_to_false(reason='log NotifyInFight false')
             budget = 30 if has_health else self.target_enemy_time_out
             retarget_timeout = max(0, budget - (time.monotonic() - check_started))
             note_count(self, 'relock_attempts')

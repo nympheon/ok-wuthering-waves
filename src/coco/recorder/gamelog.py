@@ -14,6 +14,8 @@ import os
 import re
 import time
 
+from src.coco import gamelog_accel
+
 GAME_SUFFIX = '.game.json'
 FORMAT = 1
 LOG_NAME = 'Client.log'
@@ -34,13 +36,31 @@ ASK_WINDOW = 0.05
 STOP_SKILL_WINDOW = 1.5
 STOP_RUNNING_WINDOW = 10.0
 
-_XOR = bytes(b ^ (0xA5 if b & 1 else 0xEF) for b in range(256))
+_XOR = gamelog_accel._XOR_DEC
+_XOR_ENC = gamelog_accel._XOR_ENC
+_ENC_NL = b'\n'.translate(_XOR_ENC)
 _TEXT = re.compile(rb'Log file open|\[\d{4}\.\d\d\.\d\d-')
 _LINE_STAMP = re.compile(rb'^\[(\d{4}\.\d\d\.\d\d-\d\d\.\d\d\.\d\d:\d{3})\]', re.M)
-# 只要 C# 层打的这几种行, 先在字节上筛掉别的再解码
-_WANTED = re.compile('|'.join(re.escape(word) for word in (
+# 只要 C# 层打的这几种行, 先在密文/字节上筛掉别的再解码
+_WANTED_WORDS = (
     'BaseSkillComponent.', '开始切换角色', '时停', '协奏充能完成', 'ClearElementEnergy', '客户端先行切换状态',
-    'RemoveHatredItem', '激活破弱按钮', 'OpenViewAsync')).encode())
+    'RemoveHatredItem', '激活破弱按钮', 'OpenViewAsync',
+)
+_WANTED_NEEDLES = tuple(word.encode('utf-8') for word in _WANTED_WORDS)
+_WANTED = re.compile('|'.join(re.escape(word) for word in _WANTED_WORDS).encode())
+
+# GameLogHub 实时融合扩展信号(均已通过 4.0 实机日志核实, 绝不匹配含 token/uId 的敏感行)
+_LIVE_EXTRA_WORDS = (
+    '执行战斗换人', 'PerformPossess', '重置换人冷却表现', '刷新出战编队',
+    '破弱按钮按下', '移除破弱按钮', '不执行破弱',
+    'NotifyInFight:', 'SwitchCameraMode', 'ExitCameraMode', 'ReturnLockOnCameraMode',
+    '设置位置状态', '执行角色死亡逻辑', 'HpIsZero',
+    'BlockAllInputTag', '副本结束通知', '副本信息通知', 'CloseViewAsync', '不允许战斗输入',
+    'UpdateLoadMode', '触发开始黑屏', '触发结束黑屏', 'JoinSceneNotify', 'EnterAreaRequest',
+    'LoginProcedure-登录状态变化', 'SDK登录成功',
+    'RefreshTextHeight', '服务端推送吸收器信息',
+)
+_LIVE_NEEDLES = _WANTED_NEEDLES + tuple(word.encode('utf-8') for word in _LIVE_EXTRA_WORDS)
 
 ENTITY = re.compile(r'\[EntityId:(\d+):(\w+):BP_(\w+?)_C_(\d+)\]')
 SKILL = re.compile(r'BaseSkillComponent\.(BeginSkillAsync|BeginSkill) \[技能Id: (\d+)\]\[技能名: ([^\]]*)\]'
@@ -49,10 +69,28 @@ REJECT = re.compile(r'CheckSkillCanBegin条件不满足 \[技能Id: (\d+)\]\[技
                     r'\[当前技能名: ([^\]]*)\]\[原因: (.*)\]')
 SKILL_END = re.compile(r'BaseSkillComponent\.DoSkillEnd \[技能Id: (\d+)\]')
 SWAP = re.compile(r'开始切换角色 \[CreatureDataId: (\d+)\]')
+SWAP_EXEC = re.compile(r'执行战斗换人 \[Last: (\d+|null)\]\[New: (\d+)\]')
+POSSESS = re.compile(r'PerformPossess \[roleActor: BP_(\w+?)_C_(\d+)\]\[valid:: (\w+)\]')
 STOP = re.compile(r'(开启|结束)(大招|副本)时停')
 STATE = re.compile(r'客户端先行切换状态 \[from: ([^\]]*)\]\[to: ([^\]]*)\]')
 DEAD = re.compile(r'RemoveHatredItem \[Actor: BP_(\w+?)_C_(\d+)\].*\[reason: Dead\]')
+DEATH_LOGIC = re.compile(r'\[DeathComponent\]执行角色死亡逻辑 \[Entity: \[object WorldEntity\(Id=(\d+)\)\]')
 VIEW = re.compile(r'\[OpenViewAsync\]请求打开界面 \[界面名称: ([^\]]*)\]')
+VIEW_CLOSE = re.compile(r'\[CloseViewAsync\](?:请求关闭界面|关闭界面成功) \[界面名称: ([^\]]*)\]')
+VIEW_BLOCK_ADD = re.compile(r'将界面添加至[“"]不允许战斗输入[”"]Set中 \[viewName: ([^\]]*)\]')
+VIEW_BLOCK_SET = re.compile(r'\[NotAllowFightInputViewNameSet: \[([^\]]*)\]\]')
+INFIGHT = re.compile(r'NotifyInFight:\s*(True|False)')
+CAM_SWITCH = re.compile(r'SwitchCameraMode[^\[]*\[mode:\s*([^\]]+)\]')
+CAM_EXIT = re.compile(r'ExitCameraMode\s*\[mode:\s*([^\]]+)\]')
+POS_STATE = re.compile(r'设置位置状态 \[old:\s*([^\]]+)\]\[new:\s*([^\]]+)\]')
+LOAD_MODE = re.compile(r'UpdateLoadMode \[OldLoadMode:\s*([^\]]+)\]\[NewLoadMode:\s*([^\]]+)\]')
+BLACK_SCREEN = re.compile(r'触发(开始|结束)黑屏(?:async)? \[标签:\s*([^\]]*)\]')
+JOIN_SCENE = re.compile(r'\[CreatureController\.JoinSceneNotify\] Begin \[InstanceId:\s*(\d+)\]')
+ENTER_AREA = re.compile(r'\[AreaController\.EnterAreaRequest\] \[CurArea:\s*(\d+)\]\[EnterArea:\s*(\d+)\]')
+DUNGEON_END = re.compile(r'副本结束通知 \[副本Id::?\s*(\d+)\]')
+DUNGEON_INFO = re.compile(r'副本信息通知 \[副本玩法Id::?\s*(\d+)\]')
+LOGIN_CHANGE = re.compile(r'LoginProcedure-登录状态变化 \[Before:\s*([^\]]+)\]\[After:\s*([^\]]+)\]')
+INTERACT_TEXT = re.compile(r'\[RefreshTextHeight\].*?\[text:\s*([^\]]*)\]')
 CON_FULL = '协奏充能完成的变化触发'
 CON_USE = 'ClearElementEnergy消耗元素能量'
 BREAK = '激活破弱按钮'
@@ -172,24 +210,38 @@ def epoch_stamp(epoch):
     return time.strftime(STAMP_FORMAT, time.localtime(whole)) + f':{int((epoch - whole) * 1000):03d}'
 
 
+_WIN32_IO = None
+
+
+def _get_win32_io():
+    global _WIN32_IO
+    if _WIN32_IO is None and os.name == 'nt':
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        create = kernel32.CreateFileW
+        create.restype = wintypes.HANDLE
+        create.argtypes = (
+            wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+            wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+        )
+        close_handle = kernel32.CloseHandle
+        close_handle.argtypes = (wintypes.HANDLE,)
+        close_handle.restype = wintypes.BOOL
+        _WIN32_IO = (create, close_handle, wintypes.HANDLE(-1).value, msvcrt)
+    return _WIN32_IO
+
+
 def _open_shared(path):
     """读的时候也让游戏能改名(满 20MB 轮换): Python 的 open 不带 FILE_SHARE_DELETE, 会挡住游戏改名。"""
     if os.name == 'nt':
         try:
-            import ctypes
-            import msvcrt
-            from ctypes import wintypes
-            kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
-            create = kernel32.CreateFileW
-            create.restype = wintypes.HANDLE
-            create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
-                               wintypes.DWORD, wintypes.HANDLE)
-            close_handle = kernel32.CloseHandle
-            close_handle.argtypes = (wintypes.HANDLE,)
-            close_handle.restype = wintypes.BOOL
-            # GENERIC_READ, FILE_SHARE_READ|WRITE|DELETE, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL
-            handle = create(path, 0x80000000, 0x7, None, 3, 0x80, None)
-            if handle and handle != wintypes.HANDLE(-1).value:
+            create, close_handle, invalid, msvcrt = _get_win32_io()
+            # GENERIC_READ, FILE_SHARE_READ|WRITE|DELETE, OPEN_EXISTING,
+            # FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN (0x08000080)
+            handle = create(path, 0x80000000, 0x7, None, 3, 0x08000080, None)
+            if handle and handle != invalid:
                 try:
                     fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
                 except Exception:
@@ -206,12 +258,20 @@ def _open_shared(path):
 
 
 def _stamp_at(f, offset, mode):
-    f.seek(offset)
-    data = f.read(1 << 16)
-    if mode == 'xor':
-        data = data.translate(_XOR)
-    found = _LINE_STAMP.search(data, data.find(b'\n') + 1)
-    return found.group(1) if found else None
+    for read_size in (1024, 1 << 16):
+        f.seek(offset)
+        data = f.read(read_size)
+        if not data:
+            return None
+        if mode == 'xor':
+            data = gamelog_accel.decrypt_bytes(data)
+        nl = data.find(b'\n')
+        found = _LINE_STAMP.search(data, nl + 1 if nl >= 0 else 0)
+        if found:
+            return found.group(1)
+        if len(data) < read_size:
+            return None
+    return None
 
 
 def _start_offset(f, size, start, mode):
@@ -229,14 +289,11 @@ def _start_offset(f, size, start, mode):
 
 def _scan(data, start, end, out):
     """data 里时间戳在 [start, end] 的有用行加进 out; 返回最后一个时间戳。"""
-    last = None
-    for line in data.split(b'\n'):
-        if len(line) < 26 or line[0] != 0x5B or line[24] != 0x5D:  # [时间戳]
-            continue
-        stamp = line[1:24]
-        last = stamp
-        if start <= stamp <= end and b'[C#]' in line and _WANTED.search(line):
-            out.append((stamp.decode('ascii'), line.decode('utf-8', 'replace').rstrip('\r')))
+    lines, last = gamelog_accel.filter_chunk(
+        data, _WANTED_NEEDLES, is_xor=False, require_csharp=True, start_b=start, end_b=end,
+    )
+    if lines:
+        out.extend(lines)
     return last
 
 
@@ -248,6 +305,8 @@ def read_window(path, start, end, busy=None):
         mode = log_format(f.read(64))
         if mode is None:
             return out
+        is_xor = mode == 'xor'
+        nl = _ENC_NL if is_xor else b'\n'
         size = f.seek(0, os.SEEK_END)
         f.seek(_start_offset(f, size, start_b, mode))
         carry, total = b'', 0
@@ -256,17 +315,28 @@ def read_window(path, start, end, busy=None):
             if not chunk:
                 break
             total += len(chunk)
-            data = carry + (chunk.translate(_XOR) if mode == 'xor' else chunk)
-            cut = data.rfind(b'\n') + 1
+            data = carry + chunk if carry else chunk
+            cut = data.rfind(nl) + 1
             carry = data[cut:]
-            last = _scan(data[:cut], start_b, end_b, out)
-            if last is not None and last > end_b:
-                carry = b''
-                break
+            if cut:
+                lines, last = gamelog_accel.filter_chunk(
+                    data[:cut], _WANTED_NEEDLES, is_xor=is_xor, require_csharp=True,
+                    start_b=start_b, end_b=end_b,
+                )
+                if lines:
+                    out.extend(lines)
+                if last is not None and last > end_b:
+                    carry = b''
+                    break
             if busy is not None and busy():
                 time.sleep(BUSY_PAUSE)
         if carry:
-            _scan(carry, start_b, end_b, out)
+            lines, _ = gamelog_accel.filter_chunk(
+                carry, _WANTED_NEEDLES, is_xor=is_xor, require_csharp=True,
+                start_b=start_b, end_b=end_b,
+            )
+            if lines:
+                out.extend(lines)
     return out
 
 
@@ -314,8 +384,9 @@ def clock_shift(path):
 class _Parser:
     """按时间顺序喂行, 攒成事件。每个事件: t(相对开局秒) k(种类) w(实体号) 和各自的几个字段。"""
 
-    def __init__(self, wall0, shift=0):
+    def __init__(self, wall0, shift=0, *, live_signals=False):
         self.wall0, self.shift = wall0, shift
+        self.live_signals = live_signals
         self.events = []
         self.actors = {}
         self.last_t = None
@@ -395,6 +466,105 @@ class _Parser:
             m = VIEW.search(text)
             if m and m.group(1) not in NOISY_VIEWS:
                 self.events.append({'t': t, 'k': 'ui', 'n': m.group(1)})
+        elif self.live_signals:
+            self._feed_live_extra(t, eid, kind, text)
+
+    def _feed_live_extra(self, t, eid, kind, text):
+        if '执行战斗换人' in text:
+            m = SWAP_EXEC.search(text)
+            if m:
+                last_id = None if m.group(1) == 'null' else int(m.group(1))
+                self.events.append({'t': t, 'k': 'swap_exec', 'from': last_id, 'w': int(m.group(2))})
+        elif 'PerformPossess' in text:
+            m = POSSESS.search(text)
+            if m and m.group(3) == 'True':
+                self.events.append({'t': t, 'k': 'possess', 'bp': m.group(1)})
+        elif '重置换人冷却表现' in text:
+            self.events.append({'t': t, 'k': 'swap_cd'})
+        elif '刷新出战编队' in text:
+            if '结束' in text:
+                self.events.append({'t': t, 'k': 'team_refresh', 'phase': 'end'})
+            elif '开始' in text:
+                self.events.append({'t': t, 'k': 'team_refresh', 'phase': 'begin'})
+        elif '破弱按钮按下' in text:
+            self.events.append({'t': t, 'k': 'brk_press'})
+        elif '移除破弱按钮' in text or '不执行破弱' in text:
+            self.events.append({'t': t, 'k': 'brk_end', 'w': eid})
+        elif 'NotifyInFight:' in text:
+            m = INFIGHT.search(text)
+            if m:
+                self.events.append({'t': t, 'k': 'infight', 'v': m.group(1) == 'True'})
+        elif 'SwitchCameraMode' in text:
+            m = CAM_SWITCH.search(text)
+            if m:
+                self.events.append({'t': t, 'k': 'cam', 'mode': m.group(1).strip()})
+        elif 'ExitCameraMode' in text:
+            m = CAM_EXIT.search(text)
+            if m:
+                self.events.append({'t': t, 'k': 'cam_exit', 'mode': m.group(1).strip()})
+        elif 'ReturnLockOnCameraMode' in text:
+            self.events.append({'t': t, 'k': 'cam', 'mode': 'LockOn'})
+        elif '设置位置状态' in text and kind == 'Player' and eid is not None:
+            m = POS_STATE.search(text)
+            if m:
+                self.events.append({'t': t, 'k': 'pos', 'w': eid, 'old': m.group(1).strip(), 'new': m.group(2).strip()})
+        elif '执行角色死亡逻辑' in text:
+            m = DEATH_LOGIC.search(text)
+            if m:
+                self.events.append({'t': t, 'k': 'pdead', 'w': int(m.group(1))})
+        elif 'HpIsZero' in text:
+            self.events.append({'t': t, 'k': 'hp_zero'})
+        elif 'BlockAllInputTag' in text and '战斗结算' in text:
+            self.events.append({'t': t, 'k': 'settle'})
+        elif '副本结束通知' in text:
+            m = DUNGEON_END.search(text)
+            if m:
+                self.events.append({'t': t, 'k': 'dungeon_end', 'id': int(m.group(1))})
+        elif '副本信息通知' in text:
+            m = DUNGEON_INFO.search(text)
+            if m:
+                self.events.append({'t': t, 'k': 'dungeon_info', 'id': int(m.group(1))})
+        elif 'CloseViewAsync' in text:
+            m = VIEW_CLOSE.search(text)
+            if m and m.group(1) not in NOISY_VIEWS:
+                self.events.append({'t': t, 'k': 'ui_close', 'n': m.group(1)})
+        elif '不允许战斗输入' in text:
+            m = VIEW_BLOCK_SET.search(text)
+            if m:
+                names = [item.strip() for item in m.group(1).split(',') if item.strip() and item.strip() not in NOISY_VIEWS]
+                self.events.append({'t': t, 'k': 'ui_block_set', 'names': names})
+            else:
+                m = VIEW_BLOCK_ADD.search(text)
+                if m and m.group(1) not in NOISY_VIEWS:
+                    self.events.append({'t': t, 'k': 'ui_block', 'n': m.group(1)})
+        elif 'UpdateLoadMode' in text:
+            m = LOAD_MODE.search(text)
+            if m:
+                self.events.append({'t': t, 'k': 'load', 'old': m.group(1).strip(), 'new': m.group(2).strip()})
+        elif '触发开始黑屏' in text or '触发结束黑屏' in text:
+            m = BLACK_SCREEN.search(text)
+            if m:
+                self.events.append({'t': t, 'k': 'black', 'on': m.group(1) == '开始', 'tag': m.group(2).strip()})
+        elif 'JoinSceneNotify' in text:
+            m = JOIN_SCENE.search(text)
+            if m:
+                self.events.append({'t': t, 'k': 'scene', 'id': int(m.group(1))})
+        elif 'EnterAreaRequest' in text:
+            m = ENTER_AREA.search(text)
+            if m:
+                self.events.append({'t': t, 'k': 'area', 'cur': int(m.group(1)), 'enter': int(m.group(2))})
+        elif 'LoginProcedure-登录状态变化' in text:
+            m = LOGIN_CHANGE.search(text)
+            if m:
+                self.events.append({'t': t, 'k': 'login_state', 'before': m.group(1).strip(), 'after': m.group(2).strip()})
+        elif 'SDK登录成功' in text:
+            self.events.append({'t': t, 'k': 'login_state', 'before': 'Sdk', 'after': 'SdkSuccess'})
+        elif 'RefreshTextHeight' in text:
+            m = INTERACT_TEXT.search(text)
+            if m and m.group(1).strip():
+                self.events.append({'t': t, 'k': 'interact', 'text': m.group(1).strip()})
+        elif '服务端推送吸收器信息' in text:
+            self.events.append({'t': t, 'k': 'calabash'})
 
     def _skill_line(self, t, eid, kind, text):
         m = SKILL.search(text)
@@ -444,6 +614,9 @@ class _Parser:
             event = self._stops.pop(key, None)
             if event is not None:
                 event['t2'] = t
+            if self.live_signals:
+                self.events.append({'t': t, 'k': 'stop_end', 'w': eid, 'x': kind,
+                                    't0': event['t'] if event is not None else None})
 
     def result(self):
         players = {a['bp'] for a in self.actors.values() if a['kind'] == 'Player'}
@@ -524,18 +697,30 @@ def capture(run_path, wall0, wall1, log_dir=None, busy=None):
 
 
 class LiveLog:
-    """边打边读(悬浮按键框用): 从现在写到的地方往后读。游戏 0.2 秒写一次。"""
+    """边打边读(悬浮按键框 / GameLogHub 用): 从现在写到的地方往后读。"""
 
-    def __init__(self, folder, wall0):
+    def __init__(self, folder, wall0, *, live_signals=False, lookback=1 << 16):
         path = os.path.join(folder, LOG_NAME)
         self._path = path
-        self._parser = _Parser(wall0, clock_shift(path))
+        self._live_signals = live_signals
+        self._needles = _LIVE_NEEDLES if live_signals else _WANTED_NEEDLES
+        self._parser = _Parser(wall0, clock_shift(path), live_signals=live_signals)
         self._file = _open_shared(path)
         self._ino = os.fstat(self._file.fileno()).st_ino
         self._mode = log_format(self._file.read(64))
         # 往回多读一点: 开局那一下可能已经写进去了
-        self._file.seek(max(0, self._file.seek(0, os.SEEK_END) - (1 << 16)))
+        self._file.seek(max(0, self._file.seek(0, os.SEEK_END) - lookback))
         self._carry = b''
+        self.last_scan_us = 0.0
+        self.total_bytes = 0
+
+    @property
+    def mode(self):
+        return self._mode
+
+    @property
+    def actors(self):
+        return self._parser.actors
 
     def close(self):
         try:
@@ -565,27 +750,36 @@ class LiveLog:
         self._carry = b''
         return True
 
-    def read(self):
+    def read(self, *, include_lines=False):
         """新写出来的事件, 和日志写到了哪一刻(相对开局秒); 没有新内容时后一个是 None。"""
         if self._mode is None:
-            return [], None
+            return ([], None, []) if include_lines else ([], None)
         chunk = self._file.read()
         if not chunk and self._reopen_if_rotated():
             chunk = self._file.read()
         if not chunk:
-            return [], None
-        if self._mode == 'xor':
-            chunk = chunk.translate(_XOR)
-        data = self._carry + chunk
-        cut = data.rfind(b'\n') + 1
+            return ([], None, []) if include_lines else ([], None)
+        is_xor = self._mode == 'xor'
+        nl = _ENC_NL if is_xor else b'\n'
+        data = self._carry + chunk if self._carry else chunk
+        cut = data.rfind(nl) + 1
         data, self._carry = data[:cut], data[cut:]
-        lines = []
-        last = _scan(data, b'', b'\xff', lines)
+        if not data:
+            return ([], None, []) if include_lines else ([], None)
+        t0 = time.perf_counter()
+        lines, last = gamelog_accel.filter_chunk(
+            data, self._needles, is_xor=is_xor, require_csharp=True,
+        )
+        self.last_scan_us = (time.perf_counter() - t0) * 1e6
+        self.total_bytes += len(data)
         for stamp, text in lines:
             self._parser.feed(stamp, text)
         events = list(self._parser.events)
         self._parser.events.clear()
-        return events, self._parser._t(last.decode('ascii')) if last is not None else None
+        at = self._parser._t(last.decode('ascii')) if last is not None else None
+        if include_lines:
+            return events, at, lines
+        return events, at
 
 
 # ---------- 复盘页用 ----------

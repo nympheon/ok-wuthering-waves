@@ -597,7 +597,32 @@ class BaseWWTask(BaseTask):
             self.info['Echo per Hour'] = round(
                 self.info.get('Echo Count', 0) / max(time.time() - self.start_time, 1) * 3600)
 
+    def log_state(self, *, max_age=3.5):
+        """Return fresh LiveCombatState when local PC Client.log fusion is active, else None."""
+        hub = getattr(self, '_gamelog_hub', None)
+        if hub is None:
+            window = getattr(getattr(getattr(self, 'executor', None), 'interaction', None), 'hwnd_window', None)
+            if window is None or not getattr(window, 'hwnd', 0) or getattr(window, 'is_child_session', False):
+                return None
+            from src.coco.gamelog_hub import get_gamelog_hub, is_live_fusion_enabled
+            if not is_live_fusion_enabled():
+                return None
+            try:
+                if self.is_browser():
+                    return None
+            except AttributeError:
+                return None
+            hub = get_gamelog_hub(auto_start=True)
+            if hub is None or not hub.running:
+                return None
+        hub.set_combat_active(bool(getattr(self, '_in_combat', False)))
+        snap = hub.snapshot()
+        return snap if snap.is_fresh(max_age=max_age) else None
+
     def should_check_monthly_card(self):
+        state = self.log_state()
+        if state is not None and state.month_card_open:
+            return True
         if self.next_monthly_card_start > 0:
             if 0 < time.time() - self.next_monthly_card_start < 120:
                 return True
@@ -607,7 +632,14 @@ class BaseWWTask(BaseTask):
         return super().sleep(timeout - self.check_for_monthly_card())
 
     def wait_in_team_and_world(self, time_out=10, raise_if_not_found=True, esc=False):
-        success = self.wait_until(self.in_team_and_world, time_out=time_out, raise_if_not_found=raise_if_not_found,
+        def _ready():
+            state = self.log_state()
+            if state is not None and (state.loading or state.black_screen):
+                self.sleep(0.2)
+                return False
+            return self.in_team_and_world()
+
+        success = self.wait_until(_ready, time_out=time_out, raise_if_not_found=raise_if_not_found,
                                   post_action=lambda: self.back(after_sleep=2) if esc else None)
         if success:
             self.sleep(0.5)

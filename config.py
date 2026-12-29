@@ -7,6 +7,7 @@ from ok.ui.qt.common.config import Language, cfg as ui_config
 from ok.util.GlobalConfig import create_basic_options
 from src.game_launcher import get_game_launch_arguments
 from src.coco.foreground_input import SendInput
+from src.coco.gamelog_hub import add_gamelog_settings
 from src.coco.keybar import add_settings as add_key_bar_settings
 from src.task.redeem_codes import codes_active
 from src.task.process_feature import process_feature
@@ -138,6 +139,7 @@ def blur_area(width, height):
 
 basic_config_option = create_basic_options(enable_blur=True)
 add_key_bar_settings(basic_config_option)
+add_gamelog_settings(basic_config_option)
 
 key_config_option = ConfigOption('Game Hotkey', {
     'Echo Key': 'q',

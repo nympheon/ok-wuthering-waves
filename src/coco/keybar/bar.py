@@ -15,6 +15,7 @@ from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QWidget
 
 from ok import og
+from src.coco.gamelog_hub import get_gamelog_hub
 from src.coco.recorder.gamelog import LiveLog, find_log_dir
 from src.coco.thread_priority import set_background_thread_priority
 
@@ -27,6 +28,31 @@ TICK_MS = 50
 # 换键、换人时滑动、长按时填充的帧率, 不动了就停
 FRAME_MS = 16
 LOG_POLL_INTERVAL = 0.18
+
+
+class _HubKeyBarLog:
+    """Zero-polling adapter from GameLogHub subscription to KeyBar relative-time events."""
+
+    def __init__(self, hub, wall0):
+        self._wall0 = wall0
+        self._sub = hub.subscribe(include_lines=False)
+
+    def drain(self):
+        events, last_wall = self._sub.drain()
+        if not events and last_wall is None:
+            return [], None
+        rel = []
+        for ev in events:
+            k = ev.get('k')
+            if k in ('swap', 'skill'):
+                item = dict(ev)
+                item['t'] = round(ev['t'] - self._wall0, 3)
+                rel.append(item)
+        at = round(last_wall - self._wall0, 3) if last_wall is not None else None
+        return rel, at
+
+    def close(self):
+        self._sub.close()
 
 
 class _AsyncLiveLog:
@@ -184,6 +210,12 @@ class KeyBar(QWidget):
 
     @staticmethod
     def _open_log(wall):
+        try:
+            hub = get_gamelog_hub(auto_start=True)
+            if hub is not None and hub.running:
+                return _HubKeyBarLog(hub, wall)
+        except Exception:
+            pass
         folder = find_log_dir()
         try:
             return LiveLog(folder, wall) if folder else None

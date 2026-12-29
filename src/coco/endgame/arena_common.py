@@ -107,8 +107,13 @@ class StartCheck:
     def start_confirmed(self):
         """按了 F 以后 START_CHECK_TIME 秒内: 开战提示(F)连着 START_GONE_TIME 秒没了, 开战标记也没了(开打时跟着淡掉,
         框架认手动开打也是这么认的: check_abyss_start)算开起来了; 标记一直在的, 看计时往下走了也算。"""
-        deadline, gone_at, timer = time.time() + START_CHECK_TIME, None, None
+        started_at = time.time()
+        deadline, gone_at, timer = started_at + START_CHECK_TIME, None, None
         while time.time() < deadline:
+            log_state_fn = getattr(self, 'log_state', None)
+            log_state = log_state_fn() if log_state_fn is not None else None
+            if log_state is not None and log_state.in_fight is True and log_state.in_fight_at >= started_at - 0.1:
+                return True
             self.next_frame()
             now = time.time()
             if self.find_f_with_text():
@@ -137,7 +142,16 @@ class FallenWatch:
         self.switch_target = (None, 0.0)
 
     def switchable(self, char):
-        return char.index not in self.fallen
+        if char.index in self.fallen:
+            return False
+        log_fallen = getattr(self, 'log_char_fallen', None)
+        if log_fallen is not None and log_fallen(char):
+            if not isinstance(self.fallen, set):
+                self.fallen = set(self.fallen)
+            self.fallen.add(char.index)
+            self.log_info(f'Client.log 检测到{member_zh(str(char))}阵亡，这一局不再切他')
+            return False
+        return True
 
     def _choose_switch_target(self, current_char, has_intro, target_low_con=False):
         target = super()._choose_switch_target(current_char, has_intro, target_low_con=target_low_con)

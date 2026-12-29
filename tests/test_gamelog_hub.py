@@ -1,0 +1,314 @@
+"""Tests for GameLogHub, LiveCombatState 4.0 signals, KeyBar/Recorder live streaming, and rotation."""
+
+import json
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from src.coco import gamelog_accel
+from src.coco.gamelog_hub import GameLogHub, LiveCombatState, normalize_bp
+from src.coco.keybar.bar import _HubKeyBarLog
+from src.coco.recorder import gamelog as g
+from src.coco.recorder.diagnostics import timing_environment
+from src.coco.recorder.recording import Recorder
+
+
+def _stamp(epoch):
+    return g.epoch_stamp(epoch)
+
+
+def _cs_line(epoch, module, body):
+    return f'[{_stamp(epoch)}][120][GameThread]Sharphereal: Display: [C#][7][Info][{module}][WCL][7] {body}\r\n'
+
+
+def _wait_until(pred, timeout=2.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if pred():
+            return True
+        time.sleep(0.015)
+    return pred()
+
+
+class LiveCombatStateTest(unittest.TestCase):
+    def test_4_0_signals_lifecycle(self):
+        t0 = time.time() - 5.0
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / g.LOG_NAME
+            header = 'Log file open, [2026.12.28-18.00.00]\r\n'
+            log_path.write_bytes(gamelog_accel.encrypt_bytes(header.encode('utf-8')))
+
+            hub = GameLogHub(folder=tmp)
+            hub.set_combat_active(True)
+            hub.start()
+            self.addCleanup(hub.stop)
+            sub_kb = _HubKeyBarLog(hub, t0)
+            self.addCleanup(sub_kb.close)
+            sub_rec = hub.subscribe(include_lines=True)
+            self.addCleanup(sub_rec.close)
+
+            # Wait for hub to open the log
+            self.assertTrue(_wait_until(lambda: hub.status()['ready']))
+
+            def append_lines(*lines):
+                blob = ''.join(lines).encode('utf-8')
+                with open(log_path, 'ab') as f:
+                    f.write(gamelog_accel.encrypt_bytes(blob))
+
+            # Batch 1: enter combat, player cast, liberation start, concerto full, break active, airborne
+            append_lines(
+                _cs_line(t0 + 1.0, 'Battle', 'NotifyInFight: True'),
+                _cs_line(t0 + 1.1, 'CombatInfo', '[Skill][EntityId:101:Player:BP_Aimisi_C_1] BaseSkillComponent.BeginSkillAsync [技能Id: 11][技能名: 普攻1][原因: PostProcessInput]'),
+                _cs_line(t0 + 1.2, 'CombatInfo', '[Skill][EntityId:101:Player:BP_Aimisi_C_1] 开启大招时停'),
+                _cs_line(t0 + 1.3, 'CombatInfo', '[Buff][EntityId:101:Player:BP_Aimisi_C_1] 本地移除buff [buffId: 5][原因: 协奏充能完成的变化触发]'),
+                _cs_line(t0 + 1.4, 'CombatInfo', '[Skill][EntityId:900:Monster:BP_MB1Boss_C_9] 激活破弱按钮 [socket: HitCase]'),
+                _cs_line(t0 + 1.5, 'CombatInfo', '[UnifiedState][EntityId:101:Player:BP_Aimisi_C_1] 设置位置状态 [old: Ground][new: Air]'),
+                _cs_line(t0 + 1.6, 'Camera', '[CameraMode]CameraManager.SwitchCameraMode:切换镜头模式 [mode: LockOn]'),
+            )
+            self.assertTrue(_wait_until(lambda: hub.snapshot().in_liberation and hub.snapshot().break_active))
+            s = hub.snapshot()
+            self.assertTrue(s.is_fresh())
+            self.assertTrue(s.in_fight)
+            self.assertTrue(s.in_liberation)
+            self.assertTrue(s.break_active)
+            self.assertTrue(s.char_concerto_full('Aemeath'))
+            self.assertTrue(s.char_is_airborne('Aemeath'))
+            self.assertEqual(s.camera_mode, 'LockOn')
+
+            # Batch 2 (separate chunk!): liberation end, break press, switch possess, grounded, player death
+            append_lines(
+                _cs_line(t0 + 3.2, 'CombatInfo', '[Skill][EntityId:101:Player:BP_Aimisi_C_1] 结束大招时停'),
+                _cs_line(t0 + 3.3, 'Battle', '破弱按钮按下'),
+                _cs_line(t0 + 3.4, 'CombatInfo', '[Buff][EntityId:101:Player:BP_Aimisi_C_1] 本地添加buff [buffId: 1][原因: ClearElementEnergy消耗元素能量]'),
+                _cs_line(t0 + 3.4, 'SceneTeam', '执行战斗换人 [Last: 101][New: 102]'),
+                _cs_line(t0 + 3.4, 'SceneTeam', '开始切换角色 [CreatureDataId: 102]'),
+                _cs_line(t0 + 3.41, 'Battle', 'RoleTeam PerformPossess [roleActor: BP_Daniya_C_2][valid:: True]'),
+                _cs_line(t0 + 3.5, 'CombatInfo', '[UnifiedState][EntityId:101:Player:BP_Aimisi_C_1] 设置位置状态 [old: Air][new: Ground]'),
+                _cs_line(t0 + 3.6, 'Battle', '[DeathComponent]执行角色死亡逻辑 [Entity: [object WorldEntity(Id=101)][PbDataId: 1]'),
+                _cs_line(t0 + 3.7, 'Battle', '[DeathComponent]执行角色死亡逻辑 [Entity: [object WorldEntity(Id=900)][PbDataId: 2]'),
+            )
+            self.assertTrue(_wait_until(lambda: (not hub.snapshot().in_liberation) and hub.snapshot().active_bp == 'Daniya'))
+            s = hub.snapshot()
+            self.assertFalse(s.in_liberation)
+            self.assertAlmostEqual(s.last_liberation_duration, 2.0, places=2)
+            self.assertFalse(s.break_active)
+            self.assertFalse(s.char_concerto_full('Aemeath'))
+            self.assertEqual(normalize_bp(s.active_bp), 'dania')
+            self.assertFalse(s.char_is_airborne('Aemeath'))
+            # Player 101 dead, Monster 900 NOT counted as player death!
+            self.assertTrue(s.char_is_dead('Aemeath'))
+            self.assertNotIn(900, s.dead_player_eids)
+
+            # Batch 3: settlement BlockAllInputTag, MonthCard, Calabash, DungeonEnd, TeamRefresh, LoadMode, Login
+            append_lines(
+                _cs_line(t0 + 5.0, 'Input', '[InputDistribute]战斗结算中设置输入分发tag为 BlockAllInputTag'),
+                _cs_line(t0 + 5.1, 'InstanceDungeon', '副本结束通知 [副本Id:: 2001]'),
+                _cs_line(t0 + 5.2, 'UiManager', '[OpenViewAsync]请求打开界面 [界面名称: MonthCardRewardView]'),
+                _cs_line(t0 + 5.3, 'UiCommon', '[RefreshTextHeight] IsSingleRow [isSingleRow: True][text: 吸收]'),
+                _cs_line(t0 + 5.4, 'Calabash', '服务端推送吸收器信息'),
+                _cs_line(t0 + 5.5, 'GameMode', '[LoadModeManager] UpdateLoadMode [OldLoadMode: InGame][NewLoadMode: Loading]'),
+                _cs_line(t0 + 5.6, 'SceneTeam', '刷新出战编队，结束'),
+                _cs_line(t0 + 5.7, 'Login', 'LoginProcedure-OnSdkLogin-SDK登录成功'),
+            )
+            self.assertTrue(_wait_until(lambda: hub.snapshot().login_success_at > 0))
+            s = hub.snapshot()
+            self.assertTrue(s.settlement_active)
+            self.assertTrue(s.month_card_open)
+            self.assertEqual(s.interact_text, '吸收')
+            self.assertGreater(s.last_calabash_at, t0)
+            self.assertTrue(s.loading)
+            self.assertEqual(s.party_refresh_seq, 1)
+            # Party refresh resets fallen list
+            self.assertFalse(s.char_is_dead('Aemeath'))
+
+            # Verify KeyBar adapter received swap + skill events
+            kb_events, kb_at = sub_kb.drain()
+            self.assertTrue(any(e['k'] == 'skill' for e in kb_events))
+            self.assertTrue(any(e['k'] == 'swap' for e in kb_events))
+            self.assertIsNotNone(kb_at)
+
+            # Verify AxisRecorder zero-disk-reread live write produces valid events.game.json
+            rec_lines = sub_rec.drain_lines()
+            run_dir = Path(tmp) / '20261228_180000_000000'
+            run_dir.mkdir()
+            ev_path = run_dir / 'events.jsonl'
+            ev_path.touch()
+            fake_run = SimpleNamespace(path=run_dir, wall_start=t0, ending={'t': 6.0}, error=None)
+            ok = Recorder._write_live_game_events(ev_path, fake_run, rec_lines)
+            self.assertTrue(ok)
+            game = g.load_game_log(str(ev_path))
+            self.assertIsNotNone(game)
+            self.assertTrue(any(e['k'] == 'skill' for e in game.events))
+            self.assertTrue(any(e['k'] == 'stop' and e.get('t2') is not None for e in game.events))
+
+    def test_rotation_truncate_and_diagnostics_env(self):
+        t0 = time.time() - 2.0
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / g.LOG_NAME
+            log_path.write_bytes(gamelog_accel.encrypt_bytes(
+                ('Log file open, [2026.12.28-18.00.00]\r\n' + _cs_line(t0 + 0.5, 'Battle', 'NotifyInFight: True')).encode('utf-8')
+            ))
+            hub = GameLogHub(folder=tmp)
+            hub.set_combat_active(True)
+            hub.start()
+            self.addCleanup(hub.stop)
+            self.assertTrue(_wait_until(lambda: hub.snapshot().in_fight is True))
+
+            # Truncate in place (20MB rotation)
+            os.truncate(log_path, 0)
+            time.sleep(0.06)
+            with open(log_path, 'ab') as f:
+                f.write(gamelog_accel.encrypt_bytes(_cs_line(t0 + 1.5, 'Battle', 'NotifyInFight: False').encode('utf-8')))
+            self.assertTrue(_wait_until(lambda: hub.snapshot().in_fight is False))
+
+            # Check timing environment formatting
+            env = timing_environment({
+                'runtime': {
+                    'gamelog_engine': 'C-DLL (AVX2+GFNI)',
+                    'gamelog_ecore': 16,
+                    'gamelog_scan_us': 25.4,
+                },
+            }, lambda s: s)
+            self.assertIn('Client.log C-DLL (AVX2+GFNI)', env)
+            self.assertIn('E-Core 16', env)
+
+
+class _StubHub:
+    def __init__(self, state):
+        self._state = state
+        self.running = True
+        self.combat_active = False
+
+    def set_combat_active(self, active):
+        self.combat_active = active
+
+    def snapshot(self):
+        return self._state
+
+
+class FusionIntegrationTest(unittest.TestCase):
+    def _fresh_state(self, **overrides):
+        now_wall = time.time()
+        state = LiveCombatState()
+        state.last_log_wall = now_wall
+        state.last_chunk_mono = time.monotonic()
+        for k, v in overrides.items():
+            setattr(state, k, v)
+        return state
+
+    def test_stale_yesterday_log_is_rejected(self):
+        state = LiveCombatState()
+        state.last_log_wall = time.time() - 3600.0
+        state.last_chunk_mono = time.monotonic()
+        self.assertFalse(state.is_fresh())
+
+    def test_combat_task_fusion_and_fallback(self):
+        from src.task.BaseCombatTask import BaseCombatTask, NotInCombatException
+        from src.coco.endgame.arena_common import FallenWatch
+
+        task = BaseCombatTask.__new__(BaseCombatTask)
+        task.chars = [SimpleNamespace(name='Aemeath', index=0, is_current_char=True),
+                      SimpleNamespace(name='Dania', index=1, is_current_char=False)]
+        task._in_combat = True
+        task._abyss_combat_active = True
+        task.skip_combat_check = True
+        task._in_liberation = False
+        task._result_seen = False
+        task.combat_start = time.time() - 5.0
+        task.team_hud = (time.time(), 0.0, 0.0)
+        task._over_looked = 0.0
+        task.can_break = False
+        task.next_monthly_card_start = 0
+        task._executor = SimpleNamespace(interaction=None)
+        task.logger = mock.MagicMock()
+        task.fight_over = mock.Mock(return_value=False)
+        task.reset_to_false = mock.Mock()
+        task.find_one = mock.Mock(return_value=None)
+        task.get_current_con = mock.Mock(return_value=0.2)
+
+        now = time.time()
+        state = self._fresh_state(
+            settlement_active=True,
+            settlement_at=now,
+            concerto_full_eid=101,
+            concerto_full_bp='Aimisi',
+            concerto_full_at=now,
+            break_active=True,
+            month_card_open=True,
+            dead_player_bps={normalize_bp('Daniya')},
+            last_possess_bp='Daniya',
+            last_possess_at=now,
+        )
+        task._gamelog_hub = _StubHub(state)
+
+        # Concerto full skips visual ring scan
+        self.assertTrue(task.is_con_full())
+        task.get_current_con.assert_not_called()
+
+        # Break active skips visual template scan
+        self.assertTrue(task.check_f_break())
+        task.find_one.assert_not_called()
+
+        # Monthly card detected outside 120s window
+        self.assertTrue(task.should_check_monthly_card())
+
+        # Switch arrival & fallen char detection
+        self.assertTrue(task.log_switch_arrived(task.chars[1], now - 0.1))
+        self.assertTrue(task.log_char_fallen(task.chars[1]))
+
+        # Instant settlement stop (without waiting HUD_GONE_LOOK = 2s!)
+        with self.assertRaises(NotInCombatException):
+            task.stop_after_fight()
+        task.fight_over.assert_not_called()
+
+        # FallenWatch immediately rejects log-dead teammate
+        class _Arena(FallenWatch):
+            def __init__(self, t):
+                self._t = t
+                self.fallen = set()
+            def log_char_fallen(self, ch):
+                return self._t.log_char_fallen(ch)
+            def log_info(self, _msg):
+                pass
+
+        arena = _Arena(task)
+        self.assertFalse(arena.switchable(task.chars[1]))
+        self.assertIn(1, arena.fallen)
+
+    def test_echo_hunt_calabash_confirmation(self):
+        from src.task.echo_hunt import EchoHunt
+
+        class _FakeEchoTask(EchoHunt):
+            def __init__(self, state):
+                self._state = state
+                self._collecting_echo = True
+                self._in_combat = False
+                self.executor = None
+            def log_state(self):
+                return self._state
+            def check_health_bar(self):
+                return False
+            def send_key(self, key):
+                self._state.last_calabash_at = time.time()
+            def wait_until(self, cond, time_out=1.5, settle_time=0):
+                return cond()
+            def _pickup_clear(self):
+                raise AssertionError('Should have confirmed via Calabash log before visual OCR')
+
+        state = self._fresh_state()
+        task = _FakeEchoTask(state)
+        with mock.patch('src.task.echo_hunt.prompt', return_value='absorb'):
+            self.assertTrue(task.pick_echo())
+
+    def test_macrokit_has_no_coco_imports_for_export(self):
+        src = Path('src/coco/macrokit.py').read_text(encoding='utf-8')
+        self.assertNotIn('gamelog_hub', src)
+        self.assertNotIn('from src.coco', src)
+
+
+if __name__ == '__main__':
+    unittest.main()

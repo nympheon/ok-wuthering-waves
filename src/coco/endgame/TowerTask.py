@@ -1127,6 +1127,11 @@ class TowerTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
     def fight_over(self):
         """宏跑着、队伍 HUD 不在 2 秒以上时来问(BaseCombatTask.stop_after_fight、MacroKit): 结算页出来了没有。
         一秒最多读一次。"""
+        log_settle = getattr(self, 'log_settlement_reached', None)
+        if log_settle is not None and log_settle(since=getattr(self, 'combat_start', None)):
+            from src.coco.recorder.timing import note_count
+            note_count(self, 'log_settlement_hits')
+            return True
         now = time.time()
         if now - self._over_checked < 1.0:
             return False

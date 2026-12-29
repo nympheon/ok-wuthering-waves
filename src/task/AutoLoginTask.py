@@ -23,6 +23,11 @@ class AutoLoginTask(BaseWWTask, TriggerTask):
         self.description = "Auto Login After Game Starts"
 
     def run(self):
+        state = self.log_state()
+        if state is not None and state.month_card_open and self.monthly_card_config.get('Check Monthly Card'):
+            if self.handle_monthly_card():
+                self._monthly_card_deadline = 0
+                return True
         if self.logged_in:
             # The world is visible for a moment before the monthly card covers it.
             if time.monotonic() < self._monthly_card_deadline and self.handle_monthly_card():
@@ -30,10 +35,13 @@ class AutoLoginTask(BaseWWTask, TriggerTask):
                 return True
         elif self.scene.in_team(self.in_team_and_world):
             self.logged_in = True
+            if state is not None and state.login_success_at > 0 and time.time() - state.login_success_at < 30:
+                self._saw_login = True
             self._after_login()
         else:
             result = self.wait_login()
-            if self.login_screen_visible:
+            if self.login_screen_visible or (
+                    state is not None and state.login_success_at > 0 and time.time() - state.login_success_at < 30):
                 self._saw_login = True
             if self.logged_in:
                 self._after_login()

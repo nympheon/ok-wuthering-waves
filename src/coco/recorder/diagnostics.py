@@ -28,7 +28,11 @@ COUNTS = {'switch_retries': 'Switch retries', 'switch_slow': 'Full switches over
           'liberation_unconfirmed': 'Liberation response not observed', 'interrupted': 'Interrupted combat actions',
           'polls': 'Combat checks', 'frame_requests': 'Frame requests', 'frames_returned': 'Frames returned',
           'frame_noncontiguous': 'Non-contiguous frames', 'slow_readbacks': 'WGC slow readbacks',
-          'readback_timeouts': 'WGC readback timeouts', 'last_readback_bytes': 'WGC last readback (bytes)'}
+          'readback_timeouts': 'WGC readback timeouts', 'last_readback_bytes': 'WGC last readback (bytes)',
+          'log_settlement_hits': 'Client.log settlement hits', 'log_break_hits': 'Client.log break hits',
+          'log_concerto_hits': 'Client.log concerto-full hits', 'log_liberation_hits': 'Client.log liberation hits',
+          'log_switch_hits': 'Client.log switch hits', 'log_fallen_hits': 'Client.log fallen hits',
+          'log_echo_hits': 'Client.log echo pickup hits'}
 COUNTER_GROUPS = (('reuse', REUSES), ('counts', COUNTS))
 
 
@@ -45,6 +49,11 @@ def timing_environment(timing, tr):
             values.append(tr('{count} threads').format(count=runtime[threads]))
         if values:
             parts.append(' '.join([name, *values]))
+    if runtime.get('gamelog_engine'):
+        ec = runtime.get('gamelog_ecore')
+        sched = f'E-Core {ec}' if ec else 'ANY'
+        us = runtime.get('gamelog_scan_us')
+        parts.append(f"Client.log {runtime['gamelog_engine']} ({sched}" + (f', {us:.1f}µs' if us else '') + ')')
     if capture := runtime.get('capture'):
         parts.append(capture)
     shape = runtime.get('shape')
