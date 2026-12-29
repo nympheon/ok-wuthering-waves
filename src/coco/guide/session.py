@@ -207,5 +207,5 @@ class GuideSession:
         if self.slot and self.slot != self.first:
             return replace(view, current=f'切 {self.first} 号位', slot=self.slot,
                            note='请切回起手角色', upcoming=(view.current, *view.upcoming[:3]), status='待命',
-                           progress=None, future_slots=(self.first, *view.future_slots[:3]))
-        return replace(view, status='等待起手' if self.restart else '待命')
+                           active=False, progress=None, future_slots=(self.first, *view.future_slots[:3]))
+        return replace(view, active=False, status='等待起手' if self.restart else '待命')

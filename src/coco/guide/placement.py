@@ -1,7 +1,9 @@
 """手动跟轴悬浮窗设置。预览使用与游戏相同的相对位置、布局和绘制函数。"""
+from collections import deque
 from dataclasses import replace
+from time import perf_counter
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QSizePolicy, QWidget
 
@@ -13,10 +15,13 @@ from src.coco.gui.MapPanel import Slider
 
 from .engine import Engine
 from .model import parse
+from .motion import GuideMotion
 from .overlay import GuideLayout, paint_guide
 
 _WIDTH, _HEIGHT = 1920, 1080
-_VIEW = Engine(parse('[循环 A]\n1 E(接普攻) A×3 R\n2 Q E')).view()
+_PLAN = parse('[循环 A]\n1 E(接普攻) A1 A2 A3 R\n2 Q E')
+_VIEW = Engine(_PLAN).view()
+_NAMES = {1: '安娜', 2: '莫宁'}
 _ZONES = {
     '小地图': QRectF(32, 28, 294, 296),
     '首领血条': QRectF(630, 10, 660, 90),
@@ -25,6 +30,21 @@ _ZONES = {
     '协奏与生命条': QRectF(697, 931, 535, 110),
     '技能栏': QRectF(1550, 902, 340, 152),
 }
+
+
+def _demo_views():
+    """独立样例。错打 A3 后补 A2，最后快速接 Q、E 并切回一号位。"""
+    engine = Engine(_PLAN)
+    for at, key in ((.55, 'E'), (1.15, 'A1'), (1.8, 'A3'), (2.8, 'A2'), (3.45, 'A3'), (4.15, 'R'),
+                    (4.95, '2'), (5.75, 'Q'), (5.84, 'E'), (5.94, '1')):
+        if key.isdigit():
+            engine.observe(int(key), at)
+        else:
+            slot = engine.view().slot
+            if key in ('E', 'Q', 'R'):
+                engine.press(key, at)
+            engine.feed([{'k': 'skill', 't': at, 'slot': slot, 'n': key, 'how': 'in'}])
+        yield at, engine.view()
 
 
 def _draw_hud(p, unit, conflict):
@@ -85,8 +105,53 @@ class _Preview(QWidget):
         super().__init__()
         self.settings = settings
         self._offset = None
+        self.view = _VIEW
+        self.frame = None
+        self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.PreciseTimer)
+        self.timer.timeout.connect(self._tick)
         self.setMouseTracking(True)
         self.setAccessibleName('拖动提示栏调整位置')
+
+    def toggle_demo(self):
+        if self.timer.isActive():
+            self._stop_demo()
+            return
+        self._events = deque(_demo_views())
+        self._motion = GuideMotion()
+        self._started = perf_counter()
+        self._motion.change(None, self.view, self._started)
+        self.timer.start(16)
+        self.changed.emit()
+        self._tick()
+
+    def _tick(self):
+        now = perf_counter()
+        elapsed = now - self._started
+        if elapsed >= 7:
+            self._stop_demo()
+            return
+        # 同一计时周期内有多次切换时，保留样例原本的时间间隔。
+        previous = self.view
+        while self._events and self._events[0][0] <= elapsed:
+            at, view = self._events.popleft()
+            self._motion.change(self.view, view, self._started + at)
+            self.view = view
+        if previous != self.view:
+            self.changed.emit()
+        self.frame = self._motion.frame(now)
+        self.update(self.queue_rect().adjusted(-4, -4, 4, 4).toAlignedRect())
+
+    def _stop_demo(self):
+        self.timer.stop()
+        self.view, self.frame = _VIEW, None
+        self.changed.emit()
+        self.update()
+
+    def hideEvent(self, event):
+        if self.timer.isActive():
+            self._stop_demo()
+        super().hideEvent(event)
 
     def _unit(self):
         return min(self.width() / _WIDTH, self.height() / _HEIGHT)
@@ -138,7 +203,8 @@ class _Preview(QWidget):
             conflict = self.conflict()
             _draw_hud(p, u, conflict)
             queue = QRectF(*self.settings.bounds(_WIDTH, _HEIGHT))
-            paint_guide(p, queue, self.settings, _VIEW, '安娜', 'F8', 78)
+            paint_guide(p, queue, self.settings, self.view, _NAMES[self.view.slot], 'F8', 78,
+                        names=_NAMES, frame=self.frame)
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor('#FFC784' if conflict else '#77E8CD'), 1.5 / u))
             p.drawRoundedRect(queue, 12, 12)
@@ -151,6 +217,13 @@ class _PlacementDialog(Dialog):
         super().__init__(parent, '调整悬浮窗', ok_text='确定', cancel_text='取消', width=728)
         self.store = store
         self.preview = _Preview(store.layout)
+        self.demo = Button('演示动效', icon='play', variant='tonal', size='small')
+        self.demo.clicked.connect(self.preview.toggle_demo)
+        header = QHBoxLayout()
+        self.panel.layout().removeWidget(self.title_label)
+        header.addWidget(self.title_label, 1)
+        header.addWidget(self.demo)
+        self.panel.layout().insertLayout(0, header)
         self.body.addWidget(self.preview)
         hints = QHBoxLayout()
         self.hint = Label('', 'secondary', word_wrap=True)
@@ -209,10 +282,24 @@ class _PlacementDialog(Dialog):
             super()._fit()
 
     def _hint(self):
+        playing = self.preview.timer.isActive()
+        label = '停止演示' if playing else '演示动效'
+        if self.demo.accessibleName() != label:
+            self.demo.setText(label)
+            self.demo.setAccessibleName(label)
+            self.demo.setToolTip('停止演示，恢复静态预览' if playing else '用示例演示普攻、错段和快速切人，不影响当前跟轴')
+            self.demo.set_icon('stop' if playing else 'play')
         zone = self.preview.conflict()
         _, _, width, height = self.preview.settings.bounds(3840, 2160)
         self.dimensions.setText(f'4K · {width} × {height} px')
-        self.hint.setText(f'提示栏可能遮挡{zone}，拖动可调整位置。' if zone else '拖动上方的提示栏调整位置。')
+        if zone:
+            self.hint.setText(f'提示栏可能遮挡{zone}，拖动可调整位置。')
+        elif playing:
+            view = self.preview.view
+            detail = '快速合轴完成' if view.lap > 1 else view.warning or view.status
+            self.hint.setText(f'演示 · {detail}')
+        else:
+            self.hint.setText('拖动上方的提示栏调整位置。')
 
     def _restore(self):
         default = GuideLayout()

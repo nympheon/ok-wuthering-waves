@@ -1,7 +1,7 @@
 """Fixed-order manual guide. All timestamps are event wall times, never drain times."""
 import re
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import groupby
 
 from .model import Plan
@@ -20,6 +20,10 @@ class View:
     stopped: bool
     progress: tuple[int, int] | None = None
     future_slots: tuple[int, ...] = ()
+    step_id: int = 0
+    feedback_id: int = 0
+    feedback: str = ''
+    active: bool = True
 
 
 @dataclass(frozen=True)
@@ -69,6 +73,9 @@ def _attack(token):
 
 _NORMAL = re.compile(r'(?:普攻|普通攻击|平A|^A(?=\d|$))(?:[\s_·-]*第?([0-9]+|[一二三四五六七八九]))?', re.I)
 _IGNORE = re.compile('被动|协同|变奏|延奏|触发|判断|闪避|反击|破弱|QTE', re.I)
+_SKILLS = ('E', 'Q', 'R')
+_MATCH_SECONDS = 1.0
+_TAP_SECONDS = .3
 
 
 def _action(name):
@@ -103,11 +110,25 @@ class _Play:
     held_since: float | None = None
 
 
+@dataclass
+class _SkillBurst:
+    """Only the most recent tap skill can absorb more presses on this visit."""
+    play: _Play
+    inputs: deque[tuple[str, float, bool]] = field(default_factory=lambda: deque(maxlen=64))
+    begin: tuple | None = None  # actor, skill id, actual BeginSkill time
+    ended: float | None = None
+
+    def discard(self, through):
+        while self.inputs and self.inputs[0][1] <= through:
+            self.inputs.popleft()
+
+
 class Engine:
     def __init__(self, plan: Plan):
         self._steps, self._loop = _compile(plan)
         self._current = _Play(0, self._steps[0], 0)
         self._past = deque(maxlen=48)
+        self._burst = None
         self._requests = {}
         self._seen = deque(maxlen=128)
         self._actors = {}
@@ -116,6 +137,13 @@ class Engine:
         self._warning = ''
         self._status = '进行中'
         self._stopped = False
+        self._feedback_id = 0
+        self._feedback = ''
+
+    def _signal(self, result):
+        # Keep the last result stable across redraws, including consecutive hits.
+        self._feedback_id += 1
+        self._feedback = result
 
     def _step(self, index):
         if index >= self._loop:
@@ -131,13 +159,17 @@ class Engine:
         slots = tuple(int(s.key) if s.key.isdigit() else s.slot for s in future)
         progress = (play.count, len(step.attacks)) if step.attacks else None
         return View(step.section, lap, step.slot, step.text, step.note, upcoming,
-                    self._warning, self._status, self._stopped, progress, slots)
+                    self._warning, self._status, self._stopped, progress, slots,
+                    play.index, self._feedback_id, self._feedback)
 
     def _advance(self, at, state):
         play = self._current
         play.at, play.state = at, state
         self._past.append(play)
         self._current = _Play(play.index + 1, self._step(play.index + 1), at)
+        self._burst = None
+        if state != 'skipped' and play.step.key in _SKILLS and (play.held_since is None or self._current.step.attacks):
+            self._burst = _SkillBurst(play)
 
     def _target(self, key):
         """Only an adjacent action or the next prescribed switch can bridge a gap."""
@@ -163,10 +195,13 @@ class Engine:
         if self._current.step.text.startswith('长'):
             # The release cue belongs to the current tile even if the cast starts now.
             if self._current.held_since is None:
+                self._burst = None
                 self._current.held_since = at
                 self._current.state = 'pending'
                 self._status = f'{self._current.step.text} 进行中'
             return
+        if not pending:
+            self._signal('success')
         self._finish(at, pending)
 
     def _finish(self, at, pending):
@@ -174,14 +209,51 @@ class Engine:
         self._status = f'{text} 待确认' if pending else f'已确认 {text}'
         self._advance(at, 'pending' if pending else 'done')
 
+    def _retry(self, key, at):
+        burst = self._burst
+        if not burst or burst.play.step.key != key:
+            return False
+        prev, step = burst.play, self._current.step
+        if step.key == key:
+            # A confirmed cast may still be playing. A sustained stream of
+            # presses stays one attempt even if confirmation arrives mid-stream.
+            gap = at - max(prev.at, prev.retry)
+            fresh = self._hud and self._hud[0] == step.slot and 0 <= at - self._hud[2] <= .15
+            cooling = fresh and key in self._hud[1]
+            active = (prev.state == 'pending' or (burst.begin and burst.ended is None)) and at - prev.at < _MATCH_SECONDS
+            # An end delivered late may already have another press after it.
+            # Keep that candidate until confirmed, even when a third tap arrives.
+            ready = burst.ended is not None and (prev.retry < burst.ended or (fresh and self._hud[2] > prev.retry))
+            if not cooling and (ready or (gap >= _TAP_SECONDS and not active)):
+                return False
+            burst.inputs.append((key, at, True))
+        # E -> A1 A2 -> E must not bridge the group on E spam alone.
+        # Starting the attack or leaving this step clears the burst.
+        prev.retry = at
+        return True
+
     def press(self, key: str, at: float, down: bool = True):
         play = self._current
         if self._stopped or at < play.since:
+            return
+        # E E Q: Q can arrive before either E reaches disk. Keep it with the
+        # ambiguous second tap. A prescribed switch always wins immediately.
+        if (self._burst and self._burst.inputs and not key.isdigit()
+                and (not down or key != self._burst.play.step.key)):
+            # E -> 长E: a genuine hold can be established on release even
+            # when both cast logs are missing. Rapid taps keep the hold cue.
+            if (not down and key == play.step.key and play.step.text.startswith('长')
+                    and at - self._burst.play.retry >= _TAP_SECONDS):
+                self._accept(key, self._burst.play.retry, True)
+                self._finish(at, True)
+                return
+            self._burst.inputs.append((key, at, down))
             return
         if key == 'A':
             if play.step.attacks:
                 label = '重击' if play.step.attacks[play.count] == '重击' else '普攻'
                 if down:
+                    self._burst = None
                     play.state = 'attacking'
                     self._status = f'{label}进行中'
                 elif play.state == 'attacking':
@@ -194,12 +266,8 @@ class Engine:
             return
         if key.isdigit() and int(key) == self._current.step.slot:
             return
-        if key in ('E', 'Q', 'R') and self._past and not play.step.text.startswith('长'):
-            prev = self._past[-1]
-            if (prev.step.key == key and prev.state == 'pending' and prev.held_since is None
-                    and at - max(prev.at, prev.retry) < 0.3):
-                prev.retry = at
-                return
+        if self._retry(key, at):
+            return
         self._accept(key, at, key in ('E', 'Q', 'R', '1', '2', '3'))
 
     def _pending(self, key, slot, at):
@@ -208,7 +276,7 @@ class Engine:
                 and held.step.slot == slot and at >= held.held_since - 0.002):
             return held
         for play in reversed(self._past):
-            if at - max(play.at, play.retry) > 1.0:
+            if at - max(play.at, play.retry) > _MATCH_SECONDS:
                 break
             began = play.at if play.held_since is None else play.held_since
             if (play.state == 'pending' and play.step.key == key and at >= began - 0.002
@@ -221,13 +289,18 @@ class Engine:
             play.state = 'done'
             if latest and not self._current.state:
                 self._status = f'已确认 {play.step.text}'
+            if play is self._current or (latest and not self._current.state and not self._warning):
+                self._signal('success')
             return
+        self._signal('error')
         self._warning = f'{play.step.text} 未成功'
         play.state = 'failed'
         play.held_since = None
         if latest and (self._current.held_since is None or play.step.key.isdigit()):
             self._current = self._past.pop()
         if play is self._current:
+            self._burst = None
+            play.retry = 0.
             self._status = '请重试'
 
     def _hit(self, token, slot, at):
@@ -238,17 +311,21 @@ class Engine:
                          if p.step.slot == slot and p.since <= at <= p.at and p.step.attacks), None)
         if not play or slot != play.step.slot or play.count >= len(play.step.attacks):
             return
+        if play is self._current:
+            self._burst = None
         expected = play.step.attacks[play.count]
         if token != expected and not (expected == 'A' and token.startswith('A')):
             if play is self._current:
                 if token == 'A' or expected == '重击':
                     self._status = f'{expected} 待确认'
                 else:
+                    self._signal('error')
                     self._warning = f'目标 {expected}，实际 {token}'
             return
         play.count += 1
         done = play.count == len(play.step.attacks)
         if play is self._current:
+            self._signal('success')
             self._warning = ''
             play.state = ''
             self._status = f'已确认 {token}'
@@ -259,10 +336,54 @@ class Engine:
         elif done:
             play.state = 'done'
 
+    def _track_cast(self, event, token, slot, at):
+        """Split a rapid double tap only with two casts and two physical presses."""
+        burst = self._burst
+        if not burst or burst.play.step.key != token or burst.play.step.slot != slot or at < burst.play.at - .002:
+            return
+        if event['k'] == 'rej':
+            burst.discard(at + .002)
+            return
+        if burst.play.state != 'done':
+            return
+        # A matched request/end pair can stand in for a missing BeginSkill.
+        # An overlapping request can inherit the first cast's end, however.
+        ended = event['t'] if event['k'] == 'skill_end' else None
+        if ended is not None and burst.begin and (burst.ended is None or at < burst.ended):
+            return
+        begin = (event.get('w'), event.get('id'), at if ended is not None else event['t'])
+        if burst.begin is None:
+            burst.begin = begin
+            burst.ended = ended
+            burst.discard(at + .002)
+            return
+        if (self._current.step.key != token or burst.begin[0] != begin[0]
+                or begin[2] <= burst.begin[2]):
+            return
+        press = next((t for k, t, down in reversed(burst.inputs)
+                      if k == token and down and t <= at + .002), None)
+        if press is None or at - press > _MATCH_SECONDS:
+            return
+        if self._current.step.text.startswith('长'):
+            self._accept(token, press, True)
+            self._resolve(self._current, True)
+        else:
+            self._accept(token, press, False)
+            self._burst.begin = begin
+            self._burst.ended = ended
+        # Only replay into this engine, in original time order, never into the game.
+        for key, t, down in burst.inputs:
+            if t > press:
+                self.press(key, t, down)
+
     def _skill(self, event, slot):
         kind = event['k']
         at = event.get('t0', event['t'])
         ref = (event.get('w'), event.get('id'), at)
+        if (kind == 'skill_end' and self._burst and self._burst.begin == ref
+                and slot in (None, self._burst.play.step.slot)):
+            self._burst.ended = event['t']
+            return
         if ref in self._seen:
             return
         requested = self._requests.pop(ref, None)
@@ -296,7 +417,14 @@ class Engine:
             return
         play = self._pending(token, slot, at)
         if play and (kind != 'rej' or at >= play.retry - 0.002):
-            self._resolve(play, kind != 'rej')
+            # A rejected retry does not cancel an earlier open request. Its
+            # matching BeginSkill or skill_end can arrive in another batch.
+            earlier = kind == 'rej' and 't0' not in event and play.retry and any(
+                (w, skill) == ref[:2] and play.at <= t < play.retry and action == token and owner == slot
+                for (w, skill, t), (action, owner) in self._requests.items())
+            if not earlier:
+                self._resolve(play, kind != 'rej')
+        self._track_cast(event, token, slot, at)
 
     def _field(self, slot, at, visual=False):
         play = self._pending(str(slot), slot, at)
@@ -325,9 +453,11 @@ class Engine:
             self._accept(str(slot), at, False)
             self._conflict = None
         elif not self._conflict or self._conflict[0] != slot:
+            self._signal('error')
             self._conflict = slot, at
             self._warning = f'当前 {slot} 号位，请回到 {self._current.step.slot} 号位'
         elif at - self._conflict[1] > 1.5:
+            self._signal('error')
             self._stopped = True
             self._status = '跟轴中止'
             self._warning = '无法定位当前上场段，请重新开始'
@@ -336,6 +466,10 @@ class Engine:
         if self._stopped:
             return
         if gap:
+            if self._burst and self._current.step.attacks:
+                self._burst = _SkillBurst(self._burst.play)
+            else:
+                self._burst = None
             self._requests.clear()
             self._actors.clear()
             if self._conflict:
