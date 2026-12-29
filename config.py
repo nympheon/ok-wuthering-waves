@@ -221,6 +221,7 @@ config = {
     'custom_tabs': [
         ["src.coco.gui.HomeTab", "HomeTab"],
         ["src.gui.CharacterCodeTab", "CharacterCodeTab"],
+        ["src.coco.gui.GuideTab", "GuideTab"],
         ["src.coco.gui.EndgameTab", "EndgameTab"],
         ["src.coco.gui.CombatAnalysisTab", "CombatAnalysisTab"],
         ["src.coco.gui.GachaTab", "GachaTab"],
