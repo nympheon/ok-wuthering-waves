@@ -304,6 +304,63 @@ class FusionIntegrationTest(unittest.TestCase):
         with mock.patch('src.task.echo_hunt.prompt', return_value='absorb'):
             self.assertTrue(task.pick_echo())
 
+    def test_delayed_flush_stale_flags_never_false_trigger(self):
+        from src.task.BaseCombatTask import BaseCombatTask
+
+        task = BaseCombatTask.__new__(BaseCombatTask)
+        task._executor = SimpleNamespace(interaction=None)
+        now = time.time()
+        # Simulate UE4 delaying flush of previous ult end / break end / old settlement by 200ms
+        state = self._fresh_state(
+            in_liberation=True,
+            liberation_started_at=now - 3.0,
+            break_active=True,
+            break_at=now - 1.0,
+            settlement_active=True,
+            settlement_at=now - 2.0,
+            concerto_full_eid=101,
+            concerto_full_bp='Aimisi',
+            concerto_full_at=now - 2.0,
+        )
+        task._gamelog_hub = _StubHub(state)
+        # Fresh R press at `now` must NOT treat 3s-old liberation as newly fired
+        self.assertFalse(task.log_liberation_active(since=now))
+        # Fresh check_f_break after f_break finished at `now - 0.5` must NOT re-trigger old break
+        self.assertIsNone(task.log_break_active(since=now - 0.5))
+        # New fight started at `now - 1.0` must NOT inherit old settlement at `now - 2.0`
+        self.assertFalse(task.log_settlement_reached(since=now - 1.0))
+        # Character who switched in at `now - 0.5` must NOT inherit concerto full from 2s ago
+        char = SimpleNamespace(name='Aemeath', last_switch_in_time=now - 0.5)
+        self.assertFalse(task.log_concerto_full(char))
+
+    def test_liberation_settlement_keeps_in_liberation_true_for_stop_after_fight(self):
+        from src.char.BaseChar import BaseChar
+        from src.task.BaseCombatTask import BaseCombatTask, NotInCombatException
+
+        task = BaseCombatTask.__new__(BaseCombatTask)
+        task._executor = SimpleNamespace(interaction=None)
+        task._in_combat = True
+        task._abyss_combat_active = True
+        task.skip_combat_check = False  # Non-macro char!
+        task._in_liberation = True
+        task._result_seen = False
+        task.use_liberation = True
+        task.combat_start = time.time() - 5.0
+        task.team_hud = (time.time(), 0.0, 0.0)
+        task._over_looked = 0.0
+        task.fight_over = mock.Mock(return_value=False)
+        task.reset_to_false = mock.Mock()
+        task.in_team = mock.Mock(return_value=(False, -1, 0))
+        task.next_frame = mock.Mock()
+        task.send_key = mock.Mock()
+        state = self._fresh_state(settlement_active=True, settlement_at=time.time())
+        task._gamelog_hub = _StubHub(state)
+
+        char = BaseChar(task, 0)
+        with self.assertRaises(NotInCombatException):
+            char.click_liberation()
+        task.reset_to_false.assert_called_once()
+
     def test_macrokit_has_no_coco_imports_for_export(self):
         src = Path('src/coco/macrokit.py').read_text(encoding='utf-8')
         self.assertNotIn('gamelog_hub', src)

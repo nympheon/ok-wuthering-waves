@@ -653,7 +653,7 @@ class BaseChar:
                     if not clicked:
                         clicked = True
                     last_click = now
-                if clicked and log_lib_fn is not None and log_lib_fn() is True:
+                if clicked and log_lib_fn is not None and log_lib_fn(since=start) is True:
                     self.task.in_liberation = True
                     note_count(self.task, 'log_liberation_hits')
                     self.logger.debug('Client.log 检测到开启大招时停，确认共鸣解放施放成功')
@@ -664,7 +664,7 @@ class BaseChar:
                 self.task.next_frame()
             if clicked and not self.task.in_liberation:
                 if self.task.wait_until(
-                        lambda: (not self.task.in_team()[0]) or (log_lib_fn is not None and log_lib_fn() is True),
+                        lambda: (not self.task.in_team()[0]) or (log_lib_fn is not None and log_lib_fn(since=start) is True),
                         time_out=0.4,
                         post_action=self.click_with_interval if send_click else None):
                     self.task.in_liberation = True
@@ -698,10 +698,10 @@ class BaseChar:
                     and now - last_f_click >= 0.1):
                 self.task.send_key('f')
                 last_f_click = now
-            if log_settle_fn is not None and log_settle_fn(since=start - 1.0):
+            if log_settle_fn is not None and log_settle_fn(since=getattr(self.task, 'combat_start', start)):
                 note_count(self.task, 'log_settlement_hits')
-                self.task.in_liberation = False
                 self.task.stop_after_fight()
+                self.task.in_liberation = False
                 break
             if now - start > 7:
                 self.task.in_liberation = False

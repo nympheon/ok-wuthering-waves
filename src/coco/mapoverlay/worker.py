@@ -155,7 +155,7 @@ class Worker(threading.Thread):
                 if hub is not None and hub.running:
                     snap = hub.snapshot()
                     if snap.is_fresh():
-                        if snap.loading or snap.black_screen:
+                        if snap.loading:
                             return .25
                         if snap.area_id is not None and snap.area_id != self._log_area_id:
                             self._log_area_id = snap.area_id

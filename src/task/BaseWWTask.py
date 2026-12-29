@@ -634,8 +634,8 @@ class BaseWWTask(BaseTask):
     def wait_in_team_and_world(self, time_out=10, raise_if_not_found=True, esc=False):
         def _ready():
             state = self.log_state()
-            if state is not None and (state.loading or state.black_screen):
-                self.sleep(0.2)
+            if state is not None and state.loading:
+                self.sleep(0.15)
                 return False
             return self.in_team_and_world()
 

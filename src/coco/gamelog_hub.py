@@ -680,8 +680,8 @@ class GameLogHub:
         self._running = False
         self._thread = None
 
-    def subscribe(self, *, include_lines=False):
-        sub = LogSubscription(self, include_lines=include_lines)
+    def subscribe(self, *, include_lines=False, maxlen=4096):
+        sub = LogSubscription(self, include_lines=include_lines, maxlen=maxlen)
         with self._lock:
             self._subscribers.add(sub)
         return sub

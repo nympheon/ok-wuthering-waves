@@ -110,25 +110,40 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
         state = self.log_state()
         if state is None or not state.settlement_active:
             return False
-        if since is not None and state.settlement_at < since - 0.5:
+        if since is not None and state.settlement_at < since + 0.1:
             return False
         return True
 
-    def log_liberation_active(self):
+    def log_liberation_active(self, *, since=None):
         state = self.log_state()
-        return state.in_liberation if state is not None else None
+        if state is None:
+            return None
+        if not state.in_liberation:
+            return False
+        if since is not None and state.liberation_started_at < since - 0.1:
+            return False
+        return True
 
     def log_concerto_full(self, char=None):
         state = self.log_state()
         if state is None:
             return False
-        return state.char_concerto_full(char)
+        if not state.char_concerto_full(char):
+            return False
+        switched_in = getattr(char, 'last_switch_in_time', -1) if char is not None else -1
+        if switched_in > 0 and state.concerto_full_at < switched_in - 0.1:
+            return False
+        return True
 
-    def log_break_active(self):
+    def log_break_active(self, *, since=None):
         state = self.log_state()
         if state is None:
             return None
-        return True if state.break_active else None
+        if not state.break_active:
+            return None
+        if since is not None and state.break_at < since:
+            return None
+        return True
 
     def log_switch_arrived(self, target_char, since):
         state = self.log_state()

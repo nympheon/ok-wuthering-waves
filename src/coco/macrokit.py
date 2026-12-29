@@ -739,7 +739,7 @@ class MacroKit:
             # 只跟【按键什么时候落下】有关
             if n % self.LIB_READ_EVERY == 0:
                 log_lib = getattr(self.task, 'log_liberation_active', None)
-                if log_lib is not None and log_lib() is True:
+                if log_lib is not None and log_lib(since=self.lib_press_at) is True:
                     char.record_liberation_use()
                     self.macro_mark(f'{tag}_fired(x{n}|log)')
                     return True
@@ -1226,7 +1226,7 @@ class MacroKit:
             char.send_liberation_key()
             n += 1
             log_lib = getattr(self.task, 'log_liberation_active', None)
-            if log_lib is not None and log_lib() is True:
+            if log_lib is not None and log_lib(since=self.lib_press_at) is True:
                 fired = True
                 break
             self.task.next_frame()

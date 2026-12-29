@@ -415,7 +415,7 @@ class Recorder:
                     if is_live_fusion_enabled() and not getattr(task, 'is_browser', lambda: False)():
                         hub = get_gamelog_hub(auto_start=True)
                         if hub is not None and hub.running:
-                            run.live_log_sub = hub.subscribe(include_lines=True)
+                            run.live_log_sub = hub.subscribe(include_lines=True, maxlen=65536)
                 except Exception:
                     run.live_log_sub = None
             if run.settings['logs']:

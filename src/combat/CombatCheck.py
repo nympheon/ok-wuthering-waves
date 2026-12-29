@@ -61,6 +61,7 @@ class CombatCheck(BaseWWTask):
         }
         self.esc_count = 0
         self.can_break = False
+        self._last_f_break_done_at = 0.0
 
     @property
     def in_liberation(self):
@@ -97,6 +98,7 @@ class CombatCheck(BaseWWTask):
         self.last_in_realm_not_combat = 0
         self.has_lavitator = False
         self.can_break = False
+        self._last_f_break_done_at = 0.0
         self.scene.set_not_in_combat()
         return False
 
@@ -112,7 +114,7 @@ class CombatCheck(BaseWWTask):
             return True
         log_brk = getattr(self, 'log_break_active', None)
         if log_brk is not None:
-            brk_state = log_brk()
+            brk_state = log_brk(since=getattr(self, '_last_f_break_done_at', 0.0))
             if brk_state is True:
                 self.logger.debug('Client.log 检测到激活破弱按钮')
                 note_count(self, 'log_break_hits')
@@ -135,6 +137,7 @@ class CombatCheck(BaseWWTask):
                 self.send_key('f', after_sleep=0.1)
                 self.click(after_sleep=0.1)
                 self.can_break = False
+            self._last_f_break_done_at = time.time()
             return True
 
     def check_count_down(self):
@@ -209,7 +212,7 @@ class CombatCheck(BaseWWTask):
                 return end_status
             if (log_state is not None and not has_health and log_state.in_fight is False
                     and not getattr(self, '_abyss_combat_active', False)
-                    and log_state.in_fight_at >= getattr(self, 'combat_start', 0)):
+                    and log_state.in_fight_at >= getattr(self, 'combat_start', 0) + 0.5):
                 logger.info('Client.log 确认脱战（NotifyInFight: False）且无可见血条，跳过重锁')
                 return self.reset_to_false(reason='log NotifyInFight false')
             budget = 30 if has_health else self.target_enemy_time_out
