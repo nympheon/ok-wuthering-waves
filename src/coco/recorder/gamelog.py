@@ -719,6 +719,10 @@ class LiveLog:
         return self._mode
 
     @property
+    def clock_shift(self):
+        return self._parser.shift
+
+    @property
     def actors(self):
         return self._parser.actors
 

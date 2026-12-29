@@ -7,6 +7,7 @@ to KeyBar, AxisRecorder, combat tasks, endgame tasks, and MapOverlay.
 
 Never reads game process memory and never persists raw log lines or secrets.
 """
+import atexit
 import collections
 import ctypes
 from ctypes import wintypes
@@ -38,14 +39,20 @@ REVIVE_VIEW_RE = re.compile(r'Revive|Dead|Resurrect', re.IGNORECASE)
 INTERACT_VIEW = 'InteractionHintView'
 LOADING_VIEW = 'LoadingView'
 
-# Known blueprint-name aliases between game Client.log BP_<Name> and EchoDesk char class names.
+# Known blueprint-name aliases between game Client.log BP_<Name> (after stripping
+# R<n>T<n> prefixes and Md<n> suffixes) and EchoDesk CharFactory class names.
+_BP_PREFIX_RE = re.compile(r'^r\d+t\d+')
+_BP_SUFFIX_RE = re.compile(r'md\d+$')
 BP_ALIASES = {
     'aimisi': 'aemeath',
-    'daniya': 'dania',
-    'feixue': 'feixue',
+    'mecha': 'aemeath',
+    'daniya': 'denia',
+    'dania': 'denia',
+    'feixue': 'hiyuki',
     'katixiya': 'cartethyia',
     'xinyuehu': 'hsin',
     'suoming': 'suoming',
+    'suisui': 'suisui',
     'lili': 'lily',
     'shouanren': 'shorekeeper',
     'jinxi': 'jinhsi',
@@ -53,12 +60,37 @@ BP_ALIASES = {
     'weilinai': 'verina',
     'kelaite': 'carlotta',
     'zhezhi': 'zhezhi',
-    'linnai': 'lynae',
-    'douling': 'buling',
-    'luhesi': 'luuk',
+    'lynae': 'linnai',
+    'buling': 'douling',
+    'luuk': 'luhesi',
+    'luukherssen': 'luhesi',
+    'sigrika': 'xigelika',
     'xiangliyao': 'xiangliyao',
     'yangyangsp': 'yangyangsp',
+    'nvzhu': 'rover',
+    'nanzhu': 'rover',
+    'qianshao': 'chisa',
+    'fuluoluo': 'phrolova',
+    'furuoluo': 'phrolova',
+    'kanteleila': 'cantarella',
+    'jiabeilina': 'galbrena',
+    'moning': 'mornye',
+    'younuo': 'iuno',
+    'aogusita': 'augusta',
+    'luosela': 'lucilla',
+    'anke': 'encore',
+    'kakaluo': 'calcharo',
+    'chun': 'camellya',
+    'bulante': 'brant',
+    'feibi': 'phoebe',
+    'zanni': 'zani',
+    'xiakong': 'ciaccona',
+    'luokeke': 'roccia',
+    'dengdeng': 'lumi',
+    'qiushui': 'aalto',
 }
+_DYNAMIC_BP_ALIASES = {}
+_BP_ALIAS_LOCK = threading.Lock()
 
 
 def add_gamelog_settings(basic):
@@ -83,12 +115,37 @@ def is_live_fusion_enabled():
     return True
 
 
+def _raw_bp_key(name):
+    key = re.sub(r'[^a-z0-9]', '', str(name).casefold())
+    key = _BP_PREFIX_RE.sub('', key)
+    key = _BP_SUFFIX_RE.sub('', key)
+    return key
+
+
 def normalize_bp(name):
     """Normalize a character blueprint or class name for cross-matching."""
     if not name:
         return ''
-    key = re.sub(r'[^a-z0-9]', '', str(name).casefold())
-    return BP_ALIASES.get(key, key)
+    key = _raw_bp_key(name)
+    if key in BP_ALIASES:
+        return BP_ALIASES[key]
+    return _DYNAMIC_BP_ALIASES.get(key, key)
+
+
+def learn_bp_alias(bp_name, char_or_name):
+    """Dynamically bind an unseen game blueprint name to a visually confirmed EchoDesk char."""
+    if not bp_name or char_or_name is None:
+        return False
+    raw_key = _raw_bp_key(bp_name)
+    target = getattr(char_or_name, 'name', None) or str(char_or_name)
+    target_key = normalize_bp(target)
+    if not raw_key or not target_key or raw_key == target_key or raw_key in BP_ALIASES:
+        return False
+    with _BP_ALIAS_LOCK:
+        if _DYNAMIC_BP_ALIASES.get(raw_key) == target_key:
+            return False
+        _DYNAMIC_BP_ALIASES[raw_key] = target_key
+    return True
 
 
 class _DirWatcher:
@@ -554,13 +611,20 @@ class LiveCombatState:
         if char_or_name is None or not self.dead_player_bps:
             return False
         target = getattr(char_or_name, 'name', None) or str(char_or_name)
-        return normalize_bp(target) in self.dead_player_bps
+        target_norm = normalize_bp(target)
+        return any(normalize_bp(bp) == target_norm for bp in self.dead_player_bps)
 
     def char_is_airborne(self, char_or_name):
         if char_or_name is None:
             return None
         target = getattr(char_or_name, 'name', None) or str(char_or_name)
-        eid = self.bp_to_eid.get(normalize_bp(target))
+        target_norm = normalize_bp(target)
+        eid = self.bp_to_eid.get(target_norm)
+        if eid is None:
+            for raw_eid, raw_bp in self.eid_to_bp.items():
+                if normalize_bp(raw_bp) == target_norm:
+                    eid = raw_eid
+                    break
         if eid is None:
             return None
         return self.player_airborne.get(eid)
@@ -636,7 +700,8 @@ class GameLogHub:
         self._watcher = None
         self._thread = None
         self._running = False
-        self._active_mode = False
+        self._active_until = 0.0
+        self._clock_shift = 0
         self._log_format = None
         self._ecore_pinned = False
         self._ecore_count = 0
@@ -653,9 +718,17 @@ class GameLogHub:
     def folder(self):
         return self._folder
 
-    def set_combat_active(self, active):
-        """Switch between 25ms active combat poll and 150ms idle poll."""
-        self._active_mode = bool(active)
+    @property
+    def clock_shift(self):
+        return self._clock_shift
+
+    def set_combat_active(self, active, *, ttl=5.0):
+        """Switch between 25ms active combat poll (auto-decays after ttl) and 150ms idle poll."""
+        self._active_until = (time.monotonic() + ttl) if active else 0.0
+
+    def _is_active_poll(self, now_mono=None):
+        now = time.monotonic() if now_mono is None else now_mono
+        return now < self._active_until or bool(self._subscribers)
 
     def start(self, folder=None):
         with self._lock:
@@ -752,6 +825,7 @@ class GameLogHub:
                         continue
                     self._folder = folder
                     self._log_format = live.mode
+                    self._clock_shift = live.clock_shift
                     watcher = _DirWatcher(folder)
                     self._watcher = watcher
                     if not self._logged_ready:
@@ -792,7 +866,7 @@ class GameLogHub:
                     for sub in subs:
                         sub.push(events, at_wall, lines)
 
-                wait_sec = ACTIVE_POLL_SEC if (self._active_mode or self._subscribers) else IDLE_POLL_SEC
+                wait_sec = ACTIVE_POLL_SEC if self._is_active_poll() else IDLE_POLL_SEC
                 if watcher is not None and watcher.usable:
                     if watcher.wait(wait_sec):
                         break
@@ -853,3 +927,6 @@ def shutdown_gamelog_hub():
         _HUB_SINGLETON = None
     if hub is not None:
         hub.stop()
+
+
+atexit.register(shutdown_gamelog_hub)

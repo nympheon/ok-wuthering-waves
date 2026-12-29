@@ -455,12 +455,13 @@ class Recorder:
                 run.live_log_sub = None
             return
         if sub is not None:
+            shift = getattr(getattr(sub, '_hub', None), 'clock_shift', 0)
             try:
                 raw_lines = sub.drain_lines()
             finally:
                 sub.close()
                 run.live_log_sub = None
-            if self._write_live_game_events(path, run, raw_lines):
+            if self._write_live_game_events(path, run, raw_lines, shift=shift):
                 return
         try:
             gamelog.capture(path, run.wall_start, run.wall_start + run.ending['t'], busy=lambda: self.run is not None)
@@ -468,11 +469,11 @@ class Recorder:
             logger.info('Game events unavailable for %s: %s', run.path.name, error)
 
     @staticmethod
-    def _write_live_game_events(run_path, run, raw_lines):
+    def _write_live_game_events(run_path, run, raw_lines, *, shift=0):
         if not raw_lines:
             return False
-        start_s = gamelog.epoch_stamp(run.wall_start - gamelog.MARGIN_BEFORE)
-        end_s = gamelog.epoch_stamp(run.wall_start + run.ending['t'] + gamelog.MARGIN_AFTER)
+        start_s = gamelog.epoch_stamp(run.wall_start - gamelog.MARGIN_BEFORE + shift)
+        end_s = gamelog.epoch_stamp(run.wall_start + run.ending['t'] + gamelog.MARGIN_AFTER + shift)
         lines = []
         for stamp, text in raw_lines:
             if start_s <= stamp <= end_s and _LIVE_REPLAY_WANTED.search(text.encode('utf-8')):
@@ -486,7 +487,9 @@ class Recorder:
             'from': -gamelog.MARGIN_BEFORE,
             'to': round(run.ending['t'] + gamelog.MARGIN_AFTER, 3),
         }
-        data.update(gamelog.parse_lines(lines, run.wall_start, 0))
+        if shift:
+            data['shift'] = shift
+        data.update(gamelog.parse_lines(lines, run.wall_start, shift))
         out_path = gamelog.game_log_path(str(run_path))
         part = out_path + '.part'
         with open(part, 'w', encoding='utf-8', newline='\n') as f:

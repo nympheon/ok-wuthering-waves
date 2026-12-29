@@ -481,6 +481,14 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
         self._abyss_combat_active = False
         self._abyss_timer_checked_at = 0
         self._abyss_timer_value = None
+        hub = getattr(self, '_gamelog_hub', None)
+        if hub is not None:
+            hub.set_combat_active(False)
+        else:
+            import sys
+            hub_mod = sys.modules.get('src.coco.gamelog_hub')
+            if hub_mod is not None and hub_mod._HUB_SINGLETON is not None:
+                hub_mod._HUB_SINGLETON.set_combat_active(False)
         return super().do_reset_to_false()
 
     def do_check_in_combat(self, target):
@@ -918,6 +926,10 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
                 switch_to.is_current_char = True
                 switch_to.last_switch_in_time = time.time()
                 self._confirm_switch(switch_to.index)
+                state = self.log_state()
+                if state is not None and state.active_bp and state.last_possess_at >= start - 0.05:
+                    from src.coco.gamelog_hub import learn_bp_alias
+                    learn_bp_alias(state.active_bp, switch_to)
                 self._record_switch_chain(current_char, switch_to, has_intro)
                 if has_intro:
                     current_time = time.time()

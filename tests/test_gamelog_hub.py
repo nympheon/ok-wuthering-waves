@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from src.coco import gamelog_accel
-from src.coco.gamelog_hub import GameLogHub, LiveCombatState, normalize_bp
+from src.coco.gamelog_hub import GameLogHub, LiveCombatState, learn_bp_alias, normalize_bp
 from src.coco.keybar.bar import _HubKeyBarLog
 from src.coco.recorder import gamelog as g
 from src.coco.recorder.diagnostics import timing_environment
@@ -97,7 +97,7 @@ class LiveCombatStateTest(unittest.TestCase):
             self.assertAlmostEqual(s.last_liberation_duration, 2.0, places=2)
             self.assertFalse(s.break_active)
             self.assertFalse(s.char_concerto_full('Aemeath'))
-            self.assertEqual(normalize_bp(s.active_bp), 'dania')
+            self.assertEqual(normalize_bp(s.active_bp), 'denia')
             self.assertFalse(s.char_is_airborne('Aemeath'))
             # Player 101 dead, Monster 900 NOT counted as player death!
             self.assertTrue(s.char_is_dead('Aemeath'))
@@ -212,7 +212,7 @@ class FusionIntegrationTest(unittest.TestCase):
 
         task = BaseCombatTask.__new__(BaseCombatTask)
         task.chars = [SimpleNamespace(name='Aemeath', index=0, is_current_char=True),
-                      SimpleNamespace(name='Dania', index=1, is_current_char=False)]
+                      SimpleNamespace(name='Denia', index=1, is_current_char=False)]
         task._in_combat = True
         task._abyss_combat_active = True
         task.skip_combat_check = True
@@ -360,6 +360,37 @@ class FusionIntegrationTest(unittest.TestCase):
         with self.assertRaises(NotInCombatException):
             char.click_liberation()
         task.reset_to_false.assert_called_once()
+
+    def test_bp_normalization_dynamic_learning_and_idle_decay(self):
+        # Verify real 4.0 Client.log blueprints match exact EchoDesk CharFactory class names
+        self.assertEqual(normalize_bp('Daniya'), 'denia')
+        self.assertEqual(normalize_bp('R2T1SuisuiMd10011'), 'suisui')
+        self.assertEqual(normalize_bp('MechaMd10011'), 'aemeath')
+        self.assertEqual(normalize_bp('Aimisi'), 'aemeath')
+        self.assertEqual(normalize_bp('Xinyuehu'), 'hsin')
+        self.assertEqual(normalize_bp('Katixiya'), 'cartethyia')
+        self.assertEqual(normalize_bp('Feixue'), 'hiyuki')
+        self.assertEqual(normalize_bp('Lili'), 'lily')
+
+        # Verify dynamic alias learning for unseen future blueprints
+        from src.coco.gamelog_hub import _DYNAMIC_BP_ALIASES
+        self.addCleanup(_DYNAMIC_BP_ALIASES.pop, 'futurehero', None)
+        state = self._fresh_state(
+            dead_player_bps={'R2T1FutureHeroMd10011'},
+            active_bp='R2T1FutureHeroMd10011',
+        )
+        self.assertFalse(state.char_is_dead('NewChar41'))
+        self.assertTrue(learn_bp_alias('R2T1FutureHeroMd10011', 'NewChar41'))
+        self.assertTrue(state.matches_char('R2T1FutureHeroMd10011', 'NewChar41'))
+        self.assertTrue(state.char_is_dead('NewChar41'))
+
+        # Verify GameLogHub active poll auto-decays to idle after TTL
+        hub = GameLogHub()
+        hub.set_combat_active(True, ttl=0.05)
+        self.assertTrue(hub._is_active_poll())
+        self.assertFalse(hub._is_active_poll(now_mono=time.monotonic() + 0.1))
+        hub.set_combat_active(False)
+        self.assertFalse(hub._is_active_poll())
 
     def test_macrokit_has_no_coco_imports_for_export(self):
         src = Path('src/coco/macrokit.py').read_text(encoding='utf-8')
