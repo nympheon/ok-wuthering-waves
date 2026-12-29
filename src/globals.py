@@ -14,6 +14,7 @@ class Globals:
         self.mini_map_arrow = None
         self.logged_in = False
         self.key_bar = None
+        self.map_overlay = None
         # DeviceManager shares this browser config and reads it when creating capture.
         if og.config.get('browser'):
             from src.cloud_compat import apply_browser_settings
@@ -23,6 +24,18 @@ class Globals:
                 monitor_cloud_window(exit_event)
                 from src.cloud_input import monitor_cloud_cursor
                 monitor_cloud_cursor(exit_event)
+
+    def on_show_main_window(self, main_window):
+        # Qt 重建主窗口时复用同一个地图进程，开关关闭时只加载本地设置。
+        if self.map_overlay is not None:
+            return
+        try:
+            from PySide6.QtWidgets import QApplication
+            from src.coco.mapoverlay.host import MapOverlay
+            self.map_overlay = MapOverlay(device_manager=og.device_manager)
+            QApplication.instance().aboutToQuit.connect(self.map_overlay.dispose)
+        except Exception as error:
+            logger.error('悬浮大地图初始化失败', error)
 
     def ensure_key_bar(self):
         if self.key_bar is not None:

@@ -222,6 +222,7 @@ config = {
         ["src.coco.gui.EndgameTab", "EndgameTab"],
         ["src.coco.gui.CombatAnalysisTab", "CombatAnalysisTab"],
         ["src.coco.gui.GachaTab", "GachaTab"],
+        ["src.coco.gui.MapTab", "MapTab"],
     ],
     'ocr': {
         'lib': 'onnxocr',

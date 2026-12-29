@@ -161,6 +161,17 @@ class _Recognizer(TextRecognizer, _DynamicPredictor):
         super().__init__(args)
 
 
+def create_line_recognizer(logger=None):
+    """Recognize pre-cropped text lines without loading the detection model."""
+    from onnxocr.utils import infer_args
+
+    args = infer_args().parse_args([])
+    args.rec_image_shape = '3, 48, 320'
+    args.use_openvino, args.use_npu = True, False
+    args.logger = logger
+    return _Recognizer(args, _import_openvino().Core())
+
+
 class CpuEcoreOCR(ONNXPaddleOcr):
     def __init__(self, logger=None, **kwargs):
         global _last_backend

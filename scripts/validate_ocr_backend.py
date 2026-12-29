@@ -100,6 +100,25 @@ def check_images(engine, cases):
     return report
 
 
+def check_map_reader(expected_mode):
+    """Exercise the overlay's standalone recognizer against saved game frames."""
+    from src.coco.mapoverlay import HEIGHT, WIDTH, maps
+    from src.coco.mapoverlay.area import AreaReader
+
+    reader = AreaReader()
+    for filename, expected in [('teleport_boss.png', maps.WORLD), ('big_map.png', maps.WORLD),
+                               ('mini_map.png', maps.UNKNOWN)]:
+        image = cv2.imread(str(ROOT / 'tests' / 'images' / filename))
+        frame = cv2.resize(image, (WIDTH, HEIGHT), interpolation=cv2.INTER_CUBIC)
+        assert reader.read(frame) == expected, filename
+    model = reader._recognizer
+    assert model.session.inputs[0].partial_shape.is_dynamic
+    assert model.session.get_property('EXECUTION_DEVICES') in ('CPU', ['CPU'])
+    assert model.scheduling_mode == expected_mode, model.scheduling_mode
+    assert model.precision == 'FP32' and model.cpu_cache_capacity == ocr.CPU_RUNTIME_CACHE_CAPACITY
+    return dict(scheduling_mode=model.scheduling_mode, precision=model.precision, cases=3)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--expect-ecore', action='store_true', help='Require ECORE_ONLY on a hybrid CPU')
@@ -114,6 +133,7 @@ def main():
             assert engine.scheduling_mode == 'ECORE_ONLY', engine.scheduling_mode
         report['normal_startup'] = dict(
             models=ocr.get_ocr_backend_status()['models'],
+            map_reader=check_map_reader(engine.text_recognizer.scheduling_mode),
             device=engine.device,
             device_name=engine.device_name,
             scheduling_mode=engine.scheduling_mode,
@@ -134,9 +154,11 @@ def main():
 
         with patch.object(ocr.ov, 'Core', NoEcoreCore):
             fallback, fb_summary = startup(capture)
+            map_fallback = check_map_reader('ANY_CORE')
         assert fallback.scheduling_mode == 'ANY_CORE', fallback.scheduling_mode
         report['any_core_fallback'] = dict(
             models=ocr.get_ocr_backend_status()['models'],
+            map_reader=map_fallback,
             device=fallback.device,
             device_name=fallback.device_name,
             scheduling_mode=fallback.scheduling_mode,
@@ -169,6 +191,7 @@ def main():
         print(f'通过：CPU ({engine.device_name}) 使用 {engine.scheduling_mode} ({engine.threads} 线程) '
               f'动态输入 FP32 模型（形状缓存 {engine.cpu_cache_capacity}），仅输出一条启动摘要，命中 31/31 项。')
         print('通过：模拟非混合架构 CPU 回退至 ANY_CORE 正常执行，命中 31/31 项。')
+        print('通过：悬浮大地图单行识别在默认调度和 ANY_CORE 回退下均通过 3 张样图。')
         print(f'验证结果已写入 {output}')
     finally:
         logger.removeHandler(capture)
