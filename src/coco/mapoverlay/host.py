@@ -55,6 +55,10 @@ class MapOverlay(QObject):
         self._buffer = b''
         self._fails, self._started_at = 0, 0.0
         self.status = {}
+        self._log_timer = QTimer(self)
+        self._log_timer.setInterval(200)
+        self._log_timer.timeout.connect(self._send_location)
+        self._last_location = None
         self._retry = QTimer(self)
         self._retry.setSingleShot(True)
         self._retry.setInterval(RETRY_MS)
@@ -171,6 +175,7 @@ class MapOverlay(QObject):
         if self._manager is not None:
             communicate.adb_devices.disconnect(self._sync_device)
             communicate.overlay_source_changed.disconnect(self._sync_device)
+        self._log_timer.stop()
         self._stop(wait=True)
 
     # --- 那个进程 ---------------------------------------------------------------------
@@ -216,7 +221,25 @@ class MapOverlay(QObject):
         process.start(_python(), ['-X', 'utf8', '-m', 'src.coco.mapoverlay.app', json.dumps(self.settings),
                                   str(self._folder)])
 
+        if self._manager is not None:
+            self._last_location = None
+            self._log_timer.start()
+
+    def _send_location(self):
+        """The overlay runs in a separate process. Send only short-lived map hints."""
+        from src.coco.gamelog_hub import get_gamelog_hub, is_live_fusion_enabled, local_log_allowed
+        location = None
+        if self.running and not self._leaving and is_live_fusion_enabled() and local_log_allowed():
+            hub = get_gamelog_hub()
+            state = hub.snapshot().for_control() if hub.running else None
+            if state is not None:
+                location = (state.instance_id, state.area_id, state.loading)
+        if self._last_location != location:
+            self._last_location = location
+            self._send(location=location, expires=time.monotonic() + 1.0)
+
     def _stop(self, wait=False):
+        self._log_timer.stop()
         self._retry.stop()
         process = self._process
         if process is None:
@@ -265,6 +288,7 @@ class MapOverlay(QObject):
         if process is not self._process:
             return
         self._read(process)
+        self._log_timer.stop()
         self._process, self.status = None, {}
         waiting, self._waiting = self._waiting, []
         for what, target in waiting:

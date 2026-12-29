@@ -66,13 +66,53 @@ def timing_environment(timing, tr):
     return '  ·  '.join(parts)
 
 
+_LOG_SIGNALS = {
+    'switch': 'Character switch',
+    'switch_exec': 'Switch execution',
+    'switch_cd': 'Switch cooldown reset',
+    'break': 'Break opportunity',
+    'break_end': 'Break window closed',
+    'concerto': 'Full Concerto Energy',
+    'concerto_use': 'Concerto Energy spent',
+    'echo': 'Echo pickup',
+    'chest': 'Dungeon chest',
+    'relock': 'Target lock',
+    'settlement': 'Settlement',
+    'fallen': 'Fallen character',
+    'skill_cd': 'Skill rejection',
+    'skill_request': 'Skill request',
+    'skill': 'Skill cast',
+    'skill_end': 'Skill end',
+    'fight_start': 'Combat start',
+    'fight_end': 'Combat end',
+    'liberation': 'Resonance Liberation',
+    'dungeon_freeze': 'Dungeon time stop',
+    'revive': 'Revive dialog',
+}
+
+_LOG_STAGES = {
+    'read': 'Event → first read', 'publish': 'Read → snapshot', 'observe': 'Snapshot → task',
+    'visual': 'Action → visual confirmation', 'lead': 'Log ahead of visual', 'late': 'Log behind visual',
+    'used': 'Used', 'assisted': 'Log-assisted checks', 'stale': 'Outside observation window',
+    'unpaired': 'No unique match', 'conflict': 'Conflicts', 'rate': 'Log ahead (%)',
+}
+
+
+def _log_rows(values, tr):
+    for key, value in values.items():
+        if key.startswith('log/') and key.count('/') == 2:
+            _, signal, stage = key.split('/', 2)
+            yield f"Client.log · {tr(_LOG_SIGNALS.get(signal, signal))} · {tr(_LOG_STAGES.get(stage, stage))}", value
+
+
 def timing_rows(timing, tr):
     durations = timing.get('ms', {})
-    for key, label in TIMINGS.items():
-        row = durations.get(key)
-        if row and row.get('count', 0) > 0 and all(row.get(k) is not None for k in ('mean', 'p50', 'p95', 'p99', 'max')):
-            yield (tr(label), str(row['count']),
-                   *(f'{row[k]:.2f}' for k in ('mean', 'p50', 'p95', 'p99', 'max')))
+    rows = [(tr(label), durations[key]) for key, label in TIMINGS.items() if key in durations]
+    rows.extend(_log_rows(durations, tr))
+    fields = ('mean', 'p50', 'p95', 'p99', 'max')
+    for label, row in rows:
+        if isinstance(row, dict) and row.get('count', 0) and all(isinstance(row.get(k), (int, float)) for k in fields):
+            yield (label, str(row['count']), *(f'{row[k]:.2f}' for k in fields))
 
 
 def _first_press_rate(timing):
@@ -89,6 +129,18 @@ def counter_rows(timing, tr):
         for key, label in names.items():
             if counts.get(key) is not None:
                 yield tr(label), str(counts[key])
+    for label, count in _log_rows(timing.get('counts', {}), tr):
+        yield label, str(count)
+    # Only independent visual matches belong in the denominator.
+    pairs = {}
+    for key, row in timing.get('ms', {}).items():
+        if key.startswith('log/') and key.endswith(('/lead', '/late')) and isinstance(row, dict):
+            prefix, stage = key.rsplit('/', 1)
+            pairs.setdefault(prefix, {})[stage] = row.get('count', 0)
+    for prefix, counts in pairs.items():
+        total = sum(counts.values())
+        if total:
+            yield from _log_rows({prefix + '/rate': f"{100 * counts.get('lead', 0) / total:.1f}"}, tr)
     rate = _first_press_rate(timing)
     if rate is not None:
         yield tr('First-press success (%)'), f'{rate:.1f}'

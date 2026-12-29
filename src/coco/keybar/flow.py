@@ -417,6 +417,13 @@ class KeyFlow:
 
     # --- 游戏日志 --------------------------------------------------------------------
 
+    def reset_log(self):
+        """Keep observed key presses while discarding stale entity associations."""
+        self._slots.clear()
+        self._swap = self._log_at = None
+        self._moved = 0.0
+        self._dirty = True
+
     def feed_log(self, events, at):
         """游戏日志里新的事件(gamelog 的格式), at 是日志写到哪一刻了。"""
         self._log_at = at
@@ -425,7 +432,11 @@ class KeyFlow:
                 continue
             if event['k'] == 'swap':
                 self._swapped(event['t'], event['w'])
+            elif event['k'] in ('rej', 'skill_end') and 't0' in event:
+                self._correct_skill(event)
             elif event['k'] == 'skill':
+                if 't0' in event and self._correct_skill(event):
+                    continue
                 execute = EXECUTE_NAME in event['n']
                 if not execute and event['how'] not in ('in', 'cache', 'bp'):
                     continue
@@ -437,6 +448,28 @@ class KeyFlow:
                     self._moved = event['t']
         self._dirty = True
         return self._update()
+
+    def _correct_skill(self, update):
+        """A rejection or short duration can arrive after the previous UI tick."""
+        for turn in reversed(self.turns):
+            for index in range(len(turn.moves) - 1, -1, -1):
+                move, keys = turn.moves[index]
+                if (move['t'], move['w'], move.get('id')) != (update['t0'], update['w'], update['id']):
+                    continue
+                if update['k'] == 'skill':
+                    turn.moves[index] = (update, keys)
+                    if self._moved == move['t']:
+                        self._moved = update['t']
+                elif update['k'] == 'rej':
+                    turn.moves.pop(index)
+                    if self._moved == move['t']:
+                        self._moved = next((prev['t'] for old in reversed(self.turns)
+                                            for prev, cause in reversed(old.moves) if EXECUTE not in cause), 0.0)
+                else:
+                    turn.moves[index] = ({**move, 'd': update['d']}, keys)
+                return True
+            if turn.since < update['t0'] - SWITCH_TRUST:
+                break
 
     def _swapped(self, t, who):
         """日志里换人了。队伍栏要晚几十毫秒才认出来, 有的轴一两秒才看一眼, 知道换成谁就不等它。"""

@@ -39,7 +39,12 @@
 #define GL_MAX_NEEDLE_BYTES 256
 #define GL_AFFINE_MATRIX 0x0103040910204180ULL
 
-static int g_cached_features = -1;
+/* ABI 2 requires a baseline-safe dispatcher and a bounded matcher blob. */
+GL_EXPORT int gl_abi_version(void) {
+    return 2;
+}
+
+static long g_cached_features = -1;
 
 static int detect_cpu_features(void) {
     int feats = 0;
@@ -49,15 +54,15 @@ static int detect_cpu_features(void) {
     int max_leaf = regs[0];
     if (max_leaf >= 7) {
         __cpuid(regs, 1);
-        int osxsave = (regs[2] & (1 << 27)) != 0;
-        if (osxsave) {
+        const int avx_osxsave = (1 << 27) | (1 << 28);
+        if ((regs[2] & avx_osxsave) == avx_osxsave) {
             unsigned long long xcr0 = _xgetbv(0);
             if ((xcr0 & 6ULL) == 6ULL) {
                 __cpuidex(regs, 7, 0);
                 if (regs[1] & (1 << 5)) {
                     feats |= GL_FEAT_AVX2;
                 }
-                if (regs[2] & (1 << 8)) {
+                if ((feats & GL_FEAT_AVX2) && (regs[2] & (1 << 8))) {
                     feats |= GL_FEAT_GFNI;
                 }
             }
@@ -68,10 +73,12 @@ static int detect_cpu_features(void) {
 }
 
 GL_EXPORT int gl_cpu_features(void) {
-    if (g_cached_features < 0) {
-        g_cached_features = detect_cpu_features();
+    long feats = _InterlockedCompareExchange(&g_cached_features, -1, -1);
+    if (feats < 0) {
+        feats = detect_cpu_features();
+        _InterlockedCompareExchange(&g_cached_features, feats, -1);
     }
-    return g_cached_features;
+    return (int)feats;
 }
 
 static inline uint8_t dec_byte(uint8_t b) {
@@ -310,11 +317,12 @@ static uint32_t choose_best_anchor(const uint8_t *needle, uint32_t nlen) {
     return best_a;
 }
 
-GL_EXPORT gl_matcher_t *gl_matcher_create(const uint8_t *blob,
-                                          const uint32_t *offs,
-                                          const uint32_t *lens,
-                                          int n_needles,
-                                          int is_xor) {
+GL_EXPORT gl_matcher_t *gl_matcher_create_v2(const uint8_t *blob,
+                                             size_t blob_len,
+                                             const uint32_t *offs,
+                                             const uint32_t *lens,
+                                             int n_needles,
+                                             int is_xor) {
     if (!blob || !offs || !lens || n_needles <= 0 || n_needles > GL_MAX_NEEDLES) {
         return NULL;
     }
@@ -333,7 +341,8 @@ GL_EXPORT gl_matcher_t *gl_matcher_create(const uint8_t *blob,
 
     for (int k = 0; k < n_needles; ++k) {
         uint32_t nlen = lens[k];
-        if (nlen == 0 || nlen > GL_MAX_NEEDLE_BYTES) {
+        if (nlen == 0 || nlen > GL_MAX_NEEDLE_BYTES ||
+            offs[k] > blob_len || nlen > blob_len - offs[k]) {
             free(m);
             return NULL;
         }
@@ -397,6 +406,29 @@ static inline int contains_4bytes(const uint8_t *buf, size_t len, const uint8_t 
     return 0;
 }
 
+static inline unsigned pair_at(const uint8_t *s) {
+    return (unsigned)(s[0] - '0') * 10 + (unsigned)(s[1] - '0');
+}
+
+/* A malformed header must not advance the reader past the requested window. */
+static inline int valid_stamp(const uint8_t *s) {
+    static const uint8_t days[] = {0,31,28,31,30,31,30,31,31,30,31,30,31};
+    static const char pattern[] = "0000.00.00-00.00.00:000";
+    for (int i = 0; i < 23; ++i) {
+        if (pattern[i] == '0' ? (unsigned)(s[i] - '0') > 9 : s[i] != pattern[i]) {
+            return 0;
+        }
+    }
+    unsigned year = pair_at(s) * 100 + pair_at(s + 2);
+    unsigned month = pair_at(s + 5), day = pair_at(s + 8);
+    if (year < 1970 || !month || month > 12 || !day ||
+        pair_at(s + 11) > 23 || pair_at(s + 14) > 59 || pair_at(s + 17) > 59) {
+        return 0;
+    }
+    unsigned leap = month == 2 && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    return day <= days[month] + leap;
+}
+
 static inline int decode_header_stamp(const uint8_t *line, size_t len, int is_xor, uint8_t stamp_out[23]) {
     if (len < 26) {
         return 0;
@@ -413,7 +445,7 @@ static inline int decode_header_stamp(const uint8_t *line, size_t len, int is_xo
     } else {
         memcpy(stamp_out, line + 1, 23);
     }
-    return 1;
+    return valid_stamp(stamp_out);
 }
 
 static void find_last_timestamp(const uint8_t *raw, size_t len, int is_xor, uint8_t nl_byte,
@@ -485,10 +517,10 @@ static int emit_candidate_line(const gl_matcher_t *m,
         --emit_len;
     }
 
-    size_t need = (*out_written) + emit_len + 1;
-    if (need > out_cap) {
+    if (*out_written >= out_cap || emit_len >= out_cap - *out_written) {
         return GL_ERR_OVERFLOW;
     }
+    size_t need = (*out_written) + emit_len + 1;
     if (m->is_xor) {
         gl_decrypt_buffer(out_buf + (*out_written), raw + ls, emit_len);
     } else {
@@ -665,7 +697,8 @@ GL_EXPORT int32_t gl_filter_chunk(const gl_matcher_t *m,
                                   size_t *out_written,
                                   uint8_t out_last_stamp[23],
                                   int32_t *out_has_last) {
-    if (!m || !out_written || !out_last_stamp || !out_has_last) {
+    if (!m || !out_written || !out_last_stamp || !out_has_last ||
+        (!out_buf && out_cap) || (!start_ts && start_len) || (!end_ts && end_len)) {
         return GL_ERR_INVALID;
     }
     *out_written = 0;

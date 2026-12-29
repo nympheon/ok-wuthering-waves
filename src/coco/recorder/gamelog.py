@@ -26,6 +26,10 @@ MARGIN_AFTER = 10.0
 # 收尾后等这么久再读: 后面那 MARGIN_AFTER 秒要等游戏写出来
 CAPTURE_DELAY = MARGIN_AFTER + 3.0
 CHUNK = 4 << 20
+LIVE_CHUNK = 1 << 20
+TAIL_CHECK = 512
+MAX_CARRY = 256 << 10
+LIVE_HISTORY_LIMIT = 4096
 # 一份日志最多 20MB, 再大就不是游戏的日志了, 只读这么多
 MAX_READ = 64 << 20
 BUSY_PAUSE = 0.02
@@ -39,6 +43,8 @@ STOP_RUNNING_WINDOW = 10.0
 _XOR = gamelog_accel._XOR_DEC
 _XOR_ENC = gamelog_accel._XOR_ENC
 _ENC_NL = b'\n'.translate(_XOR_ENC)
+_BOM = b'\xef\xbb\xbf'
+_ENC_BOM = _BOM.translate(_XOR_ENC)
 _TEXT = re.compile(rb'Log file open|\[\d{4}\.\d\d\.\d\d-')
 _LINE_STAMP = re.compile(rb'^\[(\d{4}\.\d\d\.\d\d-\d\d\.\d\d\.\d\d:\d{3})\]', re.M)
 # 只要 C# 层打的这几种行, 先在密文/字节上筛掉别的再解码
@@ -48,6 +54,8 @@ _WANTED_WORDS = (
 )
 _WANTED_NEEDLES = tuple(word.encode('utf-8') for word in _WANTED_WORDS)
 _WANTED = re.compile('|'.join(re.escape(word) for word in _WANTED_WORDS).encode())
+_REPLAY_WANTED = re.compile(_WANTED.pattern.decode())
+_CAPTURE_NEEDLES = _WANTED_NEEDLES + ('SDK登录成功'.encode(),)
 
 # GameLogHub 实时融合扩展信号(均已通过 4.0 实机日志核实, 绝不匹配含 token/uId 的敏感行)
 _LIVE_EXTRA_WORDS = (
@@ -191,7 +199,7 @@ def find_log_dir(exe_paths=None):
 
 def log_format(head):
     """看文件开头: 'plain' 明文 / 'xor' 异或混淆 / None 认不出来。混淆开头 3 字节是 BOM 一类的东西, 跳过再认。"""
-    if _TEXT.match(head.lstrip(b'\xef\xbb\xbf')):
+    if _TEXT.match(head.removeprefix(_BOM)):
         return 'plain'
     if _TEXT.search(head[:24].translate(_XOR)):
         return 'xor'
@@ -206,8 +214,8 @@ def stamp_epoch(stamp):
 
 
 def epoch_stamp(epoch):
-    whole = int(epoch // 1)
-    return time.strftime(STAMP_FORMAT, time.localtime(whole)) + f':{int((epoch - whole) * 1000):03d}'
+    whole, millis = divmod(round(epoch * 1000), 1000)
+    return time.strftime(STAMP_FORMAT, time.localtime(whole)) + f':{millis:03d}'
 
 
 _WIN32_IO = None
@@ -235,26 +243,25 @@ def _get_win32_io():
 
 def _open_shared(path):
     """读的时候也让游戏能改名(满 20MB 轮换): Python 的 open 不带 FILE_SHARE_DELETE, 会挡住游戏改名。"""
-    if os.name == 'nt':
-        try:
-            create, close_handle, invalid, msvcrt = _get_win32_io()
-            # GENERIC_READ, FILE_SHARE_READ|WRITE|DELETE, OPEN_EXISTING,
-            # FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN (0x08000080)
-            handle = create(path, 0x80000000, 0x7, None, 3, 0x08000080, None)
-            if handle and handle != invalid:
-                try:
-                    fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
-                except Exception:
-                    close_handle(handle)
-                    raise
-                try:
-                    return os.fdopen(fd, 'rb')
-                except Exception:
-                    os.close(fd)
-                    raise
-        except (OSError, AttributeError, ImportError):
-            pass
-    return open(path, 'rb')
+    if os.name != 'nt':
+        return open(path, 'rb', buffering=0)
+    import ctypes
+    create, close_handle, invalid, msvcrt = _get_win32_io()
+    # GENERIC_READ, FILE_SHARE_READ|WRITE|DELETE, OPEN_EXISTING, SEQUENTIAL_SCAN.
+    handle = create(os.fsdecode(path), 0x80000000, 0x7, None, 3, 0x08000080, None)
+    if not handle or handle == invalid:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except Exception:
+        close_handle(handle)
+        raise
+    try:
+        # A buffered reader may serve pre-truncation bytes after seeking backwards.
+        return os.fdopen(fd, 'rb', buffering=0)
+    except Exception:
+        os.close(fd)
+        raise
 
 
 def _stamp_at(f, offset, mode):
@@ -265,10 +272,12 @@ def _stamp_at(f, offset, mode):
             return None
         if mode == 'xor':
             data = gamelog_accel.decrypt_bytes(data)
+        if not offset:
+            data = data.removeprefix(_BOM)
         nl = data.find(b'\n')
-        found = _LINE_STAMP.search(data, nl + 1 if nl >= 0 else 0)
-        if found:
-            return found.group(1)
+        for found in _LINE_STAMP.finditer(data, nl + 1 if offset and nl >= 0 else 0):
+            if gamelog_accel.valid_stamp(found.group(1)):
+                return found.group(1)
         if len(data) < read_size:
             return None
     return None
@@ -297,46 +306,67 @@ def _scan(data, start, end, out):
     return last
 
 
-def read_window(path, start, end, busy=None):
+def read_window(path, start, end, busy=None, coverage=None):
     """path 里时间戳在 [start, end](日志里的写法)之间、可能有用的行: [(时间戳, 行)]。认不出格式返回 []。"""
     start_b, end_b = start.encode(), end.encode()
+    needles = _CAPTURE_NEEDLES if coverage is not None else _WANTED_NEEDLES
     out = []
     with _open_shared(path) as f:
         mode = log_format(f.read(64))
         if mode is None:
+            if coverage is not None:
+                coverage.missing_file(path, 'format')
             return out
         is_xor = mode == 'xor'
         nl = _ENC_NL if is_xor else b'\n'
         size = f.seek(0, os.SEEK_END)
-        f.seek(_start_offset(f, size, start_b, mode))
-        carry, total = b'', 0
+        if coverage is not None:
+            coverage.observe(_stamp_at(f, 0, mode))
+        offset = _start_offset(f, size, start_b, mode)
+        f.seek(offset)
+        carry, total, skip_partial = b'', 0, False
         while total < MAX_READ:
             chunk = f.read(CHUNK)
             if not chunk:
                 break
+            if not offset and not total:
+                chunk = chunk.removeprefix(_ENC_BOM if is_xor else _BOM)
             total += len(chunk)
+            if skip_partial:
+                split = chunk.find(nl)
+                if split < 0:
+                    continue
+                skip_partial = False
+                chunk = chunk[split + 1:]
             data = carry + chunk if carry else chunk
             cut = data.rfind(nl) + 1
-            carry = data[cut:]
+            skip_partial = len(data) - cut > MAX_CARRY
+            if skip_partial and coverage is not None:
+                coverage.missing_file(path, 'line_limit')
+            carry = b'' if skip_partial else data[cut:]
             if cut:
                 lines, last = gamelog_accel.filter_chunk(
-                    data[:cut], _WANTED_NEEDLES, is_xor=is_xor, require_csharp=True,
+                    data[:cut], needles, is_xor=is_xor, require_csharp=True,
                     start_b=start_b, end_b=end_b,
                 )
                 if lines:
                     out.extend(lines)
+                if coverage is not None:
+                    coverage.observe(last)
                 if last is not None and last > end_b:
                     carry = b''
                     break
             if busy is not None and busy():
                 time.sleep(BUSY_PAUSE)
         if carry:
-            lines, _ = gamelog_accel.filter_chunk(
-                carry, _WANTED_NEEDLES, is_xor=is_xor, require_csharp=True,
+            lines, last = gamelog_accel.filter_chunk(
+                carry, needles, is_xor=is_xor, require_csharp=True,
                 start_b=start_b, end_b=end_b,
             )
             if lines:
                 out.extend(lines)
+            if coverage is not None:
+                coverage.observe(last)
     return out
 
 
@@ -362,21 +392,32 @@ def clock_shift(path):
     try:
         with _open_shared(path) as f:
             mode = log_format(f.read(64))
-            size = f.seek(0, os.SEEK_END)
-            f.seek(max(0, size - (1 << 16)))
-            tail = f.read()
-        mtime = os.path.getmtime(path)
+            return _file_clock_shift(f, mode) or 0
     except OSError:
         return 0
+
+
+def _file_clock_shift(f, mode):
+    """Use one handle for both the timestamp and mtime, even during rotation."""
     if mode is None:
-        return 0
-    stamps = _LINE_STAMP.findall(tail.translate(_XOR) if mode == 'xor' else tail)
-    if not stamps:
-        return 0
-    diff = stamp_epoch(stamps[-1].decode('ascii')) - mtime
+        return None
+    st = os.fstat(f.fileno())
+    f.seek(max(0, st.st_size - (1 << 16)))
+    tail = f.read(1 << 16)
+    plain = tail.translate(_XOR) if mode == 'xor' else tail
+    stamps = _LINE_STAMP.findall(plain.removeprefix(_BOM))
+    for stamp in reversed(stamps):
+        if gamelog_accel.valid_stamp(stamp):
+            try:
+                diff = stamp_epoch(stamp.decode('ascii')) - st.st_mtime
+                break
+            except (ValueError, OverflowError, OSError):
+                continue
+    else:
+        return None
     shift = round(diff / 900) * 900
     # 差得不像整时区(文件被拷过、改过时间)就不信, 还按本地时间
-    return int(shift) if abs(shift) >= 1800 and abs(diff - shift) <= 120 else 0
+    return int(shift) if 1800 <= abs(shift) <= 26 * 3600 and abs(diff - shift) <= 120 else 0
 
 
 # ---------- 挑事件 ----------
@@ -384,37 +425,56 @@ def clock_shift(path):
 class _Parser:
     """按时间顺序喂行, 攒成事件。每个事件: t(相对开局秒) k(种类) w(实体号) 和各自的几个字段。"""
 
-    def __init__(self, wall0, shift=0, *, live_signals=False):
+    def __init__(self, wall0, shift=0, *, live_signals=False, streaming=False):
         self.wall0, self.shift = wall0, shift
         self.live_signals = live_signals
+        self.streaming = streaming or live_signals
         self.events = []
         self.actors = {}
+        self.actor_updates = {}
         self.last_t = None
-        self._seconds = {}
+        self._second_key = self._second_epoch = None
         self._full_names = {}  # (蓝图名, 对象号) -> 实体号: 怪死亡那行只写了 Actor 全名
         self._open = {}        # (实体, 技能) -> 出招事件, 等 DoSkillEnd 填时长
         self._asked = {}       # (实体, 技能) -> BeginSkillAsync 的事件, 同一帧可能被拒
         self._stops = {}       # (实体, 种类) -> 还没结束的演出
         self._mon_seen = {}    # (实体, 状态) -> 最后一次看到
-        self._dead = set()
+        self._dead = {}
         self._last_use = None  # 最近一次协奏用掉: (t, 实体)
 
     def _t(self, stamp):
         base = stamp[:19]
-        seconds = self._seconds.get(base)
-        if seconds is None:
-            seconds = self._seconds[base] = stamp_epoch(base + ':000')
-        return round(seconds + int(stamp[20:23]) / 1000 - self.shift - self.wall0, 3)
+        if base != self._second_key:
+            self._second_epoch = stamp_epoch(base + ':000')
+            self._second_key = base
+        return round(self._second_epoch + int(stamp[20:23]) / 1000 - self.shift - self.wall0, 3)
+
+    def trim_history(self):
+        # Live parsers survive many scenes and file rotations. Keep recent identities
+        # for matching, without rescanning all previous monsters on every chunk.
+        for history in (self.actors, self._full_names, self._mon_seen, self._dead,
+                        self._open, self._asked, self._stops):
+            if len(history) > LIVE_HISTORY_LIMIT:
+                for key in list(history)[:-(LIVE_HISTORY_LIMIT // 2)]:
+                    del history[key]
 
     def feed(self, stamp, text):
-        t = self._t(stamp)
+        try:
+            t = self._t(stamp)
+        except (ValueError, OverflowError, OSError):
+            return  # A damaged timestamp must not poison subsequent lines.
         self.last_t = t
         found = ENTITY.search(text)
         eid = kind = None
         if found is not None:
             eid, kind, bp = int(found.group(1)), found.group(2), found.group(3)
             if kind in ('Player', 'Monster'):
-                self.actors.setdefault(eid, {'bp': bp, 'kind': kind})
+                info = self.actors.get(eid)
+                if info is None or (self.streaming and (info['bp'] != bp or info['kind'] != kind)):
+                    self.actors[eid] = {'bp': bp, 'kind': kind}
+                if self.streaming:
+                    # A consumer may have forgotten the actor during a stale interval.
+                    self.actor_updates[eid] = self.actors[eid]
                 self._full_names[(bp, found.group(4))] = eid
         if 'BaseSkillComponent.' in text:
             if kind in ('Player', 'Monster'):
@@ -428,7 +488,7 @@ class _Parser:
             if m:
                 event = {'t': t, 'k': 'swap', 'w': int(m.group(1))}
                 use = self._last_use
-                if use is not None and t - use[0] <= ASK_WINDOW and use[1] != event['w']:
+                if use is not None and 0 <= t - use[0] <= ASK_WINDOW and use[1] != event['w']:
                     event['out'] = use[1]
                 self.events.append(event)
         elif CON_FULL in text:
@@ -452,7 +512,7 @@ class _Parser:
                 who = self._full_names.get((m.group(1), m.group(2)))
                 key = who if who is not None else m.group(1) + '_' + m.group(2)
                 if key not in self._dead:
-                    self._dead.add(key)
+                    self._dead[key] = None
                     event = {'t': t, 'k': 'dead'}
                     if who is not None:
                         event['w'] = who
@@ -573,23 +633,46 @@ class _Parser:
             if kind == 'Monster':
                 self.events.append({'t': t, 'k': 'mskill', 'w': eid, 'n': m.group(3)})
                 return
+            key = (eid, skill_id)
+            pending = self._open.get(key)
+            if pending is not None and t < pending['t']:
+                return
             event = {'t': t, 'k': 'skill', 'w': eid, 'id': skill_id, 'n': m.group(3), 'how': _how(m.group(4))}
-            self.events.append(event)
-            self._open[(eid, skill_id)] = event
             if m.group(1) == 'BeginSkillAsync':
-                self._asked[(eid, skill_id)] = event
+                event['requested'] = True
+                self._asked[key] = event
+            else:
+                request = self._asked.pop(key, None)
+                if request is not None and round(t - request['t'], 3) <= ASK_WINDOW:
+                    event['t0'] = request['t']
+                    if not self.streaming:
+                        # The replay owns its records. Merge the pair into one cast.
+                        request.pop('requested')
+                        request.update(event)
+                        self._open[key] = request
+                        return
+            self.events.append(event)
+            self._open[key] = event
             return
         m = REJECT.search(text) if kind == 'Player' else None
         if m:
             key = (eid, int(m.group(1)))
-            event = self._asked.pop(key, None)
-            if event is None or event['k'] != 'skill' or t - event['t'] > ASK_WINDOW:
+            event = self._asked.get(key)
+            if event is not None and t < event['t']:
+                return
+            self._asked.pop(key, None)
+            if event is None or event['k'] != 'skill' or round(t - event['t'], 3) > ASK_WINDOW:
                 event = {'t': t, 'k': 'rej', 'w': eid, 'id': key[1], 'n': m.group(2)}
                 self.events.append(event)
             else:
-                event['k'] = 'rej'
                 if self._open.get(key) is event:
                     del self._open[key]
+                if self.streaming:
+                    # Another subscriber may already have consumed the original event.
+                    event = {'t': t, 't0': event['t'], 'k': 'rej', 'w': eid, 'id': key[1], 'n': m.group(2)}
+                    self.events.append(event)
+                else:
+                    event['k'] = 'rej'
             current = m.group(4)
             if current and current not in ('null', 'None', 'undefined') and int(m.group(3)) > 0:
                 event['cur'] = current
@@ -597,24 +680,35 @@ class _Parser:
             return
         m = SKILL_END.search(text)
         if m:
-            event = self._open.pop((eid, int(m.group(1))), None)
-            if event is not None:
-                event['d'] = round(t - event['t'], 3)
+            key = (eid, int(m.group(1)))
+            event = self._open.get(key)
+            if event is not None and t >= event['t']:
+                del self._open[key]
+                if self._asked.get(key) is event:
+                    del self._asked[key]
+                duration = round(t - event['t'], 3)
+                if self.streaming:
+                    self.events.append({'t': t, 't0': event['t'], 'k': 'skill_end',
+                                        'w': eid, 'id': event['id'], 'd': duration})
+                else:
+                    event['d'] = duration
 
     def _stop(self, t, eid, kind, begin):
         key = (eid, kind)
+        old = self._stops.get(key)
+        if old is not None and t < old['t']:
+            return
         if begin:
-            old = self._stops.get(key)
-            if old is not None and 't2' not in old:
+            if not self.streaming and old is not None and 't2' not in old:
                 old['t2'] = t  # 没等到结束又开了一次: 前一段算到这里
             event = {'t': t, 'k': 'stop', 'w': eid, 'x': kind}
             self._stops[key] = event
             self.events.append(event)
         else:
             event = self._stops.pop(key, None)
-            if event is not None:
+            if not self.streaming and event is not None:
                 event['t2'] = t
-            if self.live_signals:
+            if self.streaming:
                 self.events.append({'t': t, 'k': 'stop_end', 'w': eid, 'x': kind,
                                     't0': event['t'] if event is not None else None})
 
@@ -662,6 +756,76 @@ def parse_lines(lines, wall0, shift=0):
     return parser.result()
 
 
+def _current_identity(path):
+    try:
+        st = os.stat(path)
+        return st.st_ino, st.st_size
+    except OSError:
+        return None, 0
+
+
+class _WindowCoverage:
+    """Coverage comes from log timestamps, including lines with no replay keyword."""
+
+    def __init__(self, wall0, wall1, shift):
+        self.origin = wall0 + shift
+        self.start, self.end = -MARGIN_BEFORE, round(wall1 - wall0 + MARGIN_AFTER, 3)
+        self.first = self.last = None
+        self.gaps = []
+
+    def relative(self, stamp):
+        return round(stamp_epoch(stamp) - self.origin, 3)
+
+    def observe(self, stamp):
+        if stamp is None:
+            return
+        try:
+            t = self.relative(stamp.decode('ascii'))
+        except (ValueError, OverflowError, OSError):
+            return
+        self.first = t if self.first is None else min(t, self.first)
+        self.last = t if self.last is None else max(t, self.last)
+
+    def mark(self, start, end, reason):
+        start, end = max(self.start, start), min(self.end, end)
+        gap = {'from': start, 'to': end, 'reason': reason}
+        if end > start and gap not in self.gaps:
+            self.gaps.append(gap)
+
+    def missing_file(self, path, reason):
+        match = BACKUP_RE.match(os.path.basename(path))
+        start, end = self.start, self.end
+        if match:
+            try:
+                if match[1] != 'null':
+                    start = self.relative(match[1] + ':000')
+                end = self.relative(match[2] + ':999')
+            except (ValueError, OverflowError, OSError):
+                start, end = self.start, self.end
+        elif self.last is not None:
+            start = self.last
+        self.mark(start, end, reason)
+
+    def same_session(self, lines):
+        if self.first is not None:
+            self.mark(self.start, self.first, 'unverified')
+            self.mark(self.last, self.end, 'unverified')
+        # A relog within the pre/post-roll must not attach a different session's
+        # entities or skill pairs to the fight. Never serialize login lines.
+        first, last = 0, len(lines)
+        for index, (stamp, text) in enumerate(lines):
+            if 'SDK登录成功' in text:
+                t = self.relative(stamp)
+                if t <= 0:
+                    first = index + 1
+                    self.mark(self.start, t, 'session')
+                else:
+                    last = index
+                    self.mark(t, self.end, 'session')
+                    break
+        return lines[first:last]
+
+
 def capture(run_path, wall0, wall1, log_dir=None, busy=None):
     """把这局 [wall0 - MARGIN_BEFORE, wall1 + MARGIN_AFTER] 的游戏日志挑好写进 <局>.game.json, 返回路径。
     找不到日志、日志里没有这段时间时抛 GameLogError。"""
@@ -669,22 +833,35 @@ def capture(run_path, wall0, wall1, log_dir=None, busy=None):
     if not folder:
         raise GameLogError('没找到游戏日志: EchoDesk 没连上游戏, 设置里也没有游戏路径')
     current = os.path.join(folder, LOG_NAME)
-    shift = clock_shift(current) if os.path.isfile(current) else 0
-    start = epoch_stamp(wall0 - MARGIN_BEFORE + shift)
-    end = epoch_stamp(wall1 + MARGIN_AFTER + shift)
-    lines, used = [], []
-    for path in log_files(folder, start, end):
-        try:
-            found = read_window(path, start, end, busy)
-        except OSError:
-            continue
-        if found:
-            used.append(os.path.basename(path))
-            lines.extend(found)
-    if not lines:
+    # A rename between enumeration and open can otherwise lose the newly created backup.
+    for _ in range(2):
+        ino, size = _current_identity(current)
+        shift = clock_shift(current) if ino is not None else 0
+        start = epoch_stamp(wall0 - MARGIN_BEFORE + shift)
+        end = epoch_stamp(wall1 + MARGIN_AFTER + shift)
+        coverage = _WindowCoverage(wall0, wall1, shift)
+        lines, used = [], []
+        for path in log_files(folder, start, end):
+            try:
+                found = read_window(path, start, end, busy, coverage)
+            except OSError:
+                coverage.missing_file(path, 'read')
+                continue
+            if found:
+                used.append(os.path.basename(path))
+                lines.extend(found)
+        final_ino, final_size = _current_identity(current)
+        if final_ino == ino and final_size >= size:
+            break
+    else:
+        coverage.mark(coverage.start, coverage.end, 'rotation')
+    if not lines and (coverage.first is None or coverage.first > coverage.end or coverage.last < coverage.start):
         raise GameLogError('游戏日志里没有这一局那段时间(游戏的日志满 20MB 就轮换, 太早的局可能已经被删了)')
     lines.sort(key=lambda item: item[0])
+    lines = coverage.same_session(lines)
     data = {'v': FORMAT, 'files': used, 'from': -MARGIN_BEFORE, 'to': round(wall1 - wall0 + MARGIN_AFTER, 3)}
+    if coverage.gaps:
+        data['gaps'] = coverage.gaps
     if shift:
         data['shift'] = shift
     data.update(parse_lines(lines, wall0, shift))
@@ -700,19 +877,22 @@ class LiveLog:
     """边打边读(悬浮按键框 / GameLogHub 用): 从现在写到的地方往后读。"""
 
     def __init__(self, folder, wall0, *, live_signals=False, lookback=1 << 16):
-        path = os.path.join(folder, LOG_NAME)
-        self._path = path
+        self._path = os.path.join(folder, LOG_NAME)
+        self._wall0 = wall0
         self._live_signals = live_signals
         self._needles = _LIVE_NEEDLES if live_signals else _WANTED_NEEDLES
-        self._parser = _Parser(wall0, clock_shift(path), live_signals=live_signals)
-        self._file = _open_shared(path)
-        self._ino = os.fstat(self._file.fileno()).st_ino
-        self._mode = log_format(self._file.read(64))
-        # 往回多读一点: 开局那一下可能已经写进去了
-        self._file.seek(max(0, self._file.seek(0, os.SEEK_END) - lookback))
-        self._carry = b''
+        self._parser = _Parser(wall0, live_signals=live_signals, streaming=True)
+        self.generation = 0
+        self.last_read_mono = 0.0
         self.last_scan_us = 0.0
         self.total_bytes = 0
+        self._mode = None
+        self._file = _open_shared(self._path)
+        try:
+            self._prepare_file(lookback)
+        except BaseException:
+            self.close()
+            raise
 
     @property
     def mode(self):
@@ -726,63 +906,140 @@ class LiveLog:
     def actors(self):
         return self._parser.actors
 
-    def close(self):
-        try:
-            self._file.close()
-        except OSError:
-            pass
+    @property
+    def actor_updates(self):
+        return self._parser.actor_updates
 
-    def _reopen_if_rotated(self):
+    def close(self):
+        self._file.close()
+
+    def _reset_stream(self):
+        self.generation += 1
+        self._parser = _Parser(self._wall0, self.clock_shift, live_signals=self._live_signals, streaming=True)
+
+    def _prepare_file(self, lookback=None):
+        self._ino = os.fstat(self._file.fileno()).st_ino
+        self._offset = 0
+        self._anchor = self._carry = b''
+        self._skip_partial = False
+        self._previous_mode, self._mode = self._mode, None
+        self._probe_mode(lookback)
+
+    def _probe_mode(self, lookback=None):
+        # A newly created log may still be empty or contain only part of a header.
+        f = self._file
+        f.seek(0)
+        self._mode = log_format(f.read(64))
+        if self._mode is None:
+            return
+        if self._previous_mode and self._previous_mode != self._mode:
+            self._reset_stream()
+        shift = _file_clock_shift(f, self._mode)
+        self._need_clock = shift is None
+        if shift is not None:
+            self._parser.shift = shift
+        if lookback is not None:
+            self._offset = max(0, f.seek(0, os.SEEK_END) - lookback)
+            if self._offset:
+                n = min(TAIL_CHECK, self._offset)
+                f.seek(self._offset - n)
+                self._anchor = f.read(n)
+
+    def _renamed_to_backup(self):
+        # Only an ordinary rollover preserves skill/stop pairs from the old handle.
         try:
-            st = os.stat(self._path)
+            with os.scandir(os.path.dirname(self._path) or '.') as entries:
+                return any(e.name.startswith('Client-backup-') and e.inode() == self._ino for e in entries)
         except OSError:
             return False
-        if st.st_ino == self._ino and st.st_size >= self._file.tell():
-            return False
-        if st.st_ino != self._ino:
-            # 满 20MB 时游戏把旧文件改名备份并新建 Client.log: 切到新句柄从头读
-            new_file = _open_shared(self._path)
+
+    def _read_chunk(self):
+        # Drain the old handle before moving to a new Client.log. Check the previous
+        # tail in the same read so truncate + immediate regrowth cannot skip a prefix.
+        for _ in range(2):
+            try:
+                st = os.stat(self._path)
+            except FileNotFoundError:
+                st = None
+            replaced = st is not None and st.st_ino != self._ino
+            if self._mode is None:
+                self._probe_mode()
+            if self._mode is not None:
+                n = len(self._anchor)
+                # Do not allocate a 1 MiB bytes object on each empty poll. Allow
+                # small appends that became visible between stat and read.
+                size = st.st_size if st and not replaced else os.fstat(self._file.fileno()).st_size
+                self._file.seek(self._offset - n)
+                raw = self._file.read(n + min(LIVE_CHUNK, max(4096, size - self._offset)))
+                if not raw.startswith(self._anchor):
+                    self._reset_stream()
+                    self._prepare_file()
+                    continue
+                if len(raw) > n:
+                    self.last_read_mono = time.monotonic()
+                    self._offset += len(raw) - n
+                    self._anchor = raw[-TAIL_CHECK:]
+                    return raw[n:]
+            if not replaced:
+                break
+            replacement = _open_shared(self._path)
+            if self._carry or self._mode is None or not self._renamed_to_backup():
+                self._reset_stream()
             self.close()
-            self._file = new_file
-            self._ino = os.fstat(self._file.fileno()).st_ino
-            head = self._file.read(64)
-            self._mode = log_format(head) or self._mode
-            self._file.seek(0)
-        else:
-            # 原地清空从头写
-            self._file.seek(0)
-        self._carry = b''
-        return True
+            self._file = replacement
+            self._prepare_file()
+        return b''
 
     def read(self, *, include_lines=False):
-        """新写出来的事件, 和日志写到了哪一刻(相对开局秒); 没有新内容时后一个是 None。"""
-        if self._mode is None:
-            return ([], None, []) if include_lines else ([], None)
-        chunk = self._file.read()
-        if not chunk and self._reopen_if_rotated():
-            chunk = self._file.read()
+        """读至多一个块。跨批次的结束/拒绝另发事件，不回写已交付的字典。"""
+        self._parser.actor_updates = {}
+        empty = ([], None, []) if include_lines else ([], None)
+        chunk = self._read_chunk()
         if not chunk:
-            return ([], None, []) if include_lines else ([], None)
+            return empty
+        self.total_bytes += len(chunk)
         is_xor = self._mode == 'xor'
+        if self._offset == len(chunk):
+            chunk = chunk.removeprefix(_ENC_BOM if is_xor else _BOM)
         nl = _ENC_NL if is_xor else b'\n'
+        if self._skip_partial:
+            cut = chunk.find(nl)
+            if cut < 0:
+                return empty
+            self._skip_partial = False
+            chunk = chunk[cut + 1:]
         data = self._carry + chunk if self._carry else chunk
         cut = data.rfind(nl) + 1
-        data, self._carry = data[:cut], data[cut:]
-        if not data:
-            return ([], None, []) if include_lines else ([], None)
+        if len(data) - cut > MAX_CARRY:
+            self._reset_stream()
+            self._skip_partial = True
+            self._carry = b''
+        else:
+            self._carry = data[cut:]
+        if not cut:
+            return empty
         t0 = time.perf_counter()
         lines, last = gamelog_accel.filter_chunk(
-            data, self._needles, is_xor=is_xor, require_csharp=True,
+            data[:cut], self._needles, is_xor=is_xor, require_csharp=True,
         )
         self.last_scan_us = (time.perf_counter() - t0) * 1e6
-        self.total_bytes += len(data)
-        for stamp, text in lines:
+        if self._need_clock and last is not None:
+            self._parser.shift = _file_clock_shift(self._file, self._mode) or 0
+            self._need_clock = False
+        first = 0
+        for i, (stamp, text) in enumerate(lines):
+            if self._live_signals and 'SDK登录成功' in text:
+                self._reset_stream()
+                first = i + 1
             self._parser.feed(stamp, text)
-        events = list(self._parser.events)
-        self._parser.events.clear()
-        at = self._parser._t(last.decode('ascii')) if last is not None else None
+        events, self._parser.events = self._parser.events, []
+        self._parser.trim_history()
+        try:
+            at = self._parser._t(last.decode('ascii')) if last is not None else None
+        except (ValueError, OverflowError, OSError):
+            at = events[-1]['t'] if events else None
         if include_lines:
-            return events, at, lines
+            return events, at, lines[first:] if first else lines
         return events, at
 
 
@@ -831,6 +1088,7 @@ class GameLog:
     def __init__(self, data, path=None):
         self.path = path
         self.files = list(data.get('files') or ())
+        self.gaps = list(data.get('gaps') or ())
         self.actors = {}
         for key, actor in (data.get('actors') or {}).items():
             try:
@@ -889,6 +1147,9 @@ class GameLog:
         text = f'游戏日志: 出招 {skills}  ·  没放出来 {rejected}  ·  大招演出 {len(stops)} 次共 {shown:.1f}s'
         if paused:
             text += f'  ·  副本计时停了 {paused:.1f}s'
+        if self.gaps:
+            spans = '、'.join(f"{gap['from']:g}～{gap['to']:g}s" for gap in self.gaps[:3])
+            text += f'  ·  日志覆盖未确认 {spans}' + ('…' if len(self.gaps) > 3 else '')
         return text
 
 

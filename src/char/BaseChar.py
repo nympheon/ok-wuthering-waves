@@ -8,7 +8,7 @@ import numpy as np  # noqa
 from ok import Config, Logger  # noqa
 from src import text_white_color  # noqa
 from src.coco.combat_timing import monitor_rotation, precise_wait
-from src.coco.recorder.timing import note_count
+from src.coco.recorder.timing import note_count, note_log_visual
 
 SKILL_TIME_OUT = 15
 RESONANCE_STILL_READY_TIME_OUT = 2  # stop pressing E once it has stayed ready this long after the first press
@@ -244,11 +244,16 @@ class BaseChar:
                 self.sleep(self.intro_motion_freeze_duration)
         else:
             start = time.time()
+            checked_ground = False
             while self.flying() and time.time() - start < 2.5:
                 log_state_fn = getattr(self.task, 'log_state', None)
-                log_state = log_state_fn() if log_state_fn is not None else None
-                if log_state is not None and log_state.char_is_airborne(self) is False:
-                    break
+                log_state = log_state_fn() if not checked_ground and log_state_fn is not None else None
+                if (log_state is not None and log_state.char_is_airborne(self, since=start) is False
+                        and log_state.recent_event('pos', start, char=self)):
+                    checked_ground = True
+                    self.task.next_frame()
+                    if not self.flying():
+                        break
                 if click:
                     self.task.click(interval=0.2)
                 else:
@@ -641,51 +646,55 @@ class BaseChar:
         start = time.time()
         last_click = 0
         clicked = False
+        pressed_at = None
         if not self.task.in_liberation:
             log_lib_fn = getattr(self.task, 'log_liberation_active', None)
             while self.liberation_available():  # clicked and still in team wait for animation
+                if clicked and log_lib_fn is not None and log_lib_fn(since=pressed_at, char=self) is True:
+                    note_count(self.task, 'log_liberation_hits')
+                    self.logger.debug('Client.log 检测到本次大招时停，停止重复按键')
+                    break
                 self.logger.debug('共鸣解放可用，发送按键')
                 if send_click:
                     self.click(interval=0.1)
                 now = time.time()
                 if now - last_click > 0.1:
-                    self.send_liberation_key()
                     if not clicked:
-                        clicked = True
+                        pressed_at = now
+                    self.send_liberation_key()
+                    clicked = True
                     last_click = now
-                if clicked and log_lib_fn is not None and log_lib_fn(since=start) is True:
-                    self.task.in_liberation = True
-                    note_count(self.task, 'log_liberation_hits')
-                    self.logger.debug('Client.log 检测到开启大招时停，确认共鸣解放施放成功')
-                    break
                 if time.time() - start > SKILL_TIME_OUT:
                     self.alert_skill_failed()
                     self.task.raise_not_in_combat('共鸣解放按键操作超时')
                 self.task.next_frame()
-            if clicked and not self.task.in_liberation:
+            if clicked:
                 if self.task.wait_until(
-                        lambda: (not self.task.in_team()[0]) or (log_lib_fn is not None and log_lib_fn(since=start) is True),
+                        lambda: not self.task.in_team()[0],
                         time_out=0.4,
                         post_action=self.click_with_interval if send_click else None):
                     self.task.in_liberation = True
-                    self.logger.debug('角色界面已隐藏或日志触发大招时停，共鸣解放施放成功')
+                    note_log_visual(self.task, 'liberation', pressed_at, char=self)
+                    self.logger.debug('角色界面已隐藏，共鸣解放施放成功')
                 else:
                     self.task.in_liberation = False
                     note_count(self.task, 'liberation_unconfirmed')
                     self.logger.warning('已按共鸣解放键，但未检测到技能响应')
                     return False
-            elif not clicked:
+            else:
                 start = time.time()
                 while not self.has_cd('liberation') and time.time() - start < wait_if_cd_ready:
+                    if pressed_at is None:
+                        pressed_at = time.time()
                     self.send_liberation_key(after_sleep=0.05)
                     if self.task.wait_until(lambda: not self.task.in_team()[0], time_out=0.1):
                         self.task.in_liberation = True
+                        note_log_visual(self.task, 'liberation', pressed_at, char=self)
                         self.logger.debug('角色界面已隐藏，共鸣解放施放成功')
                 if not self.task.in_liberation:
                     return False
         start = time.time()
         last_f_click = 0
-        log_settle_fn = getattr(self.task, 'log_settlement_reached', None)
         log_state_fn = getattr(self.task, 'log_state', None)
         while not self.task.in_team()[0]:
             self.task.in_liberation = True
@@ -698,21 +707,21 @@ class BaseChar:
                     and now - last_f_click >= 0.1):
                 self.task.send_key('f')
                 last_f_click = now
-            if log_settle_fn is not None and log_settle_fn(since=getattr(self.task, 'combat_start', start)):
-                note_count(self.task, 'log_settlement_hits')
-                self.task.stop_after_fight()
-                self.task.in_liberation = False
-                break
             if now - start > 7:
                 self.task.in_liberation = False
                 self.task.raise_not_in_combat('共鸣解放动画超时，首领可能已被击败')
             self.task.stop_after_fight()  # 自动打本: 大招打死了 Boss, 结算页出来了就不等满 7 秒
             self.task.next_frame()
         duration = time.time() - start
-        log_state = log_state_fn() if log_state_fn is not None else None
-        if (log_state is not None and log_state.liberation_ended_at >= start - 0.5
-                and log_state.last_liberation_duration > 0.1):
-            duration = log_state.last_liberation_duration
+        if pressed_at is not None and log_state_fn is not None:
+            state = log_state_fn()
+            end = state.recent_event('stop_end', pressed_at, char=self) if state is not None else None
+            if (end and end['x'] == 'u' and end.get('t0') is not None and pressed_at <= end['t0'] < end['t']
+                    and state.last_liberation_eid == end.get('w')
+                    and state.liberation_started_at == end['t0'] and state.liberation_ended_at == end['t']):
+                paired = end['t'] - end['t0']
+                if 0.1 < paired <= 7 and abs(duration - paired) <= 0.5:
+                    start, duration = end['t0'], paired
         self.add_freeze_duration(start, duration)
         self.record_liberation_use()
         self.task.in_liberation = False

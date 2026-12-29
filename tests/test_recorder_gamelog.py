@@ -130,6 +130,9 @@ class FormatTest(unittest.TestCase):
     def test_stamps(self):
         self.assertEqual(g.epoch_stamp(WALL0 + 1.25), '2026.12.14-00.50.01:250')
         self.assertAlmostEqual(g.stamp_epoch('2026.12.14-00.50.01:250') - WALL0, 1.25)
+        for ms in range(1000):
+            value = f'2026.12.14-00.50.01:{ms:03d}'
+            self.assertEqual(g.epoch_stamp(g.stamp_epoch(value)), value)
 
     def test_log_dir_from_exe(self):
         folder = tempfile.mkdtemp()
@@ -217,6 +220,18 @@ class LiveTest(unittest.TestCase):
         events, at = self.live.read()
         return [event.get('n', event['k']) for event in events], at
 
+    def test_request_then_cast_across_reads_and_replay(self):
+        requested, _ = self.live.read()
+        self.write(line(0.12, ask(A, 11, '普攻1', method='BeginSkill')) + '\r\n')
+        actual, _ = self.live.read()
+        self.assertTrue(requested[-1]['requested'])
+        self.assertEqual(actual[0]['t0'], 0.1)
+        self.assertNotIn('requested', actual[0])
+        replay = g._Parser(WALL0)
+        replay._skill_line(0.1, 101, 'Player', ask(A, 11, '普攻1'))
+        replay._skill_line(0.12, 101, 'Player', ask(A, 11, '普攻1', method='BeginSkill'))
+        self.assertEqual(replay.events, actual)
+
     def test_reads_what_is_new(self):
         self.assertEqual(self.read(), (['开打前的', '普攻1'], 0.1))
         self.assertEqual(self.read(), ([], None))
@@ -227,8 +242,9 @@ class LiveTest(unittest.TestCase):
         events, at = self.live.read()
         self.assertEqual(([event['n'] for event in events], at), (['普攻2'], 0.5))
         self.write(line(0.45, f'{A} BaseSkillComponent.DoSkillEnd [技能Id: 12][技能名: 普攻2]') + '\r\n')
-        self.read()
-        self.assertEqual(events[0]['d'], 0.05)
+        end, _ = self.live.read()
+        self.assertNotIn('d', events[0])
+        self.assertEqual(end, [{'k': 'skill_end', 't': 0.45, 't0': 0.4, 'w': 101, 'id': 12, 'd': 0.05}])
 
     def test_goes_on_after_rotation(self):
         self.write(line(0.6, ask(A, 12, '普攻2')) + '\r\n半行')

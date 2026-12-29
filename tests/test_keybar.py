@@ -186,6 +186,51 @@ class GameLogTest(unittest.TestCase):
         self.game.log(('共鸣技能', 1.06))
         self.assertEqual(self.game.pressed, 'A A A E')
 
+    def test_request_and_cast_are_one_attack(self):
+        self.game.attack(10)
+        begin = dict(k='skill', t=0.1, w=7, id=1, how='in', n='普攻1')
+        self.game.flow.feed_log([dict(begin, requested=True)], 0.1)
+        self.game.flow.feed_log([dict(begin, t=0.12, t0=0.1)], 0.12)
+        self.assertEqual(self.game.pressed, 'A')
+        self.game.flow.feed_log([dict(k='skill_end', t0=0.12, t=0.14, w=7, id=1, d=0.02)], 0.14)
+        self.assertEqual(self.game.pressed, '')
+
+    def test_corrections_after_keybar_drain(self):
+        from src.coco.gamelog_hub import GameLogHub
+        from src.coco.keybar.bar import _HubKeyBarLog
+
+        adapter = _HubKeyBarLog(GameLogHub(), 1000.0)
+        self.addCleanup(adapter.close)
+        self.game.attack(10)
+        begin = {'t': 1000.1, 'k': 'skill', 'w': 7, 'id': 1, 'how': 'in', 'n': '普攻1'}
+        other = dict(begin, t=1000.5, id=2, n='普攻2')
+        adapter._sub.push([begin, other], 1000.5, [])
+        self.game.flow.feed_log(*adapter.drain())
+        self.assertEqual(self.game.pressed, 'A A')
+        corrections = [{'k': 'rej', 't0': 1000.1, 't': 1000.12, 'w': 7, 'id': 1},
+                       {'k': 'skill_end', 't0': 1000.5, 't': 1000.53, 'w': 7, 'id': 2, 'd': 0.03}]
+        adapter._sub.push(corrections, 1000.53, [])
+        self.game.flow.feed_log(*adapter.drain())
+        self.assertEqual(self.game.pressed, '')
+        self.assertEqual(begin['k'], 'skill')
+        self.assertNotIn('d', other)
+        adapter._sub.push([begin], 1000.6, [])
+        adapter._sub.mark_gap()
+        adapter._sub.push([dict(other, t=1000.8)], 1000.85, [])
+        events, at = adapter.drain()
+        self.assertTrue(adapter.gap)
+        self.assertEqual(([e['t'] for e in events], at), ([0.8], 0.85))
+        adapter.drain()
+        self.assertFalse(adapter.gap)
+
+    def test_cloud_does_not_open_local_reader(self):
+        from src.coco.keybar import bar
+        task = SimpleNamespace(is_browser=lambda: True)
+        with mock.patch.object(bar, 'get_gamelog_hub') as get_hub, mock.patch.object(bar, '_AsyncLiveLog') as open_log:
+            self.assertIsNone(bar.KeyBar._open_log(0, task))
+            get_hub.assert_not_called()
+            open_log.assert_not_called()
+
     def test_attack_that_came_out_before_the_skill(self):
         self.game.log()
         self.game.attack(3)

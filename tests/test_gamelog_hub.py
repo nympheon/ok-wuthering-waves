@@ -1,16 +1,16 @@
 """Tests for GameLogHub, LiveCombatState 4.0 signals, KeyBar/Recorder live streaming, and rotation."""
 
-import json
 import os
 import tempfile
 import time
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from src.coco import gamelog_accel
-from src.coco.gamelog_hub import GameLogHub, LiveCombatState, learn_bp_alias, normalize_bp
+from src.coco import gamelog_accel, gamelog_hub
+from src.coco.gamelog_hub import GameLogHub, LiveCombatState, _SwitchAliases, normalize_bp
 from src.coco.keybar.bar import _HubKeyBarLog
 from src.coco.recorder import gamelog as g
 from src.coco.recorder.diagnostics import timing_environment
@@ -36,8 +36,8 @@ def _wait_until(pred, timeout=2.0):
 
 class LiveCombatStateTest(unittest.TestCase):
     def test_4_0_signals_lifecycle(self):
-        t0 = time.time() - 5.0
-        with tempfile.TemporaryDirectory() as tmp:
+        t0 = time.time() - 4.5
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as cleanup:
             log_path = Path(tmp) / g.LOG_NAME
             header = 'Log file open, [2026.12.28-18.00.00]\r\n'
             log_path.write_bytes(gamelog_accel.encrypt_bytes(header.encode('utf-8')))
@@ -45,11 +45,11 @@ class LiveCombatStateTest(unittest.TestCase):
             hub = GameLogHub(folder=tmp)
             hub.set_combat_active(True)
             hub.start()
-            self.addCleanup(hub.stop)
+            cleanup.callback(hub.stop)
             sub_kb = _HubKeyBarLog(hub, t0)
-            self.addCleanup(sub_kb.close)
+            cleanup.callback(sub_kb.close)
             sub_rec = hub.subscribe(include_lines=True)
-            self.addCleanup(sub_rec.close)
+            cleanup.callback(sub_rec.close)
 
             # Wait for hub to open the log
             self.assertTrue(_wait_until(lambda: hub.status()['ready']))
@@ -105,16 +105,15 @@ class LiveCombatStateTest(unittest.TestCase):
 
             # Batch 3: settlement BlockAllInputTag, MonthCard, Calabash, DungeonEnd, TeamRefresh, LoadMode, Login
             append_lines(
-                _cs_line(t0 + 5.0, 'Input', '[InputDistribute]战斗结算中设置输入分发tag为 BlockAllInputTag'),
-                _cs_line(t0 + 5.1, 'InstanceDungeon', '副本结束通知 [副本Id:: 2001]'),
-                _cs_line(t0 + 5.2, 'UiManager', '[OpenViewAsync]请求打开界面 [界面名称: MonthCardRewardView]'),
-                _cs_line(t0 + 5.3, 'UiCommon', '[RefreshTextHeight] IsSingleRow [isSingleRow: True][text: 吸收]'),
-                _cs_line(t0 + 5.4, 'Calabash', '服务端推送吸收器信息'),
-                _cs_line(t0 + 5.5, 'GameMode', '[LoadModeManager] UpdateLoadMode [OldLoadMode: InGame][NewLoadMode: Loading]'),
-                _cs_line(t0 + 5.6, 'SceneTeam', '刷新出战编队，结束'),
-                _cs_line(t0 + 5.7, 'Login', 'LoginProcedure-OnSdkLogin-SDK登录成功'),
+                _cs_line(t0 + 4.0, 'Input', '[InputDistribute]战斗结算中设置输入分发tag为 BlockAllInputTag'),
+                _cs_line(t0 + 4.1, 'InstanceDungeon', '副本结束通知 [副本Id:: 2001]'),
+                _cs_line(t0 + 4.2, 'UiManager', '[OpenViewAsync]请求打开界面 [界面名称: MonthCardRewardView]'),
+                _cs_line(t0 + 4.3, 'UiCommon', '[RefreshTextHeight] IsSingleRow [isSingleRow: True][text: 吸收]'),
+                _cs_line(t0 + 4.4, 'Calabash', '服务端推送吸收器信息'),
+                _cs_line(t0 + 4.5, 'GameMode', '[LoadModeManager] UpdateLoadMode [OldLoadMode: InGame][NewLoadMode: Loading]'),
+                _cs_line(t0 + 4.55, 'SceneTeam', '刷新出战编队，结束'),
             )
-            self.assertTrue(_wait_until(lambda: hub.snapshot().login_success_at > 0))
+            self.assertTrue(_wait_until(lambda: hub.snapshot().party_refresh_seq == 1))
             s = hub.snapshot()
             self.assertTrue(s.settlement_active)
             self.assertTrue(s.month_card_open)
@@ -145,9 +144,14 @@ class LiveCombatStateTest(unittest.TestCase):
             self.assertTrue(any(e['k'] == 'skill' for e in game.events))
             self.assertTrue(any(e['k'] == 'stop' and e.get('t2') is not None for e in game.events))
 
+            append_lines(_cs_line(time.time(), 'Login', 'LoginProcedure-OnSdkLogin-SDK登录成功'))
+            self.assertTrue(_wait_until(lambda: hub.snapshot().login_success_at > 0))
+            self.assertFalse(hub.snapshot().loading)
+            self.assertTrue(sub_rec.gap)
+
     def test_rotation_truncate_and_diagnostics_env(self):
         t0 = time.time() - 2.0
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as cleanup:
             log_path = Path(tmp) / g.LOG_NAME
             log_path.write_bytes(gamelog_accel.encrypt_bytes(
                 ('Log file open, [2026.12.28-18.00.00]\r\n' + _cs_line(t0 + 0.5, 'Battle', 'NotifyInFight: True')).encode('utf-8')
@@ -155,7 +159,7 @@ class LiveCombatStateTest(unittest.TestCase):
             hub = GameLogHub(folder=tmp)
             hub.set_combat_active(True)
             hub.start()
-            self.addCleanup(hub.stop)
+            cleanup.callback(hub.stop)
             self.assertTrue(_wait_until(lambda: hub.snapshot().in_fight is True))
 
             # Truncate in place (20MB rotation)
@@ -208,7 +212,6 @@ class FusionIntegrationTest(unittest.TestCase):
 
     def test_combat_task_fusion_and_fallback(self):
         from src.task.BaseCombatTask import BaseCombatTask, NotInCombatException
-        from src.coco.endgame.arena_common import FallenWatch
 
         task = BaseCombatTask.__new__(BaseCombatTask)
         task.chars = [SimpleNamespace(name='Aemeath', index=0, is_current_char=True),
@@ -223,61 +226,44 @@ class FusionIntegrationTest(unittest.TestCase):
         task._over_looked = 0.0
         task.can_break = False
         task.next_monthly_card_start = 0
-        task._executor = SimpleNamespace(interaction=None)
+        task._executor = SimpleNamespace(interaction=None, next_frame=mock.Mock())
         task.logger = mock.MagicMock()
-        task.fight_over = mock.Mock(return_value=False)
+        task.fight_over = mock.Mock(return_value=True)
         task.reset_to_false = mock.Mock()
         task.find_one = mock.Mock(return_value=None)
         task.get_current_con = mock.Mock(return_value=0.2)
-
+        task.in_team = mock.Mock(return_value=(False, -1, 0))
+        task._has_f_break_prompt = mock.Mock(return_value=True)
+        task.handle_monthly_card = mock.Mock(return_value=True)
+        task.monthly_card_config = {'Check Monthly Card': True}
         now = time.time()
-        state = self._fresh_state(
-            settlement_active=True,
-            settlement_at=now,
-            concerto_full_eid=101,
-            concerto_full_bp='Aimisi',
-            concerto_full_at=now,
-            break_active=True,
-            month_card_open=True,
-            dead_player_bps={normalize_bp('Daniya')},
-            last_possess_bp='Daniya',
-            last_possess_at=now,
-        )
+        state = self._fresh_state()
+        state.apply([
+            dict(t=now, k='con', w=101),
+            dict(t=now, k='brk', w=500),
+            dict(t=now, k='ui', n='MonthCardRewardView'),
+        ], now, {101: dict(kind='Player', bp='Aimisi'), 102: dict(kind='Player', bp='Daniya')}, time.monotonic())
         task._gamelog_hub = _StubHub(state)
 
-        # Concerto full skips visual ring scan
+        self.assertFalse(task.is_con_full())  # a clear contradiction wins
+        task.get_current_con.return_value = .99
         self.assertTrue(task.is_con_full())
-        task.get_current_con.assert_not_called()
-
-        # Break active skips visual template scan
         self.assertTrue(task.check_f_break())
-        task.find_one.assert_not_called()
+        task._has_f_break_prompt.assert_called_once()
+        self.assertFalse(task.should_check_monthly_card())  # no long scheduled wait
+        self.assertTrue(task.check_monthly_card_hint())
+        self.assertFalse(task.check_monthly_card_hint())
+        task.handle_monthly_card.assert_called_once()
 
-        # Monthly card detected outside 120s window
-        self.assertTrue(task.should_check_monthly_card())
-
-        # Switch arrival & fallen char detection
-        self.assertTrue(task.log_switch_arrived(task.chars[1], now - 0.1))
+        state.apply([dict(t=now, k='possess', bp='Daniya')], now, {}, time.monotonic())
+        self.assertTrue(task.log_switch_arrived(task.chars[1], now - .1))
+        state.apply([dict(t=now + .001, k='pdead', w=102)], now, {}, time.monotonic())
         self.assertTrue(task.log_char_fallen(task.chars[1]))
 
-        # Instant settlement stop (without waiting HUD_GONE_LOOK = 2s!)
+        state.apply([dict(t=now, k='settle')], now, {}, time.monotonic())
         with self.assertRaises(NotInCombatException):
             task.stop_after_fight()
-        task.fight_over.assert_not_called()
-
-        # FallenWatch immediately rejects log-dead teammate
-        class _Arena(FallenWatch):
-            def __init__(self, t):
-                self._t = t
-                self.fallen = set()
-            def log_char_fallen(self, ch):
-                return self._t.log_char_fallen(ch)
-            def log_info(self, _msg):
-                pass
-
-        arena = _Arena(task)
-        self.assertFalse(arena.switchable(task.chars[1]))
-        self.assertIn(1, arena.fallen)
+        task.fight_over.assert_called_once()  # early OCR, not a blind stop
 
     def test_echo_hunt_calabash_confirmation(self):
         from src.task.echo_hunt import EchoHunt
@@ -293,11 +279,12 @@ class FusionIntegrationTest(unittest.TestCase):
             def check_health_bar(self):
                 return False
             def send_key(self, key):
-                self._state.last_calabash_at = time.time()
+                now = time.time()
+                self._state.apply([dict(t=now, k='calabash')], now, {}, time.monotonic())
             def wait_until(self, cond, time_out=1.5, settle_time=0):
                 return cond()
             def _pickup_clear(self):
-                raise AssertionError('Should have confirmed via Calabash log before visual OCR')
+                return 'absent'  # one clear frame plus an attributable response
 
         state = self._fresh_state()
         task = _FakeEchoTask(state)
@@ -308,7 +295,7 @@ class FusionIntegrationTest(unittest.TestCase):
         from src.task.BaseCombatTask import BaseCombatTask
 
         task = BaseCombatTask.__new__(BaseCombatTask)
-        task._executor = SimpleNamespace(interaction=None)
+        task._executor = SimpleNamespace(interaction=None, next_frame=mock.Mock())
         now = time.time()
         # Simulate UE4 delaying flush of previous ult end / break end / old settlement by 200ms
         state = self._fresh_state(
@@ -324,7 +311,7 @@ class FusionIntegrationTest(unittest.TestCase):
         )
         task._gamelog_hub = _StubHub(state)
         # Fresh R press at `now` must NOT treat 3s-old liberation as newly fired
-        self.assertFalse(task.log_liberation_active(since=now))
+        self.assertFalse(task.log_liberation_active(since=now, char='Aemeath'))
         # Fresh check_f_break after f_break finished at `now - 0.5` must NOT re-trigger old break
         self.assertIsNone(task.log_break_active(since=now - 0.5))
         # New fight started at `now - 1.0` must NOT inherit old settlement at `now - 2.0`
@@ -338,7 +325,7 @@ class FusionIntegrationTest(unittest.TestCase):
         from src.task.BaseCombatTask import BaseCombatTask, NotInCombatException
 
         task = BaseCombatTask.__new__(BaseCombatTask)
-        task._executor = SimpleNamespace(interaction=None)
+        task._executor = SimpleNamespace(interaction=None, next_frame=mock.Mock())
         task._in_combat = True
         task._abyss_combat_active = True
         task.skip_combat_check = False  # Non-macro char!
@@ -348,7 +335,7 @@ class FusionIntegrationTest(unittest.TestCase):
         task.combat_start = time.time() - 5.0
         task.team_hud = (time.time(), 0.0, 0.0)
         task._over_looked = 0.0
-        task.fight_over = mock.Mock(return_value=False)
+        task.fight_over = mock.Mock(return_value=True)
         task.reset_to_false = mock.Mock()
         task.in_team = mock.Mock(return_value=(False, -1, 0))
         task.next_frame = mock.Mock()
@@ -372,25 +359,34 @@ class FusionIntegrationTest(unittest.TestCase):
         self.assertEqual(normalize_bp('Feixue'), 'hiyuki')
         self.assertEqual(normalize_bp('Lili'), 'lily')
 
-        # Verify dynamic alias learning for unseen future blueprints
-        from src.coco.gamelog_hub import _DYNAMIC_BP_ALIASES
-        self.addCleanup(_DYNAMIC_BP_ALIASES.pop, 'futurehero', None)
-        state = self._fresh_state(
-            dead_player_bps={'R2T1FutureHeroMd10011'},
-            active_bp='R2T1FutureHeroMd10011',
-        )
+        aliases = _SwitchAliases()
+        first = dict(k='possess', bp='R2T1FutureHeroMd10011', t=10.1)
+        aliases.observe(10, 10.2, 'newchar41', {'anna'})
+        aliases.observe(10, 10.3, 'newchar41', {'anna'})  # same input, not independent
+        aliases.update([first], 11)
+        self.assertFalse(aliases.aliases)
+        aliases.observe(11, 11.2, 'newchar41', {'anna'})
+        aliases.update([first, dict(first, t=11.1)], 12)
+        self.assertEqual(aliases.aliases, {'futurehero': 'newchar41'})
+        state = self._fresh_state(aliases=aliases.aliases, dead_player_bps={'futurehero'})
+        old = state.copy_snapshot()
+        self.assertTrue(old.char_is_dead('NewChar41'))
+        aliases.observe(12, 12.2, 'other', {'anna'})
+        aliases.update([dict(first, t=12.1)], 13)
+        self.assertFalse(aliases.aliases)
+        self.assertTrue(old.char_is_dead('NewChar41'))
         self.assertFalse(state.char_is_dead('NewChar41'))
-        self.assertTrue(learn_bp_alias('R2T1FutureHeroMd10011', 'NewChar41'))
-        self.assertTrue(state.matches_char('R2T1FutureHeroMd10011', 'NewChar41'))
-        self.assertTrue(state.char_is_dead('NewChar41'))
 
         # Verify GameLogHub active poll auto-decays to idle after TTL
         hub = GameLogHub()
         hub.set_combat_active(True, ttl=0.05)
-        self.assertTrue(hub._is_active_poll())
-        self.assertFalse(hub._is_active_poll(now_mono=time.monotonic() + 0.1))
+        self.assertEqual(hub._poll_interval(time.monotonic()), gamelog_hub.ACTIVE_POLL_SEC)
+        self.assertEqual(hub._poll_interval(time.monotonic() + .1), gamelog_hub.IDLE_POLL_SEC)
         hub.set_combat_active(False)
-        self.assertFalse(hub._is_active_poll())
+        with_sub = hub.subscribe()
+        self.assertEqual(hub._poll_interval(time.monotonic()), gamelog_hub.SUBSCRIBER_POLL_SEC)
+        with_sub.close()
+        self.assertEqual(hub._poll_interval(time.monotonic()), gamelog_hub.IDLE_POLL_SEC)
 
     def test_macrokit_has_no_coco_imports_for_export(self):
         src = Path('src/coco/macrokit.py').read_text(encoding='utf-8')

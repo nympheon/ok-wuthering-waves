@@ -87,6 +87,8 @@ class Overlay(QObject):
         QApplication.quit()
 
     def _hear(self, message):
+        if 'location' in message:
+            self.worker.location_hint(message['location'], message['expires'])
         if isinstance(message.get('set'), dict):
             self.settings.update(clean_settings({**self.settings, **message['set']}))
             self.worker.keep = self.settings[KEEP]

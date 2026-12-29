@@ -9,6 +9,9 @@ import ctypes
 import os
 import re
 import threading
+import weakref
+from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 _XOR_DEC = bytes(b ^ (0xA5 if b & 1 else 0xEF) for b in range(256))
@@ -22,14 +25,16 @@ _DLL_PATH = Path(__file__).resolve().parent / 'gamelog_native' / 'gamelog_accel_
 _LOAD_LOCK = threading.Lock()
 _LIB = None
 _LIB_CHECKED = False
-_CPU_FEATS = 0
-_MATCHER_CACHE = {}
-_MATCHER_LOCK = threading.Lock()
 
 
 def _configure_lib(lib):
-    c_u8_p = ctypes.POINTER(ctypes.c_uint8)
     c_u32_p = ctypes.POINTER(ctypes.c_uint32)
+
+    # Older builds used /arch:AVX2 even for scalar code. Never call their dispatcher.
+    lib.gl_abi_version.argtypes = []
+    lib.gl_abi_version.restype = ctypes.c_int
+    if lib.gl_abi_version() != 2:
+        raise OSError('Incompatible gamelog accelerator')
 
     lib.gl_cpu_features.argtypes = []
     lib.gl_cpu_features.restype = ctypes.c_int
@@ -46,8 +51,8 @@ def _configure_lib(lib):
     lib.gl_rfind_needle.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t]
     lib.gl_rfind_needle.restype = ctypes.c_int64
 
-    lib.gl_matcher_create.argtypes = [ctypes.c_void_p, c_u32_p, c_u32_p, ctypes.c_int, ctypes.c_int]
-    lib.gl_matcher_create.restype = ctypes.c_void_p
+    lib.gl_matcher_create_v2.argtypes = [ctypes.c_void_p, ctypes.c_size_t, c_u32_p, c_u32_p, ctypes.c_int, ctypes.c_int]
+    lib.gl_matcher_create_v2.restype = ctypes.c_void_p
 
     lib.gl_matcher_free.argtypes = [ctypes.c_void_p]
     lib.gl_matcher_free.restype = None
@@ -68,45 +73,32 @@ def _configure_lib(lib):
         ctypes.POINTER(ctypes.c_int32),   # out_has_last
     ]
     lib.gl_filter_chunk.restype = ctypes.c_int32
-    # Keep unused alias quiet
-    _ = c_u8_p
 
 
 def _load_native():
-    global _LIB, _LIB_CHECKED, _CPU_FEATS
-    if _LIB_CHECKED:
-        return _LIB
+    global _LIB, _LIB_CHECKED
     with _LOAD_LOCK:
         if _LIB_CHECKED:
             return _LIB
-        _LIB_CHECKED = True
-        if os.name != 'nt' or not _DLL_PATH.is_file():
-            return None
         try:
-            lib = ctypes.CDLL(str(_DLL_PATH))
-            _configure_lib(lib)
-            _CPU_FEATS = int(lib.gl_cpu_features())
-            _LIB = lib
-        except OSError:
+            if os.name == 'nt' and _DLL_PATH.is_file():
+                lib = ctypes.CDLL(str(_DLL_PATH))
+                _configure_lib(lib)
+                lib.features = int(lib.gl_cpu_features())
+                _LIB = lib
+        except (OSError, AttributeError):
             _LIB = None
-            _CPU_FEATS = 0
+        _LIB_CHECKED = True
         return _LIB
 
 
 def reload_native():
-    """Force reload of the native DLL (used by build script and tests)."""
-    global _LIB, _LIB_CHECKED, _CPU_FEATS
-    with _LOAD_LOCK, _MATCHER_LOCK:
-        for handle in _MATCHER_CACHE.values():
-            if _LIB is not None and handle:
-                try:
-                    _LIB.gl_matcher_free(handle)
-                except Exception:
-                    pass
-        _MATCHER_CACHE.clear()
+    """Refresh bindings without invalidating matchers owned by in-flight calls."""
+    global _LIB, _LIB_CHECKED
+    with _LOAD_LOCK:
+        _get_native_matcher.cache_clear()
         _LIB = None
         _LIB_CHECKED = False
-        _CPU_FEATS = 0
     return _load_native() is not None
 
 
@@ -121,8 +113,8 @@ def engine_info():
             'avx2': False,
             'gfni': False,
         }
-    has_avx2 = bool(_CPU_FEATS & GL_FEAT_AVX2)
-    has_gfni = bool(_CPU_FEATS & GL_FEAT_GFNI)
+    has_avx2 = bool(lib.features & GL_FEAT_AVX2)
+    has_gfni = bool(lib.features & GL_FEAT_GFNI)
     if has_avx2 and has_gfni:
         name, label = 'native_gfni', 'C-DLL (AVX2+GFNI)'
     elif has_avx2:
@@ -238,52 +230,59 @@ def rfind_ciphertext(raw_buf, plain_needle, *, end=None, is_xor=True, use_native
             if limit < npin.length:
                 return -1
             return int(lib.gl_rfind_needle(pin.ptr, limit, npin.ptr, npin.length))
+    if isinstance(raw_buf, memoryview):
+        raw_buf = raw_buf.tobytes()
     if end is None:
         return raw_buf.rfind(needle)
     return raw_buf.rfind(needle, 0, max(0, int(end)))
 
 
-def _get_native_matcher(needles, is_xor):
-    key = (tuple(needles), bool(is_xor))
-    with _MATCHER_LOCK:
-        handle = _MATCHER_CACHE.get(key)
-        if handle is not None:
-            return handle
-        lib = _load_native()
-        if lib is None:
-            return None
-        blob = bytearray()
-        offs = []
-        lens = []
-        for n in needles:
-            offs.append(len(blob))
-            lens.append(len(n))
-            blob.extend(n)
-        c_offs = (ctypes.c_uint32 * len(offs))(*offs)
-        c_lens = (ctypes.c_uint32 * len(lens))(*lens)
-        with _PinnedReadBuffer(blob) as bpin:
-            handle = lib.gl_matcher_create(bpin.ptr, c_offs, c_lens, len(needles), 1 if is_xor else 0)
-        if handle:
-            _MATCHER_CACHE[key] = handle
-        return handle
+class _NativeMatcher:
+    """A scan owns a strong reference while CDLL releases the GIL, even if the cache is cleared."""
+
+    def __init__(self, lib, handle):
+        self.handle = handle
+        # Never force-free still-live matchers underneath daemon readers at interpreter shutdown.
+        weakref.finalize(self, lib.gl_matcher_free, handle).atexit = False
 
 
-_PY_FILTER_CACHE = {}
+@lru_cache(maxsize=16)
+def _get_native_matcher(lib, needles, is_xor):
+    if not needles or len(needles) > 64 or any(not 1 <= len(n) <= 256 for n in needles):
+        return None
+    blob = bytearray()
+    offsets = (ctypes.c_uint32 * len(needles))()
+    lengths = (ctypes.c_uint32 * len(needles))()
+    for i, n in enumerate(needles):
+        offsets[i], lengths[i] = len(blob), len(n)
+        blob.extend(n)
+    with _PinnedReadBuffer(blob) as pin:
+        handle = lib.gl_matcher_create_v2(pin.ptr, pin.length, offsets, lengths, len(needles), int(is_xor))
+    return _NativeMatcher(lib, handle) if handle else None
 
 
+@lru_cache(maxsize=16)
 def _get_py_filter(needles, is_xor):
-    key = (tuple(needles), bool(is_xor))
-    cached = _PY_FILTER_CACHE.get(key)
-    if cached is not None:
-        return cached
     enc_needles = tuple(n.translate(_XOR_ENC) if is_xor else n for n in needles)
     # Build ciphertext regex for pure-Python fallback
     enc_re = re.compile(b'|'.join(re.escape(n) for n in enc_needles))
     nl = b'\n'.translate(_XOR_ENC) if is_xor else b'\n'
     csharp = b'[C#]'.translate(_XOR_ENC) if is_xor else b'[C#]'
-    cached = (enc_re, nl, csharp)
-    _PY_FILTER_CACHE[key] = cached
-    return cached
+    return enc_re, nl, csharp
+
+
+_STAMP = re.compile(rb'(\d{4})\.(\d\d)\.(\d\d)-(\d\d)\.(\d\d)\.(\d\d):\d{3}')
+
+
+def valid_stamp(stamp: bytes) -> bool:
+    """Validate exactly the same local timestamp as the native filter."""
+    match = _STAMP.fullmatch(stamp)
+    if not match:
+        return False
+    try:
+        return datetime(*map(int, match.groups())).year >= 1970
+    except ValueError:
+        return False
 
 
 def _py_last_stamp(raw, is_xor, nl):
@@ -297,7 +296,7 @@ def _py_last_stamp(raw, is_xor, nl):
             hdr = raw[ls:ls + 26]
             if is_xor:
                 hdr = hdr.translate(_XOR_DEC)
-            if hdr[0] == 0x5B and hdr[24] == 0x5D:
+            if hdr[0] == 0x5B and hdr[24] == 0x5D and valid_stamp(hdr[1:24]):
                 return hdr[1:24]
         le = ls - 1 if ls > 0 else 0
     return None
@@ -308,6 +307,8 @@ def _filter_chunk_python(raw, needles, is_xor, require_csharp, start_b, end_b):
         return [], None
     enc_re, nl, csharp = _get_py_filter(needles, is_xor)
     last_stamp = _py_last_stamp(raw, is_xor, nl)
+    if not needles:
+        return [], last_stamp
     out = []
     last_end = -1
     n = len(raw)
@@ -329,9 +330,9 @@ def _filter_chunk_python(raw, needles, is_xor, require_csharp, start_b, end_b):
         if line[0] != 0x5B or line[24] != 0x5D:
             continue
         stamp = line[1:24]
-        if (start_b and stamp < start_b) or (end_b and stamp > end_b):
+        if (start_b and stamp < start_b) or (end_b and stamp > end_b) or not valid_stamp(stamp):
             continue
-        out.append((stamp.decode('ascii', 'replace'), line.decode('utf-8', 'replace').rstrip('\r')))
+        out.append((stamp.decode('ascii'), line.decode('utf-8', 'replace').removesuffix('\r')))
     return out, last_stamp
 
 
@@ -343,7 +344,8 @@ def _scratch_buffer(min_cap):
     if buf is None or len(buf) < min_cap:
         cap = max(min_cap, 256 << 10)
         buf = bytearray(cap)
-        _TLS.out_buf = buf
+        if cap <= 2 << 20:  # Avoid retaining full dense log files per thread.
+            _TLS.out_buf = buf
     return buf
 
 
@@ -355,7 +357,8 @@ def filter_chunk(raw, needles, *, is_xor=True, require_csharp=True, start_b=b'',
     if not raw:
         return [], None
     lib = _load_native() if use_native else None
-    matcher = _get_native_matcher(needles, is_xor) if lib is not None else None
+    needles = tuple(needles)
+    matcher = _get_native_matcher(lib, needles, is_xor) if lib is not None else None
     if lib is None or not matcher:
         raw_bytes = raw if isinstance(raw, bytes) else bytes(raw)
         return _filter_chunk_python(raw_bytes, needles, is_xor, require_csharp, start_b, end_b)
@@ -365,14 +368,14 @@ def filter_chunk(raw, needles, *, is_xor=True, require_csharp=True, start_b=b'',
     has_last = ctypes.c_int32(0)
 
     with _PinnedReadBuffer(raw) as rpin:
-        cap = min(max(rpin.length // 4 + 4096, 64 << 10), max(rpin.length + 64, 64 << 10))
+        cap = min(rpin.length // 4 + 4096, 1 << 20)
         start_ptr = ctypes.c_char_p(start_b) if start_b else None
         end_ptr = ctypes.c_char_p(end_b) if end_b else None
         while True:
             out_buf = _scratch_buffer(cap)
             out_arr = (ctypes.c_uint8 * len(out_buf)).from_buffer(out_buf)
             rc = lib.gl_filter_chunk(
-                matcher,
+                matcher.handle,
                 rpin.ptr,
                 rpin.length,
                 1 if require_csharp else 0,
@@ -386,8 +389,9 @@ def filter_chunk(raw, needles, *, is_xor=True, require_csharp=True, start_b=b'',
                 ctypes.addressof(last_stamp_buf),
                 ctypes.byref(has_last),
             )
-            if rc == GL_ERR_OVERFLOW:
-                cap = max(len(out_buf) * 2, rpin.length + 1024)
+            if rc == GL_ERR_OVERFLOW and len(out_buf) < rpin.length + 1:
+                # Each source line is emitted once, plus one LF if the final line lacks it.
+                cap = rpin.length + 1
                 continue
             if rc < 0:
                 raw_bytes = raw if isinstance(raw, bytes) else bytes(raw)
@@ -397,6 +401,6 @@ def filter_chunk(raw, needles, *, is_xor=True, require_csharp=True, start_b=b'',
     last_stamp = bytes(last_stamp_buf) if has_last.value else None
     if rc == 0 or out_written.value == 0:
         return [], last_stamp
-    text = memoryview(out_buf)[:out_written.value].tobytes().decode('utf-8', 'replace')
+    text = str(memoryview(out_buf)[:out_written.value], 'utf-8', 'replace')
     lines = [(ln[1:24], ln) for ln in text.split('\n') if ln]
     return lines, last_stamp

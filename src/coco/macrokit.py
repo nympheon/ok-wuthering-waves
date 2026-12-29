@@ -29,6 +29,12 @@ EMPTY_TEAM_HUD = (0.0, 0.0, 0.0)
 TEAM_HUD_GAP = 5.0
 
 
+def _log_bridge(task, name):
+    """Older hosts lack actor-aware signatures and independent HUD evidence."""
+    if getattr(task, 'LOG_FUSION_API', None) == 2:
+        return getattr(task, name, None)
+
+
 def update_team_hud(history, visible, frame_at):
     """Track the last visible frame and the current span of missing HUD frames."""
     seen, missing, gone = history
@@ -157,11 +163,6 @@ class MacroKit:
     def macro_mark(self, name):
         now = time.time()
         self.macro_marks.append(f'{name}@{now - self.macro_t0:.2f}')
-        log_settle = getattr(self.task, 'log_settlement_reached', None)
-        if (log_settle is not None and getattr(self.task, 'fight_over', None) is not None
-                and log_settle(since=getattr(self.task, 'combat_start', None))):
-            self.hud_watch_since = None
-            self.task.stop_at_result(f'{self.name}: Client.log 检测到战斗结算，宏停手')
         started = getattr(self, 'hud_watch_since', None)
         if started is None:
             return
@@ -405,7 +406,7 @@ class MacroKit:
         """
         if target is None:
             return False
-        if target is self.cur:
+        if target is getattr(self, 'cur', None):
             # 目标已经在场。【这里必须早退】: 不早退的话到场判据立刻成立,
             # 整步 50 毫秒走完, 后面那些"给他的"按键其实发在了别人身上
             self.macro_mark(f'>{target.name[:3]}(already)')
@@ -415,7 +416,7 @@ class MacroKit:
         settle = self.SWITCH_SETTLE if settle is None else settle
         click_during = self.poking if click_during is None else click_during
         click_interval = self.A_INTERVAL if click_interval is None else click_interval
-        source = self.cur if self.cur is not None else self
+        source = getattr(self, 'cur', None) or self
         # 【第一个数字键要抢在读协奏之前发】: 读协奏是能量环的连通域分析, 少则
         # 二三十毫秒、睡完之后的第一次读屏能到 0.86 秒 —— 夹在"上一个动作"和
         # "数字键"之间就是白白的延迟。切人本身要 0.06~0.11 才落地, 来得及读完
@@ -476,6 +477,9 @@ class MacroKit:
                 trace.append(f'{time.perf_counter() - start:.2f}:'
                              f'{(index if trusted else f"?{index}") if in_team else "x"}')
             if hit and (trusted or untrusted_hits >= self.UNTRUSTED_CONFIRM):
+                log_visual = _log_bridge(self.task, 'log_visual_switch')
+                if trusted and log_visual is not None:
+                    log_visual(target, self.switch_key_sent_at)
                 self.handoff(source, target, con_full)
                 self.macro_mark(f'>{target.name[:3]}{"^" if con_full else ""}'
                                 f'({time.perf_counter() - entry:.2f}|con{con_cost:.2f}|A x{clicks})')
@@ -486,8 +490,8 @@ class MacroKit:
                     self.macro_mark(f'{target.name[:3]}A')
                 self.macro_gap(settle)
                 return True
-            log_arrived = getattr(self.task, 'log_switch_arrived', None)
-            if log_arrived is not None and log_arrived(target, self.switch_key_sent_at):
+            log_arrived = _log_bridge(self.task, 'log_switch_arrived')
+            if (not in_team or hit) and log_arrived is not None and log_arrived(target, self.switch_key_sent_at):
                 self.handoff(source, target, con_full)
                 self.macro_mark(f'>{target.name[:3]}{"^" if con_full else ""}'
                                 f'({time.perf_counter() - entry:.2f}|log|con{con_cost:.2f}|A x{clicks})')
@@ -581,12 +585,12 @@ class MacroKit:
         """
         if target is None:
             return False
-        if target is self.cur:
+        if target is getattr(self, 'cur', None):
             self.macro_mark(f'>{target.name[:3]}(already)')
             return True
         entry = time.time()
         time_out = self.SWITCH_TIME_OUT if time_out is None else time_out
-        src = source if source is not None else (self.cur or self)
+        src = source if source is not None else (getattr(self, 'cur', None) or self)
         slot = target.index + 1
         self.switch_press_at = entry
         # 【第一个数字键要抢在读协奏之前发】(quick_switch 里早就是这么做的, 这个新方法
@@ -622,6 +626,9 @@ class MacroKit:
                 break
         label = tag or f'>{target.name[:3]}+key'
         if arrived:
+            log_visual = _log_bridge(self.task, 'log_visual_switch')
+            if trusted and log_visual is not None:
+                log_visual(target, entry)
             self.handoff(src, target, con_full)
             self.macro_mark(f'{label}{"^" if con_full else ""}'
                             f'({time.time() - entry:.2f}|key x{n_key},A x{n_click})')
@@ -647,11 +654,11 @@ class MacroKit:
         """
         if target is None:
             return False
-        if target is self.cur:
+        if target is getattr(self, 'cur', None):
             self.macro_mark(f'>{target.name[:3]}(already)')
             return True
         entry = time.time()
-        source = self.cur if self.cur is not None else self
+        source = getattr(self, 'cur', None) or self
         slot = target.index + 1
         team_size = len([c for c in self.task.chars if c is not None])
         n_key = 0
@@ -678,18 +685,19 @@ class MacroKit:
             self.task.next_frame()
             in_team, index, count = self._read_team_hud()
             # 离场角色已经不在 HUD 上了 -> 切人基本已经坐实, 可以开始预输入 R
-            log_left = getattr(self.task, 'log_char_left_field', None)
-            if not (in_team and index == source.index) or (log_left is not None and log_left(source, entry)):
-                r_open = True
+            r_open = not in_team or index == target.index
             hit = in_team and index == target.index
             trusted = in_team and count >= team_size
             untrusted_hits = untrusted_hits + 1 if (hit and not trusted) else 0
-            log_arrived = getattr(self.task, 'log_switch_arrived', None)
+            log_arrived = _log_bridge(self.task, 'log_switch_arrived')
             if (hit and (trusted or untrusted_hits >= self.UNTRUSTED_CONFIRM)) or (
-                    log_arrived is not None and log_arrived(target, entry)):
+                    r_open and log_arrived is not None and log_arrived(target, entry)):
                 arrived = True
                 break
         if arrived:
+            log_visual = _log_bridge(self.task, 'log_visual_switch')
+            if hit and trusted and log_visual is not None:
+                log_visual(target, entry)
             self.handoff(source, target, False)
             self.macro_mark(f'>{target.name[:3]}+R({time.time() - entry:.2f}|'
                             f'key x{n_key},R x{n_lib})')
@@ -738,13 +746,15 @@ class MacroKit:
             # 读屏要 0.04, 挂在一起就等于把重试周期翻倍, 而 R 被接受的时刻
             # 只跟【按键什么时候落下】有关
             if n % self.LIB_READ_EVERY == 0:
-                log_lib = getattr(self.task, 'log_liberation_active', None)
-                if log_lib is not None and log_lib(since=self.lib_press_at) is True:
+                log_lib = _log_bridge(self.task, 'log_liberation_active')
+                if log_lib is not None and log_lib(since=self.lib_press_at, char=char) is True:
                     char.record_liberation_use()
                     self.macro_mark(f'{tag}_fired(x{n}|log)')
                     return True
                 self.task.next_frame()
                 if not self.hud_ok():
+                    if visual := _log_bridge(self.task, 'log_visual_liberation'):
+                        visual(self.lib_press_at, char)
                     char.record_liberation_use()
                     self.macro_mark(f'{tag}_fired(x{n})')
                     return True
@@ -752,6 +762,8 @@ class MacroKit:
         # 最后再确认一次: 键刚发出去、演出还差一帧才开始的情况很常见
         self.task.next_frame()
         if not self.hud_ok():
+            if visual := _log_bridge(self.task, 'log_visual_liberation'):
+                visual(self.lib_press_at, char)
             char.record_liberation_use()
             self.macro_mark(f'{tag}_fired(x{n})')
             return True
@@ -1225,14 +1237,16 @@ class MacroKit:
         while time.perf_counter() < deadline:
             char.send_liberation_key()
             n += 1
-            log_lib = getattr(self.task, 'log_liberation_active', None)
-            if log_lib is not None and log_lib(since=self.lib_press_at) is True:
+            log_lib = _log_bridge(self.task, 'log_liberation_active')
+            if log_lib is not None and log_lib(since=self.lib_press_at, char=char) is True:
                 fired = True
                 break
             self.task.next_frame()
             if not self.hud_ok():
                 gone += 1
                 if gone >= self.LIB_GONE_CONFIRM:
+                    if visual := _log_bridge(self.task, 'log_visual_liberation'):
+                        visual(self.lib_press_at, char)
                     fired = True
                     break
             else:
@@ -1340,10 +1354,6 @@ class MacroKit:
         hits = 0
         next_click = 0.0
         while time.time() - start < cap:
-            log_con = getattr(self.task, 'log_concerto_full', None)
-            if log_con is not None and log_con(self.cur):
-                self.macro_mark(f'{tag}(满|log,{time.time() - start:.2f}s)')
-                return True
             now = time.time()
             if poke and now >= next_click:
                 self.click()
@@ -1363,6 +1373,10 @@ class MacroKit:
             hits = hits + 1 if con >= self.CON_ENOUGH else 0
             if hits >= self.CON_FULL_CONFIRM:
                 self.macro_mark(f'{tag}(满,{time.time() - start:.2f}s)')
+                return True
+            log_con = _log_bridge(self.task, 'log_concerto_full')
+            if con >= 0.99 and getattr(self, 'cur', None) is not None and log_con and log_con(self.cur):
+                self.macro_mark(f'{tag}(满|log,{time.time() - start:.2f}s)')
                 return True
             self.macro_wait(self.CON_POLL)
         self.macro_mark(f'{tag}(没满,{time.time() - start:.2f}s)')
@@ -1401,9 +1415,6 @@ class MacroKit:
     def break_prompt(self):
         """怪身上有处决提示(屏幕中间那个 F, 排除拾取 F)。读当前帧。不看顶部的谐度满(f_break_full): 那个比提示早好几秒, 那时按 F 是空按。"""
         task = self.task
-        log_brk = getattr(task, 'log_break_active', None)
-        if log_brk is not None and log_brk() is True:
-            return True
         try:
             hit = task.find_one('f_break', box=task.box_of_screen(0.2, 0.2, 0.75, 0.8, hcenter=True, vcenter=True),
                                 target_height=720, threshold=self.BREAK_CENTER_MIN)
@@ -1443,10 +1454,6 @@ class MacroKit:
         next_click = start + poke_after
         clicks = 0
         while time.time() - start < cap:
-            log_con = getattr(self.task, 'log_concerto_full', None)
-            if log_con is not None and log_con(self.cur):
-                self.macro_mark(f'{tag}(满|log,{time.time() - start:.2f}s)')
-                return True
             now = time.time()
             if now >= next_click:
                 self.tap()
@@ -1467,6 +1474,10 @@ class MacroKit:
             hits = hits + 1 if con >= self.CON_ENOUGH else 0
             if hits >= self.CON_FULL_CONFIRM:
                 self.macro_mark(f'{tag}(满,{time.time() - start:.2f}s,A x{clicks})')
+                return True
+            log_con = _log_bridge(self.task, 'log_concerto_full')
+            if con >= 0.99 and getattr(self, 'cur', None) is not None and log_con and log_con(self.cur):
+                self.macro_mark(f'{tag}(满|log,{time.time() - start:.2f}s)')
                 return True
             self.macro_wait(self.CON_POLL)
         self.macro_mark(f'{tag}(没满,{time.time() - start:.2f}s,A x{clicks})')

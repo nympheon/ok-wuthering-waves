@@ -15,12 +15,12 @@ from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QWidget
 
 from ok import og
-from src.coco.gamelog_hub import get_gamelog_hub
+from src.coco.gamelog_hub import get_gamelog_hub, is_live_fusion_enabled, local_log_allowed
 from src.coco.recorder.gamelog import LiveLog, find_log_dir
-from src.coco.thread_priority import set_background_thread_priority
+from src.coco.thread_priority import pin_background_thread_to_ecores
 
 from . import PLACE, PLACES, SHOW
-from .flow import KeyFlow, flow_path, load_runs, save_runs
+from .flow import LOG_DEAD, KeyFlow, flow_path, load_runs, save_runs
 from .row import ABOVE, HEIGHT, WIDTH, KeyRow
 from .watch import Watch
 
@@ -36,17 +36,20 @@ class _HubKeyBarLog:
     def __init__(self, hub, wall0):
         self._wall0 = wall0
         self._sub = hub.subscribe(include_lines=False)
+        self.gap = False
 
     def drain(self):
-        events, last_wall = self._sub.drain()
+        events, last_wall, self.gap = self._sub.drain(with_gap=True)
         if not events and last_wall is None:
             return [], None
         rel = []
         for ev in events:
             k = ev.get('k')
-            if k in ('swap', 'skill'):
+            if k in ('swap', 'skill', 'skill_end', 'rej'):
                 item = dict(ev)
                 item['t'] = round(ev['t'] - self._wall0, 3)
+                if 't0' in ev:
+                    item['t0'] = round(ev['t0'] - self._wall0, 3)
                 rel.append(item)
         at = round(last_wall - self._wall0, 3) if last_wall is not None else None
         return rel, at
@@ -58,32 +61,42 @@ class _HubKeyBarLog:
 class _AsyncLiveLog:
     """Poll LiveLog on a low-priority background thread so Qt UI never blocks on disk I/O."""
 
-    def __init__(self, log):
-        self._log = log
+    def __init__(self, wall0):
+        self._wall0 = wall0
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._events = []
         self._at = None
         self._failed = False
+        self.gap = self._pending_gap = False
         self._thread = threading.Thread(target=self._run, name='KeyBarLiveLog', daemon=True)
         self._thread.start()
 
     def _run(self):
-        set_background_thread_priority()
-        while not self._stop.is_set():
+        pin_background_thread_to_ecores()
+        try:
+            folder = find_log_dir()
+            if not folder:
+                return
+            log = LiveLog(folder, self._wall0)
             try:
-                events, at = self._log.read()
-            except (OSError, ValueError):
-                with self._lock:
-                    self._failed = True
-                break
-            if at is not None:
-                with self._lock:
-                    if events:
-                        self._events.extend(events)
-                    self._at = at
-            self._stop.wait(LOG_POLL_INTERVAL)
-        self._log.close()
+                generation = log.generation
+                while not self._stop.is_set():
+                    events, at = log.read()
+                    if at is not None or generation != log.generation:
+                        with self._lock:
+                            if generation != log.generation or len(self._events) + len(events) > 4096:
+                                generation = log.generation
+                                self._pending_gap = True
+                                self._events.clear()
+                            self._events.extend(events[-4096:])
+                            self._at = at
+                    self._stop.wait(LOG_POLL_INTERVAL)
+            finally:
+                log.close()
+        except (OSError, ValueError):
+            with self._lock:
+                self._failed = True
 
     def drain(self):
         with self._lock:
@@ -92,12 +105,12 @@ class _AsyncLiveLog:
             events, at = self._events, self._at
             self._events = []
             self._at = None
+            self.gap, self._pending_gap = self._pending_gap, False
             return events, at
 
     def close(self):
+        # The worker owns the handle. Never wait for disk I/O on the Qt thread.
         self._stop.set()
-        self._thread.join(timeout=0.3)
-        self._log.close()
 
 # 用自己的 WinDLL 实例声明签名, 不碰队伍代码也在用的 ctypes.windll.user32
 user32 = ctypes.WinDLL('user32', use_last_error=True)
@@ -190,8 +203,7 @@ class KeyBar(QWidget):
         self._finish()
         self._path = flow_path([char['cls'] for char in event['team']])
         self._fight, self._flow = fight, KeyFlow(load_runs(self._path))
-        log = self._open_log(event['wall'])
-        self._log = _AsyncLiveLog(log) if isinstance(log, LiveLog) else log
+        self._log = self._open_log(event['wall'], fight.task)
         self._row.turn = None
         self._timer.start()
 
@@ -209,18 +221,16 @@ class KeyBar(QWidget):
         self.hide()
 
     @staticmethod
-    def _open_log(wall):
+    def _open_log(wall, task=None):
+        if not local_log_allowed(task):
+            return None
         try:
-            hub = get_gamelog_hub(auto_start=True)
+            hub = get_gamelog_hub(auto_start=True) if is_live_fusion_enabled() else None
             if hub is not None and hub.running:
                 return _HubKeyBarLog(hub, wall)
-        except Exception:
+        except (OSError, RuntimeError):
             pass
-        folder = find_log_dir()
-        try:
-            return LiveLog(folder, wall) if folder else None
-        except OSError:
-            return None
+        return _AsyncLiveLog(wall)
 
     def _tick(self, reposition=True):
         moved = False
@@ -240,11 +250,16 @@ class KeyBar(QWidget):
             return
         if self._log is not None:
             try:
-                events, at = self._log.drain() if hasattr(self._log, 'drain') else self._log.read()
+                if not local_log_allowed(fight.task):
+                    raise OSError('Non-local game window')
+                events, at = self._log.drain()
+                if self._log.gap:
+                    flow.reset_log()
             except (OSError, ValueError):  # 读不了就退回一串只算一下
                 self._log.close()
                 self._log = events = at = None
-            if at is not None:
+                flow.reset_log()
+            if at is not None and -0.1 <= fight.now - at <= LOG_DEAD:
                 moved |= flow.feed_log(events, at)
         now = fight.now
         moved |= flow.tick(now)

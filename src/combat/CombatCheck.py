@@ -8,7 +8,7 @@ from ok import find_boxes_by_name, Logger, calculate_color_percentage, TaskDisab
 from ok import find_color_rectangles, get_mask_in_color_range, is_pure_black
 from src import text_white_color
 from src.Labels import Labels
-from src.coco.recorder.timing import note_count, timed_task_method
+from src.coco.recorder.timing import note_count, note_log_signal, note_log_visual, timed_task_method
 from src.combat.frame_vote import confirm_state, target_and_health
 from src.combat.health_bar import local_health_bars
 from src.task.BaseWWTask import BaseWWTask
@@ -99,6 +99,7 @@ class CombatCheck(BaseWWTask):
         self.has_lavitator = False
         self.can_break = False
         self._last_f_break_done_at = 0.0
+        self._break_from_log = False
         self.scene.set_not_in_combat()
         return False
 
@@ -112,17 +113,17 @@ class CombatCheck(BaseWWTask):
     def check_f_break(self):
         if self.can_break:
             return True
-        log_brk = getattr(self, 'log_break_active', None)
-        if log_brk is not None:
-            brk_state = log_brk(since=getattr(self, '_last_f_break_done_at', 0.0))
-            if brk_state is True:
-                self.logger.debug('Client.log 检测到激活破弱按钮')
-                note_count(self, 'log_break_hits')
-                self.can_break = True
-                return True
         if self.find_one(Labels.f_break_full, threshold=0.92):
             self.logger.debug('检测到完整的 F 键破韧提示（f_break_full）')
             self.can_break = True
+            return True
+        log_brk = getattr(self, 'log_break_active', None)
+        if (not self._in_liberation and log_brk is not None
+                and log_brk(since=getattr(self, '_last_f_break_done_at', 0.0)) is True
+                and self._has_f_break_prompt()):
+            note_count(self, 'log_break_hits')
+            self.can_break = True
+            self._break_from_log = True
             return True
         if not self.can_break and not self._in_liberation and time.time() - self.last_break_check_time > 1:
             self.last_break_check_time = time.time()
@@ -131,12 +132,17 @@ class CombatCheck(BaseWWTask):
                 return True
 
     def f_break(self):
+        if self.can_break and getattr(self, '_break_from_log', False):
+            # A switch may have delayed the actual F press until the prompt changed.
+            self.can_break = self._has_f_break_prompt()
+            self._break_from_log = False
         if self.can_break or self.check_f_break():
             start = time.time()
             while time.time() - start < 0.5 or (time.time() - start < 5 and (self.can_break or self.check_f_break())):
                 self.send_key('f', after_sleep=0.1)
                 self.click(after_sleep=0.1)
                 self.can_break = False
+                self._break_from_log = False
             self._last_f_break_done_at = time.time()
             return True
 
@@ -185,11 +191,6 @@ class CombatCheck(BaseWWTask):
         if self._in_combat:
             if self.scene.in_combat() is not None:
                 return self.scene.in_combat()
-            log_state_fn = getattr(self, 'log_state', None)
-            log_state = log_state_fn() if log_state_fn is not None else None
-            if log_state is not None and log_state.in_liberation:
-                note_count(self, 'log_liberation_hits')
-                return True
             self.check_f_break()
             if current_char := self.get_current_char():
                 if current_char.skip_combat_check():
@@ -210,11 +211,17 @@ class CombatCheck(BaseWWTask):
             end_status = self.check_combat_end(has_health)
             if end_status is not None:
                 return end_status
-            if (log_state is not None and not has_health and log_state.in_fight is False
-                    and not getattr(self, '_abyss_combat_active', False)
-                    and log_state.in_fight_at >= getattr(self, 'combat_start', 0) + 0.5):
-                logger.info('Client.log 确认脱战（NotifyInFight: False）且无可见血条，跳过重锁')
-                return self.reset_to_false(reason='log NotifyInFight false')
+            since = getattr(self, 'combat_start', 0)
+            if not has_health and since:
+                state = self.log_state()
+                if state is not None:
+                    if self._revive_hint_confirmed(state, since):
+                        return self.reset_to_false(reason='revive popup')
+                    if (state.in_fight is False and state.in_fight_at >= since + 0.5
+                            and not getattr(self, '_abyss_combat_active', False)
+                            and state.recent_event('infight', state.in_fight_at)):
+                        note_log_signal(self, 'fight_end', state, state.in_fight_at, used=True)
+                        return self.reset_to_false(reason='log NotifyInFight false')
             budget = 30 if has_health else self.target_enemy_time_out
             retarget_timeout = max(0, budget - (time.monotonic() - check_started))
             note_count(self, 'relock_attempts')
@@ -246,6 +253,25 @@ class CombatCheck(BaseWWTask):
                 self.log_info(self.tr('enter combat {has_lavitator}').format(has_lavitator=self.has_lavitator))
                 self._in_combat = chars_loaded or self.load_chars()
                 return self._in_combat
+
+    def _revive_hint_confirmed(self, state, since):
+        stamp = state.revive_popup_at if state.revive_popup_open else 0
+        if not stamp:
+            # HpIsZero has no actor identity. A hidden party HUD justifies a
+            # template recheck, never assuming the player or a boss died.
+            hp_zero = state.recent_event('hp_zero', since)
+            if not hp_zero or self.in_team()[0]:
+                return False
+            stamp = hp_zero['t']
+        if stamp < since or stamp <= getattr(self, '_revive_checked_at', 0):
+            return False
+        self._revive_checked_at = stamp
+        note_log_signal(self, 'revive', state, stamp, used=True)
+        self.next_frame()
+        if not self.in_team()[0] and self.find_one('revive_confirm_hcenter_vcenter', threshold=0.8):
+            note_log_visual(self, 'revive', since)
+            return True
+        return False
 
     def in_combat(self, target=False):
         self.in_sleep_check = True
@@ -362,6 +388,18 @@ class CombatCheck(BaseWWTask):
         timeout = self.target_enemy_time_out if time_out is None else time_out
         return self._retry_target(start, timeout, check_health)
 
+    def _log_lock_hint(self, clicked_at):
+        if not clicked_at:
+            return False
+        state = self.log_state()
+        if (state is None or state.camera_mode != 'LockOn' or state.camera_mode_at < clicked_at
+                or state.camera_mode_at <= getattr(self, '_lock_checked_at', 0)
+                or not state.recent_event('cam', state.camera_mode_at)):
+            return False
+        self._lock_checked_at = state.camera_mode_at
+        note_log_signal(self, 'relock', state, state.camera_mode_at, used=True)
+        return True
+
     @timed_task_method('relock')
     def _retry_target(self, start, timeout, check_health):
         logger.info(f'丢失目标，尝试重新锁定，超时设为 {timeout} 秒')
@@ -371,16 +409,26 @@ class CombatCheck(BaseWWTask):
             interval, settle = CLOUD_RETARGET_INTERVAL, CLOUD_RETARGET_SETTLE
         else:
             interval, settle = RETARGET_CLICK_INTERVAL, RETARGET_SETTLE
+        clicked_at = 0.0
         while time.monotonic() - start < timeout:
             # 点锁定键 -> 等游戏应用锁定 -> 刷新帧 -> 再判定。
             # 不能用点击前的旧帧判定后马上补点: 已锁定时再按中键会解除锁定。
             # 使用 BaseTask.sleep 避免经由 BaseWWTask.sleep -> check_for_monthly_card 重入 in_combat。
+            if not is_browser and self._log_lock_hint(clicked_at):
+                self.next_frame()
+                if self.target_visible():
+                    note_log_visual(self, 'relock', clicked_at)
+                    return True
+            attempted_at = time.time()
             if self.middle_click(interval=interval):
+                clicked_at = attempted_at
                 remaining = timeout - (time.monotonic() - start)
                 if remaining > 0:
                     super(BaseWWTask, self).sleep(min(settle, remaining))
             self.next_frame()
             if self.target_visible():
+                if clicked_at:
+                    note_log_visual(self, 'relock', clicked_at)
                 return True
             if check_health:
                 # 云游戏分支的 target_visible() 已在当前帧检查过 check_health_bar()，避免重复识图

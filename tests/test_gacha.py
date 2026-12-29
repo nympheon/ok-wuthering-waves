@@ -43,6 +43,87 @@ class SourceTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = folder.name
+        self.path = Path(self.folder, 'Client.log')
+        self.cache = Path(self.folder, 'cache', 'link.json')
+        self.enterContext(mock.patch.object(source, 'LINK_CACHE_PATH', self.cache))
+
+    def test_active_log_bounded_reverse_read_preserves_split_links(self):
+        for encrypted in (False, True):
+            for split in (1, 13, 50, 100):
+                url = LINK.format('LATEST')
+                block = 256
+                text = (f'Log file open\n"{LINK.format("OLD")}"\n"{url}"\n'
+                        + 'x' * (block - len(url) + split - 2))
+                data = text.encode()
+                self.path.write_bytes(data.translate(ENC) if encrypted else data)
+                with mock.patch.object(source, 'READ_BLOCK', block), \
+                        mock.patch.object(source.mmap, 'mmap', side_effect=AssertionError('active file mapped')):
+                    self.assertEqual(source.link_in_log(self.path).player_id, 'LATEST')
+
+    def test_empty_or_changed_backup_mapping_falls_back_to_reads(self):
+        backup = Path(self.folder, 'Client-backup-null-2026.12.29-00.00.00.log')
+        backup.write_bytes(f'Log file open\n"{LINK.format("BACKUP")}"\n'.encode())
+        for exc in (OSError, ValueError, BufferError):
+            with mock.patch.object(source.mmap, 'mmap', side_effect=exc) as mapping:
+                self.assertEqual(source.link_in_log(backup).player_id, 'BACKUP')
+                mapping.assert_called_once()
+
+    def test_rotation_during_read_retries_new_active_log(self):
+        self.path.write_bytes(f'Log file open\n"{LINK.format("PREVIOUS")}"\n'.encode())
+        read = source._read_backwards
+
+        def rotate(*args):
+            result = read(*args)
+            if not self.path.with_suffix('.old').exists():
+                self.path.rename(self.path.with_suffix('.old'))
+                self.path.write_bytes(f'Log file open\n"{LINK.format("NEW")}"\n'.encode())
+            return result
+
+        with mock.patch.object(source, '_read_backwards', side_effect=rotate):
+            self.assertEqual(source.find_link([self.folder]).player_id, 'NEW')
+
+    def test_truncate_and_regrow_with_same_size_retries_latest_log(self):
+        self.path.write_bytes(f'Log file open\n"{LINK.format("OLD")}"\n'.encode())
+        read = source._read_backwards
+
+        def rewrite(*args):
+            result = read(*args)
+            if result.player_id == 'OLD':
+                self.path.write_bytes(f'Log file open\n"{LINK.format("NEW")}"\n'.encode())
+            return result
+
+        with mock.patch.object(source, '_read_backwards', side_effect=rewrite):
+            self.assertEqual(source.find_link([self.folder]).player_id, 'NEW')
+
+    def test_login_boundary_blocks_previous_account_including_cache_and_backup(self):
+        data = f'Log file open\n"{LINK.format("PREVIOUS")}"\n'.encode()
+        self.path.write_bytes(data.translate(ENC))
+        self.assertEqual(source.find_link([self.folder], use_cache=True).player_id, 'PREVIOUS')
+        self.assertTrue(self.cache.exists())
+        login = '[C#] LoginProcedure-OnSdkLogin-SDK登录成功\n'.encode()
+        self.path.write_bytes((data + login).translate(ENC))
+        Path(self.folder, 'Client-backup-null-2026.12.29-00.00.00.log').write_bytes(data)
+        with self.assertRaisesRegex(source.GachaError, '打开一次唤取记录页'):
+            source.find_link([self.folder], use_cache=True)
+        with self.path.open('ab') as f:
+            f.write(f'"{LINK.format("CURRENT")}"\n'.encode().translate(ENC))
+        self.assertEqual(source.find_link([self.folder], use_cache=True).player_id, 'CURRENT')
+        self.assertEqual(json.loads(self.cache.read_text())['player_id'], 'CURRENT')
+
+    def test_cache_rejects_unrelated_source_wrong_host_or_expired_time(self):
+        self.path.write_bytes(f'Log file open\n"{LINK.format("ID")}"\n'.encode())
+        found = source.find_link([self.folder], use_cache=True)
+        self.path.write_bytes(b'Log file open\n')
+        self.assertEqual(source.find_link([self.folder], use_cache=True), found)
+        cached = json.loads(self.cache.read_text())
+        with tempfile.TemporaryDirectory() as other:
+            Path(other, 'Client.log').write_bytes(b'Log file open\n')
+            with self.assertRaises(source.GachaError):
+                source.find_link([other], use_cache=True)
+        for bad in ({'host_suffix': 'example.net'}, {'saved_at': 1}, {'saved_at': float('inf')}, {'source': None}):
+            self.cache.write_text(json.dumps({**cached, **bad}), encoding='utf-8')
+            with self.assertRaises(source.GachaError):
+                source.find_link([self.folder], use_cache=True)
 
     def test_last_link_in_encrypted_log(self):
         text = f'open "{LINK.format("OLD")}"\r\nopen "{LINK.format("NEW")}"\r\nend\r\n'
@@ -73,12 +154,19 @@ class SourceTest(unittest.TestCase):
 
     def test_expired_link_leaks_nothing(self):
         link = source.pasted_link(LINK.format('SECRET'))
+        self.path.write_bytes(f'Log file open\n"{LINK.format("LOCAL")}"\n'.encode())
+        local = source.find_link([self.folder], use_cache=True)
         answer = mock.MagicMock()
         answer.__enter__.return_value.read.return_value = b'{"code": -1, "message": "SECRET RECORD"}'
         with mock.patch.object(source, 'open_url', return_value=answer), mock.patch.object(source, 'find_link') as find, \
                 mock.patch.object(source, 'logger') as log, self.assertRaisesRegex(source.GachaError, '过期') as raised:
             source.read_pools(link)
         find.assert_not_called()
+        self.assertTrue(self.cache.exists())
+        with mock.patch.object(source, 'open_url', return_value=answer), \
+                mock.patch.object(source, 'find_link', return_value=local), self.assertRaises(source.GachaError):
+            source.read_pools()
+        self.assertFalse(self.cache.exists())
         for secret in ('SECRET', 'RECORD', 'RES', 'SVR'):
             self.assertNotIn(secret, str(raised.exception) + str(log.mock_calls))
 

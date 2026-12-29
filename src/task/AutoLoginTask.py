@@ -23,31 +23,28 @@ class AutoLoginTask(BaseWWTask, TriggerTask):
         self.description = "Auto Login After Game Starts"
 
     def run(self):
-        state = self.log_state()
-        if state is not None and state.month_card_open and self.monthly_card_config.get('Check Monthly Card'):
-            if self.handle_monthly_card():
-                self._monthly_card_deadline = 0
-                return True
         if self.logged_in:
             # The world is visible for a moment before the monthly card covers it.
-            if time.monotonic() < self._monthly_card_deadline and self.handle_monthly_card():
+            scheduled = time.monotonic() < self._monthly_card_deadline
+            check = self.handle_monthly_card if scheduled else self.check_monthly_card_hint
+            if self.monthly_card_config.get('Check Monthly Card') and check():
                 self._monthly_card_deadline = 0
                 return True
         elif self.scene.in_team(self.in_team_and_world):
             self.logged_in = True
-            if state is not None and state.login_success_at > 0 and time.time() - state.login_success_at < 30:
-                self._saw_login = True
             self._after_login()
         else:
             result = self.wait_login()
-            if self.login_screen_visible or (
-                    state is not None and state.login_success_at > 0 and time.time() - state.login_success_at < 30):
+            if self.login_screen_visible:
                 self._saw_login = True
             if self.logged_in:
                 self._after_login()
             return result
 
     def _after_login(self):
-        if self._saw_login and self.monthly_card_config.get('Check Monthly Card'):
+        state = self.log_state() if not self._saw_login else None
+        just_logged_in = (state is not None and state.login_success_at > 0
+                          and 0 <= time.time() - state.login_success_at < 30)
+        if (self._saw_login or just_logged_in) and self.monthly_card_config.get('Check Monthly Card'):
             self._monthly_card_deadline = time.monotonic() + LOGIN_MONTHLY_CARD_WINDOW
         self._saw_login = False

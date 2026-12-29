@@ -14,7 +14,7 @@ import cv2
 from src import cloud_compat
 from src.Labels import Labels
 from src.coco.macrokit import EMPTY_TEAM_HUD, update_team_hud
-from src.coco.recorder.timing import note_reuse
+from src.coco.recorder.timing import note_reuse, observe_log_state
 from src.game_launcher import wait_for_update_restart
 from src.scene.WWScene import WWScene
 
@@ -387,7 +387,9 @@ class BaseWWTask(BaseTask):
                              key=key)
 
     def check_for_monthly_card(self):
-        if not getattr(self, 'in_sleep_check', False) and self.should_check_monthly_card():
+        if getattr(self, 'in_sleep_check', False):
+            return 0
+        if self.should_check_monthly_card() and hasattr(self, 'in_combat'):
             start = time.time()
             logger.info('开始检查月卡奖励')
             if self.in_combat():
@@ -399,7 +401,23 @@ class BaseWWTask(BaseTask):
                 logger.info(f'月卡奖励等待结束，检测结果 {monthly_card}')
                 cost = time.time() - start
                 return cost
+        elif not getattr(self, '_in_combat', False):
+            start = time.monotonic()
+            if self.check_monthly_card_hint():
+                return time.monotonic() - start
         return 0
+
+    def check_monthly_card_hint(self):
+        """A new popup can request one visual check, never the scheduled two-minute wait."""
+        if (not getattr(self, 'monthly_card_config', {}).get('Check Monthly Card')
+                or getattr(self, 'in_sleep_check', False)):
+            return False
+        state = self.log_state()
+        if (state is None or not state.month_card_open
+                or state.month_card_at <= getattr(self, '_checked_month_card_at', 0.0)):
+            return False
+        self._checked_month_card_at = state.month_card_at
+        return self.handle_monthly_card()
 
     def in_realm(self):
         return (not getattr(self, 'treat_as_not_in_realm', False)
@@ -601,29 +619,23 @@ class BaseWWTask(BaseTask):
         """Return fresh LiveCombatState when local PC Client.log fusion is active, else None."""
         hub = getattr(self, '_gamelog_hub', None)
         if hub is None:
-            window = getattr(getattr(getattr(self, 'executor', None), 'interaction', None), 'hwnd_window', None)
-            if window is None or not getattr(window, 'hwnd', 0) or getattr(window, 'is_child_session', False):
-                return None
-            from src.coco.gamelog_hub import get_gamelog_hub, is_live_fusion_enabled
-            if not is_live_fusion_enabled():
-                return None
-            try:
-                if self.is_browser():
-                    return None
-            except AttributeError:
+            from src.coco.gamelog_hub import get_gamelog_hub, is_live_fusion_enabled, local_log_allowed
+            if not local_log_allowed(self) or not is_live_fusion_enabled():
                 return None
             hub = get_gamelog_hub(auto_start=True)
             if hub is None or not hub.running:
                 return None
-        hub.set_combat_active(bool(getattr(self, '_in_combat', False)))
+        if getattr(self, '_in_combat', False):
+            hub.set_combat_active(True)
+            self._active_gamelog_hub = hub
         snap = hub.snapshot()
-        return snap if snap.is_fresh(max_age=max_age) else None
+        observe_log_state(self, snap)
+        return snap.for_control() if snap.is_fresh(max_age=max_age) else None
 
     def should_check_monthly_card(self):
-        state = self.log_state()
-        if state is not None and state.month_card_open:
-            return True
-        if self.next_monthly_card_start > 0:
+        if not getattr(self, 'monthly_card_config', {}).get('Check Monthly Card', True):
+            return False
+        if getattr(self, 'next_monthly_card_start', 0) > 0:
             if 0 < time.time() - self.next_monthly_card_start < 120:
                 return True
         return False
@@ -632,14 +644,7 @@ class BaseWWTask(BaseTask):
         return super().sleep(timeout - self.check_for_monthly_card())
 
     def wait_in_team_and_world(self, time_out=10, raise_if_not_found=True, esc=False):
-        def _ready():
-            state = self.log_state()
-            if state is not None and state.loading:
-                self.sleep(0.15)
-                return False
-            return self.in_team_and_world()
-
-        success = self.wait_until(_ready, time_out=time_out, raise_if_not_found=raise_if_not_found,
+        success = self.wait_until(self.in_team_and_world, time_out=time_out, raise_if_not_found=raise_if_not_found,
                                   post_action=lambda: self.back(after_sleep=2) if esc else None)
         if success:
             self.sleep(0.5)
@@ -1016,20 +1021,23 @@ class BaseWWTask(BaseTask):
 
     def handle_monthly_card(self):
         monthly_card = self.find_monthly_card()
-        # self.screenshot('monthly_card1')
         if monthly_card is not None:
-            # self.screenshot('monthly_card1')
+            # sleep() can itself probe for a monthly card. Suppress nested checks
+            # while the two clicks are being sent, including on the login path.
+            previous = getattr(self, 'in_sleep_check', False)
             self.log_info(self.tr('monthly_card found click'))
-            self.click_relative(0.50, 0.89)
-            self.sleep(2)
-            # self.screenshot('monthly_card2')
-            self.click_relative(0.50, 0.89)
-            self.sleep(2)
-            self.wait_until(self.in_team_and_world, time_out=10,
-                            post_action=lambda: self.click_relative(0.50, 0.89, after_sleep=1))
-            # self.screenshot('monthly_card3')
-            self.set_check_monthly_card(next_day=True)
-        # logger.debug(f'check_monthly_card {monthly_card}')
+            self.in_sleep_check = True
+            try:
+                self.click_relative(0.50, 0.89)
+                self.sleep(2)
+                self.click_relative(0.50, 0.89)
+                self.sleep(2)
+                self.wait_until(self.in_team_and_world, time_out=10,
+                                post_action=lambda: self.click_relative(0.50, 0.89, after_sleep=1))
+                self.set_check_monthly_card(next_day=True)
+                self._checked_month_card_at = time.time()
+            finally:
+                self.in_sleep_check = previous
         return monthly_card is not None
 
     @property

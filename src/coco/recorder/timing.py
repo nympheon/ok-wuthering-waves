@@ -1,12 +1,12 @@
 """Optional per-battle timing aggregates. All public durations are in seconds on input."""
 
 import sys
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import cache, wraps
 from threading import Lock, get_ident
-from time import monotonic
+from time import monotonic, time
 from weakref import ref
 
 import cv2
@@ -43,6 +43,60 @@ def note_count(task, key):
     timing = timing_for(getattr(task, 'executor', None), task)
     if timing is not None:
         timing.count(key)
+
+
+def observe_log_state(task, state):
+    timing = timing_for(getattr(task, 'executor', None), task)
+    if timing is not None:
+        timing.log_events(state)
+
+
+def _session_count(kind, outcome):
+    module = sys.modules.get('src.coco.gamelog_hub')
+    hub = getattr(module, '_HUB_SINGLETON', None)
+    if hub is not None and hub.running:
+        hub.count_signal(kind, outcome)
+
+
+def note_log_signal(task, kind, state, event_time, *, used=False):
+    if used:
+        _session_count(kind, 'used')
+    timing = timing_for(getattr(task, 'executor', None), task)
+    if timing is not None:
+        timing.log_events(state)
+        if used:
+            timing.log_used(kind, event_time)
+
+
+def note_log_visual(task, kind, since, *, char=None):
+    """Only call after actually observing the target, before a log-driven handoff."""
+    _session_count(kind, 'visual')
+    timing = timing_for(getattr(task, 'executor', None), task)
+    if timing is not None and since:
+        timing.log_visual(kind, since, char)
+
+
+def _signal_kind(event):
+    k = event['k']
+    if k == 'skill' and event.get('requested'):
+        return 'skill_request'
+    if k == 'infight':
+        return 'fight_start' if event['v'] else 'fight_end'
+    if k == 'stop':
+        return 'liberation' if event['x'] == 'u' else 'dungeon_freeze'
+    if k == 'ui':
+        from src.coco.gamelog_hub import REVIVE_VIEW_RE, SETTLEMENT_VIEW_RE
+        if REVIVE_VIEW_RE.search(event['n']):
+            return 'revive'
+        if SETTLEMENT_VIEW_RE.fullmatch(event['n']):
+            return 'settlement'
+    return _LOG_KINDS.get(k)
+
+
+_LOG_KINDS = {'possess': 'switch', 'swap_exec': 'switch_exec', 'brk': 'break', 'con': 'concerto', 'calabash': 'echo',
+              'dungeon_end': 'chest', 'cam': 'relock', 'settle': 'settlement',
+              'pdead': 'fallen', 'rej': 'skill_cd', 'swap_cd': 'switch_cd', 'use': 'concerto_use',
+              'skill': 'skill', 'skill_end': 'skill_end', 'brk_end': 'break_end'}
 
 
 def wgc_readbacks(executor):
@@ -165,6 +219,97 @@ class CombatTiming:
         self._last_input = None
         # The UI can stop recording while the executor is still in a timed call.
         self._lock = Lock()
+        self._log_started = monotonic()
+        self._log_last = None
+        self._last_used = {}
+        self._log_samples = defaultdict(lambda: deque(maxlen=512))
+        self._log_visual = defaultdict(lambda: deque(maxlen=256))
+        self._log_used = defaultdict(lambda: deque(maxlen=512))
+
+    def log_events(self, state):
+        """Compare only observed arrivals. File timestamps alone cannot establish a speedup."""
+        history = state.history
+        if not history or history[-1] is self._log_last:
+            return
+        observed = monotonic()
+        clock = time() - observed
+        with self._lock:
+            new = []
+            for event in reversed(history):
+                if event is self._log_last or event['seen'] < self._log_started:
+                    break
+                new.append(event)
+            self._log_last = history[-1]
+            for event in reversed(new):
+                kind = _signal_kind(event)
+                if kind is None:
+                    continue
+                if kind == 'relock' and event.get('mode') != 'LockOn':
+                    continue
+                lag = event['seen'] + clock - event['t']
+                if lag < -0.05 or lag > 6.0:
+                    self._counts[f'log/{kind}/stale'] += 1
+                    continue
+                self._durations[f'log/{kind}/read'].add(lag)
+                self._durations[f'log/{kind}/publish'].add(event['published'] - event['seen'])
+                self._durations[f'log/{kind}/observe'].add(observed - event['published'])
+                bp = event.get('bp')
+                if bp:
+                    from src.coco.gamelog_hub import normalize_bp
+                    bp = normalize_bp(bp)
+                    bp = state.aliases.get(bp, bp)
+                self._log_samples[kind].append((event['t'], observed, bp))
+                if kind == 'chest':
+                    self._log_samples['settlement'].append((event['t'], observed, bp))
+
+    def log_used(self, kind, stamp):
+        with self._lock:
+            if self._last_used.get(kind) == stamp:
+                return
+            self._last_used[kind] = stamp
+            self._counts[f'log/{kind}/used'] += 1
+            self._log_used[kind].append(stamp)
+
+    def log_visual(self, kind, since, char):
+        from src.coco.gamelog_hub import normalize_bp
+        name = normalize_bp(getattr(char, 'name', char))
+        now = monotonic()
+        with self._lock:
+            observations = self._log_visual[kind]
+            if observations and observations[-1][0] == since:
+                return
+            self._durations[f'log/{kind}/visual'].add(time() - since)
+            observations.append((since, time(), now, name))
+
+    def _compare_log(self, counts, ms):
+        # Compare at summary time so delayed events can still be paired. Samples with
+        # ambiguous causes or a log-triggered visual check are never credited as savings.
+        for kind, visuals in self._log_visual.items():
+            earlier, later = _Distribution(), _Distribution()
+            samples = self._log_samples[kind]
+            for since, until, observed, name in visuals:
+                candidates = [(t, arrival, bp) for t, arrival, bp in samples if since <= t <= until]
+                if not candidates and kind == 'switch':
+                    candidates = [(t, arrival, bp) for t, arrival, bp in self._log_samples['switch_exec']
+                                  if since <= t <= until]
+                if len(candidates) != 1:
+                    counts[f'log/{kind}/unpaired'] += 1
+                    continue
+                t, arrival, bp = candidates[0]
+                if name and name != bp:
+                    reason = 'conflict' if bp else 'unpaired'
+                    counts[f'log/{kind}/{reason}'] += 1
+                    continue
+                if t in self._log_used[kind] and arrival <= observed:
+                    counts[f'log/{kind}/assisted'] += 1
+                    continue
+                if arrival < observed:
+                    earlier.add(observed - arrival)
+                else:
+                    later.add(arrival - observed)
+            for label, dist in (('lead', earlier), ('late', later)):
+                if dist.count:
+                    ms[f'log/{kind}/{label}'] = dist.summary()
 
     def measure(self, key, seconds):
         with self._lock:
@@ -293,5 +438,8 @@ class CombatTiming:
             counts = dict(self._counts)
             if self._attempt is not None:
                 counts['switch_unfinished'] += 1
-            return {'ms': {name: values.summary() for name, values in self._durations.items()},
-                    'reuse': dict(self._reuse), 'counts': counts, 'runtime': dict(self._layout)}
+            ms = {name: values.summary() for name, values in self._durations.items()}
+            extra = Counter()
+            self._compare_log(extra, ms)
+            counts.update(extra)
+            return {'ms': ms, 'reuse': dict(self._reuse), 'counts': counts, 'runtime': dict(self._layout)}

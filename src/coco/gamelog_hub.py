@@ -9,23 +9,25 @@ Never reads game process memory and never persists raw log lines or secrets.
 """
 import atexit
 import collections
-import ctypes
-from ctypes import wintypes
 import os
 import re
 import threading
 import time
+from functools import cache
+from types import MappingProxyType
 
 from ok import Logger
 from ok.util.GlobalConfig import BASIC_GROUP_GAME
 from src.coco import gamelog_accel
+from src.coco.gamelog_watcher import _DirWatcher
 from src.coco.recorder import gamelog
-from src.coco.thread_priority import ecore_topology, pin_background_thread_to_ecores
+from src.coco.thread_priority import pin_background_thread_to_ecores
 
 logger = Logger.get_logger(__name__)
 
 FUSION_ENABLED_KEY = 'Client.log 实时融合加速'
-ACTIVE_POLL_SEC = 0.025   # 25 ms adaptive wakeup while combat/task is active
+ACTIVE_POLL_SEC = 0.010   # Fallback while fighting when an open writer delays directory notifications.
+SUBSCRIBER_POLL_SEC = 0.025
 IDLE_POLL_SEC = 0.150     # 150 ms wakeup while idle
 RETRY_OPEN_SEC = 1.5
 STALE_LOG_SEC = 3.5
@@ -89,8 +91,11 @@ BP_ALIASES = {
     'dengdeng': 'lumi',
     'qiushui': 'aalto',
 }
-_DYNAMIC_BP_ALIASES = {}
-_BP_ALIAS_LOCK = threading.Lock()
+HISTORY_SECONDS = 6.0
+HISTORY_LIMIT = 512
+# Control decisions are deliberately much shorter lived than replay and alias evidence.
+MAX_CONTROL_LAG = 0.45
+MAX_ULT_SECONDS = 7.0
 
 
 def add_gamelog_settings(basic):
@@ -103,16 +108,50 @@ def add_gamelog_settings(basic):
 
 
 def is_live_fusion_enabled():
-    """Read the Basic Options toggle without requiring GUI initialization."""
+    """Basic Options belongs to the executor in both headless and desktop ok-script."""
+    from ok import og
+    basic = getattr(getattr(og, 'executor', None), 'basic_options', None)
+    if basic is None:
+        config = getattr(og, 'global_config', None)
+        if config is None:
+            return False
+        try:
+            basic = config.get_config('Basic Options')
+        except (KeyError, RuntimeError):
+            return False
+    return bool(basic is not None and basic.get(FUSION_ENABLED_KEY, False))
+
+
+def local_log_allowed(task=None):
+    """Only attach an actual local Windows game window to a local log."""
+    source = _local_source(task)
+    if source is None:
+        return False
+    # A device switch can precede the next watcher wake-up. Do not expose the
+    # previous window's snapshot or pre-roll in that interval.
+    hub = _HUB_SINGLETON
+    return hub is None or not hub.running or hub._source is None or hub._source == source
+
+
+def _local_source(task=None):
+    from ok import og
+    executor = getattr(task, 'executor', None) if task is not None else getattr(og, 'executor', None)
+    manager = getattr(executor, 'device_manager', None) or getattr(og, 'device_manager', None)
     try:
-        from ok import og
-        app = getattr(og, 'app', None)
-        basic = getattr(app, 'basic_options', None)
-        if basic is not None and hasattr(basic, 'get'):
-            return bool(basic.get(FUSION_ENABLED_KEY, True))
-    except Exception:
-        pass
-    return True
+        if task is not None and getattr(task, 'is_browser', lambda: False)():
+            return None
+        if manager is not None:
+            device = manager.get_preferred_device()
+            if not device or device.get('device') != 'windows' or manager.uses_child_session():
+                return None
+        window = getattr(getattr(executor, 'interaction', None), 'hwnd_window', None)
+        if window is None:
+            window = getattr(manager, 'hwnd_window', None)
+        if window and getattr(window, 'hwnd', 0) and not getattr(window, 'is_child_session', False):
+            return window.hwnd, getattr(window, 'exe_full_path', None)
+        return None
+    except (AttributeError, RuntimeError, OSError):
+        return None
 
 
 def _raw_bp_key(name):
@@ -127,158 +166,68 @@ def normalize_bp(name):
     if not name:
         return ''
     key = _raw_bp_key(name)
-    if key in BP_ALIASES:
-        return BP_ALIASES[key]
-    return _DYNAMIC_BP_ALIASES.get(key, key)
+    return BP_ALIASES.get(key, key)
 
 
-def learn_bp_alias(bp_name, char_or_name):
-    """Dynamically bind an unseen game blueprint name to a visually confirmed EchoDesk char."""
-    if not bp_name or char_or_name is None:
-        return False
-    raw_key = _raw_bp_key(bp_name)
-    target = getattr(char_or_name, 'name', None) or str(char_or_name)
-    target_key = normalize_bp(target)
-    if not raw_key or not target_key or raw_key == target_key or raw_key in BP_ALIASES:
-        return False
-    with _BP_ALIAS_LOCK:
-        if _DYNAMIC_BP_ALIASES.get(raw_key) == target_key:
-            return False
-        _DYNAMIC_BP_ALIASES[raw_key] = target_key
-    return True
+@cache
+def _known_char_names():
+    from src.char.CharFactory import char_dict
+    return frozenset(normalize_bp(info['cls'].__name__) for info in char_dict.values())
 
 
-class _DirWatcher:
-    """Overlapped Win32 ReadDirectoryChangesW watcher for immediate NTFS flush wakeups."""
+def note_visual_switch(task, target, since):
+    """Record only a clear, independently recognized HUD result after a number key."""
+    hub = getattr(task, '_gamelog_hub', None) or _HUB_SINGLETON
+    if (not since or not isinstance(hub, GameLogHub) or not hub.running
+            or not local_log_allowed(task) or not is_live_fusion_enabled()):
+        return
+    name = normalize_bp(target.name)
+    known = _known_char_names()
+    if name in known:
+        hub.note_visual_switch(since, time.time(), name, known)
 
-    def __init__(self, folder):
-        self._dir_handle = None
-        self._dir_event = None
-        self._stop_event = None
-        self._buf = None
-        self._ov = None
-        self._pending = False
-        self._k32 = None
-        if os.name != 'nt' or not folder or not os.path.isdir(folder):
-            return
-        try:
-            k32 = ctypes.WinDLL('kernel32', use_last_error=True)
-            k32.CreateFileW.argtypes = [
-                wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
-                wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
-            ]
-            k32.CreateFileW.restype = wintypes.HANDLE
-            k32.CreateEventW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
-            k32.CreateEventW.restype = wintypes.HANDLE
-            k32.SetEvent.argtypes = [wintypes.HANDLE]
-            k32.SetEvent.restype = wintypes.BOOL
-            k32.ResetEvent.argtypes = [wintypes.HANDLE]
-            k32.ResetEvent.restype = wintypes.BOOL
-            k32.CancelIo.argtypes = [wintypes.HANDLE]
-            k32.CancelIo.restype = wintypes.BOOL
-            k32.CloseHandle.argtypes = [wintypes.HANDLE]
-            k32.CloseHandle.restype = wintypes.BOOL
-            k32.WaitForMultipleObjects.argtypes = [
-                wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE), wintypes.BOOL, wintypes.DWORD,
-            ]
-            k32.WaitForMultipleObjects.restype = wintypes.DWORD
-            k32.ReadDirectoryChangesW.argtypes = [
-                wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD,
-                ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID, wintypes.LPVOID,
-            ]
-            k32.ReadDirectoryChangesW.restype = wintypes.BOOL
 
-            invalid = wintypes.HANDLE(-1).value
-            # FILE_LIST_DIRECTORY (1), FILE_SHARE_READ|WRITE|DELETE (7),
-            # OPEN_EXISTING (3), FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED (0x42000000)
-            hdir = k32.CreateFileW(folder, 0x0001, 0x7, None, 3, 0x42000000, None)
-            if not hdir or hdir == invalid:
-                return
-            hevt = k32.CreateEventW(None, True, False, None)
-            hstop = k32.CreateEventW(None, True, False, None)
-            if not hevt or not hstop:
-                if hevt:
-                    k32.CloseHandle(hevt)
-                if hstop:
-                    k32.CloseHandle(hstop)
-                k32.CloseHandle(hdir)
-                return
+class _SwitchAliases:
+    """Join independent HUD observations to possess events by occurrence time, never arrival order."""
 
-            class _OVERLAPPED(ctypes.Structure):
-                _fields_ = [
-                    ('Internal', ctypes.c_size_t),
-                    ('InternalHigh', ctypes.c_size_t),
-                    ('Offset', wintypes.DWORD),
-                    ('OffsetHigh', wintypes.DWORD),
-                    ('hEvent', wintypes.HANDLE),
-                ]
+    def __init__(self):
+        self.pending = collections.deque(maxlen=16)
+        self.aliases = {}
+        self.votes = {}
+        self.last_press = 0.0
+        self.last_end = 0.0
 
-            self._k32 = k32
-            self._dir_handle = hdir
-            self._dir_event = hevt
-            self._stop_event = hstop
-            self._buf = ctypes.create_string_buffer(4096)
-            self._ov = _OVERLAPPED()
-            self._ov.hEvent = hevt
-            self._arm()
-        except Exception:
-            self.close()
+    def observe(self, since, confirmed, target, known):
+        if since <= self.last_end and since > self.last_press:
+            # Two different inputs with overlapping evidence are not independent.
+            if self.pending:
+                self.pending.pop()
+            self.last_press, self.last_end = since, max(self.last_end, confirmed)
+        elif since > self.last_press and since <= confirmed:
+            self.pending.append((since, confirmed, target, known))
+            self.last_press, self.last_end = since, confirmed
 
-    @property
-    def usable(self):
-        return self._dir_handle is not None
-
-    def _arm(self):
-        if not self._dir_handle or self._pending:
-            return
-        self._k32.ResetEvent(self._dir_event)
-        self._ov.Internal = 0
-        self._ov.InternalHigh = 0
-        returned = wintypes.DWORD(0)
-        # FILE_NOTIFY_CHANGE_FILE_NAME (0x1) | SIZE (0x8) | LAST_WRITE (0x10)
-        ok = self._k32.ReadDirectoryChangesW(
-            self._dir_handle, self._buf, len(self._buf), False, 0x19,
-            ctypes.byref(returned), ctypes.byref(self._ov), None,
-        )
-        self._pending = bool(ok)
-
-    def wait(self, timeout_sec):
-        if not self._dir_handle:
-            return False
-        if not self._pending:
-            self._arm()
-        handles = (wintypes.HANDLE * 2)(self._stop_event, self._dir_event)
-        rc = self._k32.WaitForMultipleObjects(2, handles, False, max(1, int(timeout_sec * 1000)))
-        if rc == 0:  # stop_event
-            return True
-        if rc == 1:  # dir_event fired
-            self._pending = False
-            self._arm()
-        return False
-
-    def signal_stop(self):
-        if self._k32 and self._stop_event:
-            self._k32.SetEvent(self._stop_event)
-
-    def close(self):
-        k32 = self._k32
-        if not k32:
-            return
-        if self._dir_handle:
-            try:
-                k32.CancelIo(self._dir_handle)
-            except Exception:
-                pass
-            k32.CloseHandle(self._dir_handle)
-            self._dir_handle = None
-        if self._dir_event:
-            k32.CloseHandle(self._dir_event)
-            self._dir_event = None
-        if self._stop_event:
-            k32.CloseHandle(self._stop_event)
-            self._stop_event = None
-        self._pending = False
-        self._k32 = None
+    def update(self, history, now):
+        # Let the complete write batch arrive. Nothing on the combat thread waits for it.
+        while self.pending and self.pending[0][1] <= now - 0.75:
+            start, end, target, known = self.pending.popleft()
+            if now - start > HISTORY_SECONDS:
+                continue
+            matches = [ev for ev in history if ev['k'] == 'possess' and start <= ev['t'] <= end]
+            if len(matches) != 1:
+                continue
+            raw = _raw_bp_key(matches[0]['bp'])
+            if not raw or raw in BP_ALIASES or raw in known or raw in BP_ALIASES.values():
+                continue
+            old = self.votes.get(raw)
+            if old is None:
+                if len(self.votes) < 128:
+                    self.votes[raw] = (target, start)
+            elif old[0] != target:
+                self.aliases.pop(raw, None)
+                self.votes[raw] = (None, start)  # ambiguous for this session
+            elif old[1] != start:
+                self.aliases[raw] = target
 
 
 class LiveCombatState:
@@ -322,6 +271,7 @@ class LiveCombatState:
         self.party_refresh_seq = 0
         self.party_refresh_at = 0.0
 
+        self.last_skill_request = None
         self.last_skill_cast = None    # (wall, eid, skill_id, name, how)
         self.last_skill_reject = None  # (wall, eid, skill_id, name, cur_skill, reason)
 
@@ -361,189 +311,277 @@ class LiveCombatState:
         self.last_chunk_mono = 0.0
         self.events_processed = 0
 
-    def apply(self, events, log_wall, actors, now_mono):
-        if actors:
-            for eid, info in actors.items():
-                self.actors[eid] = info
-                if info.get('kind') == 'Player':
-                    self.player_eids.add(eid)
-                    bp = info.get('bp') or ''
-                    if bp:
-                        self.eid_to_bp[eid] = bp
-                        self.bp_to_eid[normalize_bp(bp)] = eid
-        if log_wall is not None:
-            self.last_log_wall = max(self.last_log_wall, log_wall)
-            self.last_chunk_mono = now_mono
+        self.history = collections.deque(maxlen=HISTORY_LIMIT)
+        self.aliases = {}
+        self.scene_at = 0.0
+        self.fight_at = 0.0
+        self.month_card_at = self.loading_at = self.revive_popup_at = 0.0
+        self.last_liberation_eid = self.break_eid = None
+        self.airborne_at = {}
+        self.death_at = {}
+        self._break_change = self._con_change = self._ult_change = self._settle_change = 0.0
+        self._spent = {}
+        self._last_alive = {}
 
+    def _reset_combat(self, t):
+        self.fight_at = t
+        self.break_active = self.settlement_active = self.in_liberation = False
+        self._break_change = self._con_change = self._ult_change = self._settle_change = t
+        self.last_possess_at = self.last_swap_at = self.last_liberation_duration = 0.0
+        self.active_bp = self.last_possess_bp = self.concerto_full_bp = ''
+        self.last_swap_to_eid = self.last_swap_from_eid = self.active_eid = None
+        self.concerto_full_eid = self.liberation_eid = self.last_liberation_eid = None
+        self.last_skill_request = self.last_skill_cast = self.last_skill_reject = None
+        self._spent.clear()
+        self._last_alive.clear()
+        self.dead_player_bps.clear()
+        self.dead_player_eids.clear()
+        self.death_at.clear()
+        self.airborne_at.clear()
+        self.player_airborne.clear()
+        self.revive_popup_open = self.dungeon_freeze = False
+
+    def _register_players(self, actors):
+        # The parser owns monster attribution. Publishing all historical monsters made
+        # each small append progressively more expensive.
+        for eid, info in actors.items():
+            bp = info.get('bp') or ''
+            if info.get('kind') != 'Player' or not bp:
+                if eid in self.player_eids:
+                    self._forget_player(eid)
+                continue
+            if self.eid_to_bp.get(eid) == bp:
+                continue
+            if eid in self.player_eids:
+                self._forget_player(eid)
+            if len(self.player_eids) >= 128:
+                self._forget_player(next(iter(self.eid_to_bp)))
+            self.player_eids.add(eid)
+            self.eid_to_bp[eid] = bp
+            self.bp_to_eid[normalize_bp(bp)] = eid
+            self.actors[eid] = MappingProxyType(dict(info))
+
+    def _forget_player(self, eid):
+        bp = normalize_bp(self.eid_to_bp.pop(eid))
+        if self.bp_to_eid.get(bp) == eid:
+            self.bp_to_eid.pop(bp)
+        self.actors.pop(eid, None)
+        self.player_eids.discard(eid)
+        self._spent.pop(eid, None)
+        self._last_alive.pop(bp, None)
+        self.player_airborne.pop(eid, None)
+        self.airborne_at.pop(eid, None)
+        self.dead_player_eids.discard(eid)
+        self.dead_player_bps.discard(bp)
+        self.death_at.pop(bp, None)
+
+    def _alive(self, bp, t):
+        key = normalize_bp(bp)
+        if key and key in self.bp_to_eid:
+            self._last_alive[key] = max(self._last_alive.get(key, 0), t)
+        if key in self.death_at and self.death_at[key] <= t:
+            self.dead_player_bps.discard(key)
+            self.dead_player_eids.discard(self.bp_to_eid.get(key))
+            del self.death_at[key]
+
+    def apply(self, events, log_wall, actors, now_mono, *, read_mono=None):
+        if actors:
+            self._register_players(actors)
+        if log_wall is not None:
+            self.last_log_wall = log_wall
+            self.last_chunk_mono = now_mono
+        while self.history and self.history[0]['seen'] < now_mono - HISTORY_SECONDS:
+            self.history.popleft()
+
+        batch = collections.deque(maxlen=HISTORY_LIMIT) if events else None
         for ev in events:
             self.events_processed += 1
-            k = ev.get('k')
-            t = ev.get('t', 0.0)
+            k = ev['k']
+            t = ev['t']
             w = ev.get('w')
+            # Keep a private copy for delayed attribution. Nothing in the parser can
+            # subsequently turn a published skill into a rejection.
+            record = dict(ev, seq=self.events_processed, seen=read_mono or now_mono)
+            if w is not None and w in self.eid_to_bp:
+                record.setdefault('bp', self.eid_to_bp[w])
+            if 'names' in record:
+                record['names'] = tuple(record['names'])
+            batch.append(record)
+            if t < self.scene_at:
+                continue
             if k == 'skill':
-                self.last_skill_cast = (t, w, ev.get('id'), ev.get('n', ''), ev.get('how', ''))
+                skill = (t, w, ev.get('id'), ev.get('n', ''), ev.get('how', ''))
+                if ev.get('requested'):
+                    if self.last_skill_request is None or t >= self.last_skill_request[0]:
+                        self.last_skill_request = skill
+                elif self.last_skill_cast is None or t >= self.last_skill_cast[0]:
+                    self.last_skill_cast = skill
+                    self._alive(self.eid_to_bp.get(w), t)
             elif k == 'rej':
                 self.last_skill_reject = (
                     t, w, ev.get('id'), ev.get('n', ''), ev.get('cur', ''), ev.get('why', ''),
                 )
-            elif k == 'stop':
-                kind = ev.get('x')
-                ended = ev.get('t2') is not None
-                if kind == 'u':
-                    if not ended:
-                        self.in_liberation = True
-                        self.liberation_eid = w
-                        self.liberation_started_at = t
-                    else:
-                        self.in_liberation = False
-                        self.liberation_ended_at = ev['t2']
-                        self.last_liberation_duration = max(0.0, ev['t2'] - t)
-                elif kind == 'd':
-                    self.dungeon_freeze = not ended
-            elif k == 'stop_end':
-                kind = ev.get('x')
-                if kind == 'u':
+            elif k in ('stop', 'stop_end'):
+                end = ev.get('t2') if k == 'stop' else t
+                if ev.get('x') == 'd':
+                    self.dungeon_freeze = end is None
+                    continue
+                if ev.get('x') != 'u' or t < self._ult_change:
+                    continue
+                if end is None:
+                    self.in_liberation = True
+                    self.liberation_eid = w
+                    self._ult_change = self.liberation_started_at = t
+                    self.last_liberation_duration = 0.0
+                    self.last_liberation_eid = None
+                else:
+                    start = t if k == 'stop' else ev.get('t0')
+                    if k == 'stop_end' and (not self.in_liberation or w != self.liberation_eid
+                                            or start != self.liberation_started_at):
+                        continue
+                    self._ult_change = end
                     self.in_liberation = False
-                    self.liberation_ended_at = t
-                    t0 = ev.get('t0') or self.liberation_started_at
-                    if t0 and t >= t0:
-                        self.last_liberation_duration = max(0.0, t - t0)
-                elif kind == 'd':
-                    self.dungeon_freeze = False
-            elif k == 'con':
+                    if start is not None and 0 < end - start <= MAX_ULT_SECONDS:
+                        self.liberation_started_at = start
+                        self.liberation_ended_at = end
+                        self.last_liberation_duration = end - start
+                        self.last_liberation_eid = w
+            elif k == 'con' and t >= self._con_change and t > self._spent.get(w, 0):
                 self.concerto_full_eid = w
                 self.concerto_full_bp = self.eid_to_bp.get(w, '')
-                self.concerto_full_at = t
+                self._con_change = self.concerto_full_at = t
             elif k == 'use':
-                self.concerto_consumed_at = t
-                if self.concerto_full_eid == w:
+                if w in self.player_eids:
+                    self._spent[w] = max(t, self._spent.get(w, 0))
+                self.concerto_consumed_at = max(t, self.concerto_consumed_at)
+                if self.concerto_full_eid == w and t >= self._con_change:
+                    self._con_change = t
                     self.concerto_full_eid = None
                     self.concerto_full_bp = ''
-            elif k == 'swap':
-                self.last_swap_at = t
-                self.last_swap_to_eid = w
-                if ev.get('out') is not None:
-                    self.last_swap_from_eid = ev['out']
-                self.active_eid = w
-                if w in self.eid_to_bp:
-                    self.active_bp = self.eid_to_bp[w]
-                if self.concerto_full_eid is not None and self.concerto_full_eid != w:
-                    self.concerto_full_eid = None
-                    self.concerto_full_bp = ''
-            elif k == 'swap_exec':
-                self.last_swap_at = t
-                self.last_swap_from_eid = ev.get('from')
-                self.last_swap_to_eid = w
-                self.active_eid = w
-                if w in self.eid_to_bp:
-                    self.active_bp = self.eid_to_bp[w]
-                if self.concerto_full_eid is not None and self.concerto_full_eid != w:
-                    self.concerto_full_eid = None
-                    self.concerto_full_bp = ''
-                self.settlement_active = False
-            elif k == 'possess':
-                bp = ev.get('bp', '')
-                if bp:
-                    self.last_possess_bp = bp
+            elif k in ('swap', 'swap_exec', 'possess'):
+                if t < max(self.last_possess_at, self.last_swap_at, self.fight_at):
+                    continue
+                if k == 'possess':
+                    bp = ev.get('bp', '')
+                    self.last_possess_bp = self.active_bp = bp
                     self.last_possess_at = t
-                    self.active_bp = bp
-                    eid = self.bp_to_eid.get(normalize_bp(bp))
-                    if eid is not None:
-                        self.active_eid = eid
+                    self.active_eid = self.bp_to_eid.get(normalize_bp(bp))
+                    self._alive(bp, t)
+                else:
+                    self.last_swap_at = t
+                    self.last_swap_to_eid = self.active_eid = w
+                    self.last_swap_from_eid = ev.get('from', ev.get('out'))
+                    self.active_bp = self.eid_to_bp.get(w, '')
+                    if self.active_bp != self.last_possess_bp:
+                        self.last_possess_bp = ''
+                        self.last_possess_at = 0.0
+                    if k == 'swap_exec':
+                        self._alive(self.active_bp, t)
+                if t >= self._con_change and self.concerto_full_eid != self.active_eid:
+                    self._con_change = t
+                    self.concerto_full_eid = None
+                    self.concerto_full_bp = ''
             elif k == 'swap_cd':
                 self.swap_cd_reset_at = t
-            elif k == 'team_refresh':
-                if ev.get('phase') == 'end':
-                    self.party_refresh_seq += 1
-                    self.party_refresh_at = t
-                    self.dead_player_eids.clear()
-                    self.dead_player_bps.clear()
-                    self.revive_popup_open = False
-            elif k == 'brk':
+            elif k == 'team_refresh' and ev.get('phase') == 'end' and t > self.party_refresh_at:
+                self.party_refresh_seq += 1
+                self.party_refresh_at = t
+                self.dead_player_eids.clear()
+                self.dead_player_bps.clear()
+                self.death_at.clear()
+                self.revive_popup_open = False
+            elif k == 'brk' and t >= self._break_change:
                 self.break_active = True
-                self.break_at = t
-            elif k == 'brk_press':
-                self.break_pressed_at = t
+                self.break_eid = w
+                self._break_change = self.break_at = t
+            elif k in ('brk_press', 'brk_end') and t >= self._break_change:
+                if w is not None and self.break_eid is not None and w != self.break_eid:
+                    continue
+                self._break_change = t
                 self.break_active = False
-            elif k == 'brk_end':
-                self.break_active = False
-                self.break_ended_at = t
-            elif k == 'infight':
+                if k == 'brk_press':
+                    self.break_pressed_at = t
+                else:
+                    self.break_ended_at = t
+            elif k == 'infight' and t >= max(self.in_fight_at, self.fight_at):
                 val = bool(ev.get('v'))
+                if val and self.in_fight is not True:
+                    self._reset_combat(t)
                 self.in_fight = val
                 self.in_fight_at = t
-                if val:
-                    self.settlement_active = False
-                else:
-                    self.break_active = False
-                    self.in_liberation = False
-            elif k == 'cam':
+                if not val:
+                    self.break_active = self.in_liberation = False
+                    self._break_change = self._ult_change = t
+            elif k == 'cam' and t >= self.camera_mode_at:
                 self.camera_mode = ev.get('mode', '')
                 self.camera_mode_at = t
-            elif k == 'cam_exit':
+            elif k == 'cam_exit' and t >= self.camera_mode_at:
                 if self.camera_mode == ev.get('mode'):
                     self.camera_mode = ''
                     self.camera_mode_at = t
-            elif k == 'pos':
-                if w is not None:
-                    self.player_airborne[w] = ev.get('new', '') == 'Air'
-            elif k == 'dead' or k == 'hp_zero':
+            elif k == 'pos' and w in self.player_eids and t >= self.airborne_at.get(w, self.fight_at):
+                self.player_airborne[w] = ev.get('new', '') == 'Air'
+                self.airborne_at[w] = t
+            elif k in ('dead', 'hp_zero'):
                 self.last_monster_dead_at = t
-            elif k == 'pdead':
-                if w in self.player_eids:
+            elif k == 'pdead' and t >= max(self.fight_at, self.party_refresh_at):
+                if w in self.player_eids and not (w == self.active_eid and self.last_possess_at >= t):
+                    bp = normalize_bp(self.eid_to_bp[w])
+                    if t <= max(self._last_alive.get(bp, 0), self.death_at.get(bp, 0)):
+                        continue
                     self.dead_player_eids.add(w)
-                    bp = self.eid_to_bp.get(w, '')
-                    if bp:
-                        self.dead_player_bps.add(normalize_bp(bp))
+                    self.dead_player_bps.add(bp)
+                    self.death_at[bp] = t
                     self.last_player_dead_at = t
-            elif k == 'settle':
+            elif k in ('settle', 'dungeon_end') and t >= self._settle_change:
+                if k == 'dungeon_end':
+                    self.dungeon_ended_at = t
                 self.settlement_active = True
-                self.settlement_at = t
-                self.in_liberation = False
-                self.break_active = False
-            elif k == 'dungeon_end':
-                self.dungeon_ended_at = t
-                self.settlement_active = True
-                self.settlement_at = max(self.settlement_at, t)
-                self.in_liberation = False
-                self.break_active = False
-            elif k == 'dungeon_info':
+                self._settle_change = self.settlement_at = t
+                self.in_liberation = self.break_active = False
+                self._break_change = self._ult_change = t
+            elif k == 'dungeon_info' and t >= self.fight_at:
                 self.dungeon_id = ev.get('id')
-                self.settlement_active = False
-                self.dead_player_eids.clear()
-                self.dead_player_bps.clear()
-                self.revive_popup_open = False
+                self._reset_combat(t)
             elif k == 'ui':
                 name = ev.get('n', '')
                 if name:
                     self.open_views.add(name)
-                    if name in MONTH_CARD_VIEWS:
+                    if name in MONTH_CARD_VIEWS and t >= self.month_card_at:
+                        self.month_card_at = t
                         self.month_card_open = True
                     elif name == INTERACT_VIEW:
                         self.interact_open = True
                         self.interact_at = t
-                    elif name == LOADING_VIEW:
+                    elif name == LOADING_VIEW and t >= self.loading_at:
+                        self.loading_at = t
                         self.loading = True
-                    elif SETTLEMENT_VIEW_RE.search(name):
+                    elif SETTLEMENT_VIEW_RE.fullmatch(name) and t >= self._settle_change:
+                        self._settle_change = t
                         self.settlement_active = True
                         self.settlement_at = t
-                    elif REVIVE_VIEW_RE.search(name):
+                    elif REVIVE_VIEW_RE.search(name) and t >= self.revive_popup_at:
+                        self.revive_popup_at = t
                         self.revive_popup_open = True
             elif k == 'ui_close':
                 name = ev.get('n', '')
                 if name:
                     self.open_views.discard(name)
                     self.blocking_views.discard(name)
-                    if name in MONTH_CARD_VIEWS:
+                    if name in MONTH_CARD_VIEWS and t >= self.month_card_at:
+                        self.month_card_at = t
                         self.month_card_open = False
                     elif name == INTERACT_VIEW:
                         self.interact_open = False
                         self.interact_text = ''
-                    elif name == LOADING_VIEW:
+                    elif name == LOADING_VIEW and t >= self.loading_at:
+                        self.loading_at = t
                         self.loading = False
-                    elif SETTLEMENT_VIEW_RE.search(name):
+                    elif SETTLEMENT_VIEW_RE.fullmatch(name) and t >= self._settle_change:
+                        self._settle_change = t
                         self.settlement_active = False
-                    elif REVIVE_VIEW_RE.search(name):
+                    elif REVIVE_VIEW_RE.search(name) and t >= self.revive_popup_at:
+                        self.revive_popup_at = t
                         self.revive_popup_open = False
             elif k == 'ui_block':
                 name = ev.get('n', '')
@@ -551,7 +589,8 @@ class LiveCombatState:
                     self.blocking_views.add(name)
             elif k == 'ui_block_set':
                 self.blocking_views = set(ev.get('names') or ())
-            elif k == 'load':
+            elif k == 'load' and t >= self.loading_at:
+                self.loading_at = t
                 new_mode = ev.get('new', '')
                 self.loading = new_mode == 'Loading'
                 if new_mode == 'InGame':
@@ -560,12 +599,14 @@ class LiveCombatState:
                 self.black_screen = bool(ev.get('on'))
             elif k == 'scene':
                 self.instance_id = ev.get('id')
-                self.settlement_active = False
-                self.in_liberation = False
-                self.break_active = False
-                self.dead_player_eids.clear()
-                self.dead_player_bps.clear()
-                self.revive_popup_open = False
+                self.scene_at = t
+                self._reset_combat(t)
+                self.in_fight = None
+                self.open_views.clear()
+                self.blocking_views.clear()
+                self.month_card_open = self.interact_open = self.black_screen = self.loading = False
+                self.camera_mode = self.interact_text = ''
+                self.area_id = None
             elif k == 'area':
                 self.area_id = ev.get('enter')
                 self.area_changed_at = t
@@ -578,107 +619,164 @@ class LiveCombatState:
                 self.interact_text = ev.get('text', '')
                 self.interact_at = t
             elif k == 'calabash':
-                self.last_calabash_at = t
+                self.last_calabash_at = max(self.last_calabash_at, t)
+
+        if batch:
+            published = time.monotonic()
+            for record in batch:
+                record['published'] = published
+                self.history.append(MappingProxyType(record))
 
     def copy_snapshot(self):
         snap = LiveCombatState.__new__(LiveCombatState)
         snap.__dict__.update(self.__dict__)
-        snap.open_views = frozenset(self.open_views)
-        snap.blocking_views = frozenset(self.blocking_views)
-        snap.dead_player_eids = frozenset(self.dead_player_eids)
-        snap.dead_player_bps = frozenset(self.dead_player_bps)
-        snap.player_eids = frozenset(self.player_eids)
-        snap.player_airborne = dict(self.player_airborne)
+        for key, value in self.__dict__.items():
+            if isinstance(value, set):
+                setattr(snap, key, frozenset(value))
+            elif isinstance(value, dict):
+                setattr(snap, key, MappingProxyType(value.copy()))
+        snap.history = tuple(self.history)
         return snap
 
     def is_fresh(self, now_mono=None, max_age=STALE_LOG_SEC, now_wall=None):
         if self.last_chunk_mono <= 0 or self.last_log_wall <= 0:
             return False
         now = time.monotonic() if now_mono is None else now_mono
-        if (now - self.last_chunk_mono) > max_age:
-            return False
         wall = time.time() if now_wall is None else now_wall
-        # Guard against reading an old Client.log left on disk after the game closed.
-        return abs(wall - self.last_log_wall) <= max(max_age + 15.0, 20.0)
+        return 0 <= now - self.last_chunk_mono <= max_age and -0.1 <= wall - self.last_log_wall <= max_age
+
+    def for_control(self):
+        """An unrelated line cannot prolong a flag whose closing event was lost."""
+        now = time.time()
+        if not self.is_fresh(now_wall=now):
+            return None
+        result = self
+        for flag, stamp, ttl in (
+            ('in_liberation', self.liberation_started_at, MAX_ULT_SECONDS),
+            ('break_active', self.break_at, MAX_CONTROL_LAG),
+            ('settlement_active', self.settlement_at, 2.0),
+            ('month_card_open', self.month_card_at, 2.0),
+            ('revive_popup_open', self.revive_popup_at, 1.5),
+            ('loading', self.loading_at, 1.0),
+            ('interact_open', self.interact_at, MAX_CONTROL_LAG),
+        ):
+            if getattr(self, flag) and not -0.05 <= now - stamp <= ttl:
+                if result is self:
+                    result = LiveCombatState.__new__(LiveCombatState)
+                    result.__dict__.update(self.__dict__)
+                setattr(result, flag, False)
+        return result
+
+    def recent_event(self, kind, since, *, char=None, max_age=MAX_CONTROL_LAG):
+        """Use event time for attribution and monotonic arrival for expiry."""
+        now, mono = time.time(), time.monotonic()
+        cutoff = max(since or 0, self.scene_at, now - max_age)
+        if kind not in ('ui', 'ui_close', 'dungeon_end', 'load', 'area', 'scene', 'login_state'):
+            cutoff = max(cutoff, self.fight_at)
+        for ev in reversed(self.history):
+            if mono - ev['seen'] > max_age:
+                break
+            if ev['k'] != kind or not cutoff <= ev['t'] <= now + 0.05:
+                continue
+            if kind == 'con' and (ev['t'] != self.concerto_full_at or ev.get('w') != self.concerto_full_eid):
+                return None
+            if kind in ('swap', 'swap_exec', 'possess'):
+                if ev['t'] < max(self.last_swap_at, self.last_possess_at):
+                    return None
+                if char is not None and not self.matches_char(self.active_bp, char):
+                    return None
+            if char is None or self.matches_char(ev.get('bp'), char):
+                return ev
+        return None
 
     def matches_char(self, bp_name, char_or_name):
         if not bp_name or char_or_name is None:
             return False
         target = getattr(char_or_name, 'name', None) or str(char_or_name)
-        return normalize_bp(bp_name) == normalize_bp(target)
+        key = normalize_bp(bp_name)
+        return bool(key) and self.aliases.get(key, key) == normalize_bp(target)
 
-    def char_is_dead(self, char_or_name):
-        if char_or_name is None or not self.dead_player_bps:
-            return False
-        target = getattr(char_or_name, 'name', None) or str(char_or_name)
-        target_norm = normalize_bp(target)
-        return any(normalize_bp(bp) == target_norm for bp in self.dead_player_bps)
+    def matches_eid(self, eid, char):
+        return self.matches_char(self.eid_to_bp.get(eid), char)
 
-    def char_is_airborne(self, char_or_name):
+    def char_is_dead(self, char_or_name, since=0.0):
+        return any(self.death_at.get(bp, 0) >= (since or 0) and self.matches_char(bp, char_or_name)
+                   for bp in self.dead_player_bps)
+
+    def char_is_airborne(self, char_or_name, since=0.0):
         if char_or_name is None:
             return None
-        target = getattr(char_or_name, 'name', None) or str(char_or_name)
-        target_norm = normalize_bp(target)
-        eid = self.bp_to_eid.get(target_norm)
+        eid = self.bp_to_eid.get(normalize_bp(getattr(char_or_name, 'name', char_or_name)))
         if eid is None:
-            for raw_eid, raw_bp in self.eid_to_bp.items():
-                if normalize_bp(raw_bp) == target_norm:
-                    eid = raw_eid
-                    break
-        if eid is None:
+            eid = next((key for key in reversed(self.eid_to_bp) if self.matches_eid(key, char_or_name)), None)
+        if eid is None or self.airborne_at.get(eid, 0) < (since or 0):
             return None
         return self.player_airborne.get(eid)
 
     def char_concerto_full(self, char_or_name=None, *, max_age=20.0):
-        if self.concerto_full_eid is None:
+        if self.concerto_full_eid is None or self.last_log_wall - self.concerto_full_at > max_age:
             return False
-        if self.last_log_wall - self.concerto_full_at > max_age:
-            return False
-        if char_or_name is None:
-            return True
-        if self.concerto_full_bp:
-            return self.matches_char(self.concerto_full_bp, char_or_name)
-        return self.concerto_full_eid == self.active_eid
+        return char_or_name is None or self.matches_char(self.concerto_full_bp, char_or_name)
 
 
 class LogSubscription:
-    """Thread-safe queue subscription to GameLogHub events and raw replay lines."""
+    """A bounded queue for either live events, replay lines, or both."""
 
-    def __init__(self, hub, *, include_lines=False, maxlen=4096):
+    def __init__(self, hub, *, include_lines=False, include_events=True, replay_only=False, maxlen=4096):
         self._hub = hub
-        self._include_lines = include_lines
+        self.source_folder = hub.folder
+        self.source_shift = None
+        self.replay_only = replay_only
         self._lock = threading.Lock()
-        self._events = collections.deque(maxlen=maxlen)
+        self._events = collections.deque(maxlen=maxlen) if include_events else None
         self._lines = collections.deque(maxlen=maxlen) if include_lines else None
         self._last_wall = None
         self._closed = False
+        self.coverage_start = self.coverage_end = None
+        self.dropped = 0
+        self.gap = False
 
     def push(self, events, last_wall, lines):
         with self._lock:
             if self._closed:
                 return
-            if events:
-                self._events.extend(events)
-            if self._lines is not None and lines:
-                self._lines.extend(lines)
+            for queue, items in ((self._events, events), (self._lines, lines)):
+                if queue is not None and items:
+                    self.dropped += max(0, len(queue) + len(items) - queue.maxlen)
+                    queue.extend(items)
             if last_wall is not None:
-                self._last_wall = last_wall
+                if self.source_shift is None:
+                    self.source_shift = self._hub.clock_shift
+                if self.coverage_start is None:
+                    self.coverage_start = last_wall
+                self.coverage_end = self._last_wall = last_wall
 
-    def drain(self):
+    def drain(self, *, with_gap=False):
         with self._lock:
-            events = list(self._events)
-            self._events.clear()
-            last_wall = self._last_wall
-            self._last_wall = None
-            return events, last_wall
+            events = self._events
+            if events is not None:
+                self._events = collections.deque(maxlen=events.maxlen)
+            last_wall, self._last_wall = self._last_wall, None
+            if with_gap:
+                interrupted = self.gap or bool(self.dropped)
+                self.gap, self.dropped = False, 0
+        result = list(events or ()), last_wall
+        return (*result, interrupted) if with_gap else result
 
     def drain_lines(self):
         if self._lines is None:
             return []
         with self._lock:
-            lines = list(self._lines)
-            self._lines.clear()
-            return lines
+            lines = self._lines
+            self._lines = collections.deque(maxlen=lines.maxlen)
+        return list(lines)
+
+    def mark_gap(self):
+        with self._lock:
+            self.gap = True
+            if self._events is not None:
+                self._events.clear()
+            self._last_wall = None
 
     def close(self):
         with self._lock:
@@ -692,10 +790,14 @@ class GameLogHub:
     def __init__(self, folder=None):
         self._explicit_folder = folder
         self._folder = None
+        self._source = None
         self._lock = threading.Lock()
         self._state = LiveCombatState()
         self._snapshot = self._state.copy_snapshot()
         self._subscribers = set()
+        self._aliases = _SwitchAliases()
+        self._preroll = collections.deque()
+        self._preroll_count = 0
         self._stop = threading.Event()
         self._watcher = None
         self._thread = None
@@ -709,10 +811,12 @@ class GameLogHub:
         self._scan_us_sum = 0.0
         self._bytes_total = 0
         self._logged_ready = False
+        self._signal_counts = collections.Counter()
 
     @property
     def running(self):
-        return self._running and self._thread is not None and self._thread.is_alive()
+        thread = self._thread
+        return self._running and thread is not None and thread.is_alive()
 
     @property
     def folder(self):
@@ -723,19 +827,20 @@ class GameLogHub:
         return self._clock_shift
 
     def set_combat_active(self, active, *, ttl=5.0):
-        """Switch between 25ms active combat poll (auto-decays after ttl) and 150ms idle poll."""
-        self._active_until = (time.monotonic() + ttl) if active else 0.0
+        """Shorten the fallback poll in combat, restoring the previous rate after ttl."""
+        self._active_until = max(self._active_until, time.monotonic() + ttl) if active else 0.0
 
-    def _is_active_poll(self, now_mono=None):
-        now = time.monotonic() if now_mono is None else now_mono
-        return now < self._active_until or bool(self._subscribers)
+    def _poll_interval(self, now):
+        if now < self._active_until:
+            return ACTIVE_POLL_SEC
+        return SUBSCRIBER_POLL_SEC if self._subscribers else IDLE_POLL_SEC
 
     def start(self, folder=None):
         with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return not self._stop.is_set()
             if folder:
                 self._explicit_folder = folder
-            if self._running and self._thread is not None and self._thread.is_alive():
-                return True
             self._stop.clear()
             self._running = True
             self._thread = threading.Thread(target=self._run, name='GameLogHub', daemon=True)
@@ -743,21 +848,63 @@ class GameLogHub:
             return True
 
     def stop(self):
-        self._stop.set()
-        watcher = self._watcher
+        with self._lock:
+            self._stop.set()
+            self._running = False
+            thread = self._thread
+            watcher = self._watcher
         if watcher is not None:
             watcher.signal_stop()
-        thread = self._thread
-        if thread is not None and thread.is_alive():
+        if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=1.0)
-        self._running = False
-        self._thread = None
-
-    def subscribe(self, *, include_lines=False, maxlen=4096):
-        sub = LogSubscription(self, include_lines=include_lines, maxlen=maxlen)
+        # Never clear a shared stop signal while there is still an old reader.
         with self._lock:
+            if thread is self._thread and thread is not None and not thread.is_alive():
+                self._thread = None
+        return thread is None or not thread.is_alive()
+
+    def subscribe(self, *, include_lines=False, include_events=True, replay_only=False, maxlen=4096):
+        sub = LogSubscription(self, include_lines=include_lines, include_events=include_events,
+                              replay_only=replay_only, maxlen=maxlen)
+        with self._lock:
+            if include_lines and replay_only and self._preroll:
+                sub.coverage_start = self._preroll[0][0]
+                for at, lines in self._preroll:
+                    sub.push((), at, lines)
             self._subscribers.add(sub)
         return sub
+
+    def note_visual_switch(self, since, confirmed, name, known):
+        with self._lock:
+            self._aliases.observe(since, confirmed, name, known)
+
+    def _reset_session(self):
+        self._state = LiveCombatState()
+        self._snapshot = self._state.copy_snapshot()
+        self._log_format = None
+        self._clock_shift = 0
+        with self._lock:
+            self._aliases = _SwitchAliases()
+            self._preroll.clear()
+            self._preroll_count = 0
+            for sub in self._subscribers:
+                sub.mark_gap()
+
+    def _publish(self, events, at, lines):
+        replay = [item for item in lines if gamelog._REPLAY_WANTED.search(item[1])]
+        with self._lock:
+            if at is not None:
+                self._preroll.append((at, replay))
+                self._preroll_count += len(replay)
+                # Track the start of complete coverage, even for blocks with no matches.
+                while (self._preroll and (self._preroll_count > 4096 or len(self._preroll) > 512
+                                          or self._preroll[0][0] < at - 4.0)):
+                    self._preroll_count -= len(self._preroll.popleft()[1])
+            subs = tuple(self._subscribers)
+        for sub in subs:
+            if sub.source_folder is None:
+                sub.source_folder = self._folder
+            sub.push(events, at, replay if sub.replay_only else lines)
 
     def unsubscribe(self, sub):
         with self._lock:
@@ -766,6 +913,11 @@ class GameLogHub:
     def snapshot(self):
         """O(1) lock-free read of the latest immutable LiveCombatState snapshot."""
         return self._snapshot
+
+    def count_signal(self, kind, outcome):
+        # Also cover post-combat consumers such as chests, outside the recorder lifetime.
+        with self._lock:
+            self._signal_counts[f'{kind}/{outcome}'] += 1
 
     def status(self):
         info = gamelog_accel.engine_info()
@@ -784,6 +936,7 @@ class GameLogHub:
             'bytes_total': self._bytes_total,
             'events': self._snapshot.events_processed,
             'fresh': self._snapshot.is_fresh(),
+            'signals': dict(self._signal_counts),
         }
 
     def _resolve_folder(self):
@@ -791,94 +944,96 @@ class GameLogHub:
             if os.path.isfile(os.path.join(self._explicit_folder, gamelog.LOG_NAME)):
                 return self._explicit_folder
             return None
+        source = self._source
+        if source and source[1]:
+            return gamelog.log_dir_from_exe(source[1])
         return gamelog.find_log_dir()
 
     def _run(self):
         pin = pin_background_thread_to_ecores()
         self._ecore_pinned = bool(pin.get('pinned'))
         self._ecore_count = int(pin.get('ecore_count') or 0)
-        live = None
-        watcher = None
         try:
             while not self._stop.is_set():
-                if not is_live_fusion_enabled() and not self._subscribers:
-                    if live is not None:
-                        live.close()
-                        live = None
-                    if watcher is not None:
-                        watcher.close()
-                        watcher = None
-                        self._watcher = None
+                self._source = None if self._explicit_folder else _local_source()
+                if not self._explicit_folder and not (is_live_fusion_enabled() and self._source):
                     self._stop.wait(0.5)
                     continue
-
-                if live is None:
-                    folder = self._resolve_folder()
-                    if not folder:
-                        self._stop.wait(RETRY_OPEN_SEC)
-                        continue
-                    try:
-                        # Use wall0=0.0 so event['t'] is exact Unix wall epoch!
-                        live = gamelog.LiveLog(folder, 0.0, live_signals=True, lookback=1 << 16)
-                    except OSError:
-                        self._stop.wait(RETRY_OPEN_SEC)
-                        continue
-                    self._folder = folder
-                    self._log_format = live.mode
-                    self._clock_shift = live.clock_shift
-                    watcher = _DirWatcher(folder)
-                    self._watcher = watcher
-                    if not self._logged_ready:
-                        self._logged_ready = True
-                        info = gamelog_accel.engine_info()
-                        topo = ecore_topology()
-                        sched = (
-                            f"E-Core ({self._ecore_count} 核)" if self._ecore_pinned
-                            else f"ANY_CORE ({topo['total_cores']} 核)"
-                        )
-                        logger.info(
-                            f"Client.log 后端已就绪 | 引擎={info['label']} | 调度={sched} "
-                            f"| 格式={live.mode or 'unknown'} | 监听={'ReadDirectoryChangesW' if watcher.usable else 'Poll'}"
-                        )
-
                 try:
-                    events, at_wall, lines = live.read(include_lines=True)
-                except (OSError, ValueError):
-                    live.close()
-                    live = None
-                    if watcher is not None:
-                        watcher.close()
-                        watcher = None
-                        self._watcher = None
-                    self._stop.wait(RETRY_OPEN_SEC)
-                    continue
+                    folder = self._resolve_folder()
+                    if folder:
+                        self._follow(folder)
+                        continue
+                except (OSError, ValueError, OverflowError) as error:
+                    logger.debug(f'Client.log 暂不可用，稍后重试 ({type(error).__name__})')
+                self._stop.wait(RETRY_OPEN_SEC)
+        finally:
+            self._running = False
 
-                if at_wall is not None or events:
-                    now_mono = time.monotonic()
+    def _follow(self, folder):
+        live = gamelog.LiveLog(folder, 0.0, live_signals=True, lookback=1 << 16)
+        watcher = self._watcher = _DirWatcher(folder)
+        self._folder = folder
+        self._log_format = live.mode
+        self._clock_shift = live.clock_shift
+        generation = live.generation
+        prev_clock = time.time() - time.monotonic()
+        try:
+            if not self._logged_ready:
+                self._logged_ready = True
+                info = gamelog_accel.engine_info()
+                sched = f'E-Core ({self._ecore_count} 核)' if self._ecore_pinned else 'ANY_CORE'
+                logger.info(f"Client.log 后端已就绪 | 引擎={info['label']} | 调度={sched} "
+                            f"| 格式={live.mode or 'unknown'} | 监听={'ReadDirectoryChangesW' if watcher.usable else 'Poll'}")
+            while not self._stop.is_set():
+                if not self._explicit_folder and (not is_live_fusion_enabled() or self._source != _local_source()):
+                    break
+                before = live.total_bytes
+                events, at_wall, lines = live.read(include_lines=True)
+                consumed = live.total_bytes - before
+                self._bytes_total += consumed
+                mono = time.monotonic()
+                now = time.time()
+                if self._state.last_chunk_mono and (
+                        generation != live.generation or abs(now - mono - prev_clock) > 1
+                        or live.clock_shift != self._clock_shift
+                        or mono - self._state.last_chunk_mono > STALE_LOG_SEC):
+                    self._reset_session()
+                generation = live.generation
+                prev_clock = now - mono
+                self._log_format = live.mode
+                self._clock_shift = live.clock_shift
+                if at_wall is not None or events or live.actor_updates:
                     self._scans += 1
                     self._scan_us_sum += live.last_scan_us
-                    self._bytes_total = live.total_bytes
-                    self._log_format = live.mode
-                    self._state.apply(events, at_wall, live.actors, now_mono)
+                    # Corrupt or shifted future timestamps must not poison state watermarks.
+                    controls = [event for event in events if event['t'] <= now + 0.1]
+                    stamp = at_wall if at_wall is not None and at_wall <= now + 0.1 else None
+                    if stamp is None and controls:
+                        stamp = controls[-1]['t']
+                    self._state.apply(controls, stamp, live.actor_updates, mono, read_mono=live.last_read_mono)
                     self._snapshot = self._state.copy_snapshot()
-                    with self._lock:
-                        subs = tuple(self._subscribers)
-                    for sub in subs:
-                        sub.push(events, at_wall, lines)
-
-                wait_sec = ACTIVE_POLL_SEC if self._is_active_poll() else IDLE_POLL_SEC
-                if watcher is not None and watcher.usable:
+                    self._publish(controls, stamp, lines)
+                with self._lock:
+                    if self._aliases.pending:
+                        self._aliases.update(self._state.history, now)
+                        if self._state.aliases != self._aliases.aliases:
+                            self._state.aliases = self._aliases.aliases.copy()
+                            self._snapshot = self._state.copy_snapshot()
+                if consumed >= gamelog.LIVE_CHUNK:
+                    continue
+                wait_sec = self._poll_interval(mono)
+                if watcher.usable:
                     if watcher.wait(wait_sec):
                         break
                 else:
                     self._stop.wait(wait_sec)
         finally:
-            if live is not None:
-                live.close()
-            if watcher is not None:
-                watcher.close()
             self._watcher = None
-            self._running = False
+            self._folder = None
+            self._reset_session()
+            watcher.close()
+            live.close()
 
 
 _HUB_LOCK = threading.Lock()
@@ -888,13 +1043,15 @@ _HUB_SINGLETON = None
 def get_gamelog_hub(*, auto_start=True):
     """Return the global GameLogHub singleton, starting it lazily on local PC when enabled."""
     global _HUB_SINGLETON
-    if _HUB_SINGLETON is None:
+    hub = _HUB_SINGLETON
+    if hub is None:
         with _HUB_LOCK:
             if _HUB_SINGLETON is None:
                 _HUB_SINGLETON = GameLogHub()
-    if auto_start and is_live_fusion_enabled() and not _HUB_SINGLETON.running:
-        _HUB_SINGLETON.start()
-    return _HUB_SINGLETON
+            hub = _HUB_SINGLETON
+    if auto_start and not hub.running and is_live_fusion_enabled() and local_log_allowed():
+        hub.start()
+    return hub
 
 
 def get_gamelog_hub_status():
@@ -916,6 +1073,7 @@ def get_gamelog_hub_status():
             'bytes_total': 0,
             'events': 0,
             'fresh': False,
+            'signals': {},
         }
     return hub.status()
 
@@ -923,10 +1081,8 @@ def get_gamelog_hub_status():
 def shutdown_gamelog_hub():
     global _HUB_SINGLETON
     with _HUB_LOCK:
-        hub = _HUB_SINGLETON
-        _HUB_SINGLETON = None
-    if hub is not None:
-        hub.stop()
+        if _HUB_SINGLETON is not None and _HUB_SINGLETON.stop():
+            _HUB_SINGLETON = None
 
 
 atexit.register(shutdown_gamelog_hub)

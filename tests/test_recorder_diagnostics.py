@@ -160,8 +160,10 @@ class TestRecorderDiagnostics(unittest.TestCase):
         recorder = SimpleNamespace(executor=SimpleNamespace(current_task=task, interaction=emitter),
                                    run=run, event=Mock())
         # Simulate a single execution-loop iteration without waiting or sending input.
+        ticks = iter((0, 0.1))
         with patch.object(hooks._LOCAL, 'input_recorder', recorder, create=True), \
-                patch('src.combat.CombatCheck.time.time', side_effect=[0, 0.1, 6, 6]):
+                patch('src.combat.CombatCheck.time') as clock:
+            clock.time.side_effect = lambda: next(ticks, 6)
             CombatCheck.f_break(task)
         source = recorder.event.call_args.kwargs['source']
         self.assertRegex(source, r'CombatCheck\.py:\d+ f_break$')

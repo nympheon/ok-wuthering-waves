@@ -1,7 +1,9 @@
 """Tests for native AVX2+GFNI Client.log accelerator, pure-Python fallback, and gacha cache."""
 
 import os
+import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -13,6 +15,29 @@ from src.coco.thread_priority import ecore_topology, pin_background_thread_to_ec
 
 
 class NativeDecryptTest(unittest.TestCase):
+    def test_pinned_input_released_after_success_and_exception(self):
+        data = bytearray(range(256))
+        refs = sys.getrefcount(data)
+        for _ in range(100):
+            self.assertEqual(gamelog_accel.decrypt_bytes(data), bytes(data).translate(gamelog_accel._XOR_DEC))
+        self.assertEqual(sys.getrefcount(data), refs)
+        with self.assertRaises(RuntimeError), gamelog_accel._PinnedReadBuffer(data):
+            raise RuntimeError
+        data.extend(b'can resize')
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows DLL')
+    def test_missing_abi_and_old_dll_fall_back_before_dispatch(self):
+        old = mock.Mock()
+        old.gl_abi_version.return_value = 1
+        for dll in (object(), old):
+            with mock.patch.object(gamelog_accel, '_LIB', None), \
+                    mock.patch.object(gamelog_accel, '_LIB_CHECKED', False), \
+                    mock.patch.object(gamelog_accel, '_DLL_PATH', Path(__file__)), \
+                    mock.patch.object(gamelog_accel.ctypes, 'CDLL', return_value=dll):
+                self.assertFalse(gamelog_accel.engine_info()['native'])
+                self.assertEqual(gamelog_accel.encrypt_bytes(b'abc'), b'abc'.translate(gamelog_accel._XOR_ENC))
+        old.gl_cpu_features.assert_not_called()
+
     def test_all_256_bytes_and_unaligned_lengths_match_reference(self):
         expected_256 = bytes(b ^ (0xA5 if b & 1 else 0xEF) for b in range(256))
         self.assertEqual(gamelog_accel.decrypt_bytes(bytes(range(256)), use_native=False), expected_256)
@@ -34,6 +59,47 @@ class NativeDecryptTest(unittest.TestCase):
 
 
 class FilterParityTest(unittest.TestCase):
+    def test_reload_does_not_free_matcher_still_in_use(self):
+        dll = mock.Mock()
+        dll.gl_matcher_create_v2.return_value = 42
+
+        def scan(*args):
+            self.assertEqual(args[0], 42)
+            gamelog_accel.reload_native()
+            dll.gl_matcher_free.assert_not_called()
+            return 0
+
+        dll.gl_filter_chunk.side_effect = scan
+        with mock.patch.object(gamelog_accel, '_LIB', dll), mock.patch.object(gamelog_accel, '_LIB_CHECKED', True), \
+                mock.patch.object(gamelog_accel, '_load_native', return_value=dll):
+            gamelog_accel.filter_chunk(b'sample', (b'needle',))
+        dll.gl_matcher_free.assert_called_once_with(42)
+
+    def test_invalid_header_cannot_hide_valid_lines_or_advance_timestamp(self):
+        good = b'2024.02.29-23.59.59:999'
+        for bad in (b'X' * 23, b'2023.02.29-23.59.59:999', b'2024.02.29-24.00.00:001',
+                    b'2024.02.29-23.59.59:9999', b'2024.02.29-23.59.59:99', b'2024.02.29-23.59.59:9\xff9'):
+            self.assertFalse(gamelog_accel.valid_stamp(bad))
+            line = b'[' + good + b'][C#] NotifyInFight: True'
+            wrong = b'[' + bad + b'][C#] NotifyInFight: False'
+            data = b'\n'.join((wrong, line, wrong)) + b'\n'
+            for is_xor in (True, False):
+                raw = data.translate(gamelog_accel._XOR_ENC) if is_xor else data
+                for native in (True, False):
+                    self.assertEqual(gamelog_accel.filter_chunk(raw, g._LIVE_NEEDLES, is_xor=is_xor,
+                                                                use_native=native), ([(good.decode(), line.decode())], good))
+
+    def test_unaligned_teddy_and_scalar_tails(self):
+        for i in range(65):
+            line = b'[2026.12.28-18.00.00:100][C#]' + b'.' * i + b'NotifyInFight:'
+            data = b'x' * i + b'\n' + line + (b'\r\n' if i % 2 else b'')
+            for needles in (g._LIVE_NEEDLES, (b'Not',)):
+                for is_xor in (True, False):
+                    raw = data.translate(gamelog_accel._XOR_ENC) if is_xor else data
+                    view = memoryview(b' ' * i + raw)[i:]
+                    self.assertEqual(gamelog_accel.filter_chunk(view, needles, is_xor=is_xor),
+                                     ([(line[1:24].decode(), line.decode())], line[1:24]))
+
     def _sample_lines(self):
         return [
             '[2026.12.28-18.00.00:001][1][GameThread]LogTemp: Display: noisy engine line BaseSkillComponent.BeginSkill',
@@ -82,10 +148,14 @@ class FilterParityTest(unittest.TestCase):
             '[2026.12.28-18.00.00:100][2][GameThread]Sharphereal: Display: [C#][7][Info][CombatInfo][WCL][7] '
             '[Skill][EntityId:101:Player:BP_Aimisi_C_1] 开启大招时停\r\n'
         ).encode('utf-8')
-        raw_xor = gamelog_accel.encrypt_bytes(line * 800, use_native=False)
-        nat_lines, nat_last = gamelog_accel.filter_chunk(raw_xor, g._WANTED_NEEDLES, is_xor=True, use_native=True)
+        raw_xor = gamelog_accel.encrypt_bytes((line * 4000).rstrip(b'\r\n'), use_native=False)
+        with mock.patch.object(gamelog_accel, '_TLS', threading.local()), \
+                mock.patch.object(gamelog_accel, '_scratch_buffer', wraps=gamelog_accel._scratch_buffer) as scratch:
+            nat_lines, nat_last = gamelog_accel.filter_chunk(raw_xor, g._WANTED_NEEDLES, is_xor=True, use_native=True)
+            if gamelog_accel.engine_info()['native']:
+                self.assertEqual(scratch.call_count, 2)
         py_lines, py_last = gamelog_accel.filter_chunk(raw_xor, g._WANTED_NEEDLES, is_xor=True, use_native=False)
-        self.assertEqual(len(nat_lines), 800)
+        self.assertEqual(len(nat_lines), 4000)
         self.assertEqual(nat_lines, py_lines)
         self.assertEqual(nat_last, py_last)
 

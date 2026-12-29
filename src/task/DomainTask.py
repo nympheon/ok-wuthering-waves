@@ -1,8 +1,12 @@
+import time
+
 from ok import Logger
 from ok.task.exceptions import WaitFailedException
+from src.coco.recorder.timing import note_log_signal, note_log_visual
 from src.task.BaseCombatTask import BaseCombatTask, NotInCombatException, CharDeadException
 from src.task.BaseWWTask import RECHALLENGE_TEXT
 from src.task.WWOneTimeTask import WWOneTimeTask
+from src.task.echo_hunt import prompt
 
 logger = Logger.get_logger(__name__)
 
@@ -91,8 +95,9 @@ class DomainTask(WWOneTimeTask, BaseCombatTask):
                 return self.recover_domain_rechallenge(must_use)
             self.pick_f()
             try:
+                started = time.time()
                 self.combat_once()
-                self.sleep(3)
+                self._wait_for_treasure(started)
                 self.walk_to_treasure()
                 self.pick_f(handle_claim=False)
             except (NotInCombatException, CharDeadException):
@@ -121,6 +126,27 @@ class DomainTask(WWOneTimeTask, BaseCombatTask):
         self.click(0.42, 0.84, after_sleep=2)  # back to world
         self.make_sure_in_world()
         return True, must_use
+
+    def _wait_for_treasure(self, since):
+        """Keep the three-second budget. A dungeon end can only advance a visual check."""
+        state = self.log_state()
+        if state is None:
+            self.sleep(3)
+            return
+        deadline = time.monotonic() + 3
+        while state is not None and time.monotonic() < deadline:
+            event = state.recent_event('dungeon_end', max(since, state.fight_at), max_age=3.0)
+            if event:
+                note_log_signal(self, 'chest', state, event['t'], used=True)
+                self.next_frame()
+                if self.find_treasure_icon() or prompt(self) == 'claim':
+                    note_log_visual(self, 'chest', since)
+                    return
+                break
+            self.sleep(max(0, min(0.25, deadline - time.monotonic())))
+            state = self.log_state()
+        if (remaining := deadline - time.monotonic()) > 0:
+            self.sleep(remaining)
 
     def rechallenge_domain(self):
         buttons = self.wait_ocr(0.54, 0.79, 0.82, 0.92, match=RECHALLENGE_TEXT,

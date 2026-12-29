@@ -76,8 +76,8 @@ class Worker(threading.Thread):
         self._held = None  # 小地图对不上、先没信的读数: (坐标, 时刻, 从几时起一直是它)
         self._opened_at = None  # 开大地图时角色在哪
         self._sure_when_opened = False
-        self._log_area_id = None
-        self._log_instance_id = None
+        self._location_hint = None
+        self._last_location = None
 
     def _start_over(self, atlas):
         self.atlas, self.mapper, self._which = atlas, Mapper(atlas), WhichMap(atlas)
@@ -140,6 +140,21 @@ class Worker(threading.Thread):
             self._wake.wait(pause if pause else max(.01, PERIOD - (time.time() - began)))
         self._take_edits()
 
+    def location_hint(self, location, expires):
+        self._location_hint = (tuple(location), expires) if location else None
+        self._wake.set()
+
+    def _check_location(self):
+        hint = self._location_hint
+        if hint is None or time.monotonic() >= hint[1]:
+            return
+        location = hint[0]
+        if location != self._last_location:
+            self._last_location = location
+            # A transition can advance the next layer check but never block visual tracking.
+            if not location[2]:
+                self._layer_at = 0
+
     def _step(self):
         """看一次。返回接下来等几秒, None 就按平常的节奏。"""
         if self.editing:
@@ -148,23 +163,7 @@ class Worker(threading.Thread):
             return GONE_SECONDS
         if not self._find_game():
             return 1 if self.state == NO_GAME else .3
-        try:
-            from src.coco.gamelog_hub import get_gamelog_hub, is_live_fusion_enabled
-            if is_live_fusion_enabled():
-                hub = get_gamelog_hub(auto_start=False)
-                if hub is not None and hub.running:
-                    snap = hub.snapshot()
-                    if snap.is_fresh():
-                        if snap.loading:
-                            return .25
-                        if snap.area_id is not None and snap.area_id != self._log_area_id:
-                            self._log_area_id = snap.area_id
-                            self._layer_at = 0
-                        if snap.instance_id is not None and snap.instance_id != self._log_instance_id:
-                            self._log_instance_id = snap.instance_id
-                            self._layer_at = 0
-        except Exception:
-            pass
+        self._check_location()
         if not self.in_map and self._read_position():
             self._page = None
         else:

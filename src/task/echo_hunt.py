@@ -1,7 +1,8 @@
 """Interaction and progress for four-cost Echo farming."""
 import re
-from time import monotonic
+from time import monotonic, time
 
+from src.coco.recorder.timing import note_count, note_log_signal, note_log_visual
 from src.task.BaseWWTask import f_white_color
 
 
@@ -93,6 +94,17 @@ class EchoHunt:
 
     def pick_echo(self, *, wait_for_prompt=True):
         selected = prompt(self)
+        log_state_fn = getattr(self, 'log_state', None)
+        if selected == 'absent' and wait_for_prompt and not self._pickup_pending and log_state_fn is not None:
+            # The text can belong to a different interaction row. Only retry the
+            # visual classification, never use it to choose a row or send F.
+            state = log_state_fn()
+            if (state is not None and state.interact_open and _ABSORB.search(state.interact_text)
+                    and state.interact_at > getattr(self, '_echo_prompt_checked_at', 0)
+                    and state.recent_event('interact', state.interact_at)):
+                self._echo_prompt_checked_at = state.interact_at
+                self.next_frame()
+                selected = prompt(self)
         if not wait_for_prompt and (selected == 'unknown' or
                                     (selected in ('below', 'absorb') and self.check_health_bar())):
             return False
@@ -112,25 +124,28 @@ class EchoHunt:
         if not selected or self._combat_resumed():
             return False
 
-        log_state_fn = getattr(self, 'log_state', None)
         pre_state = log_state_fn() if log_state_fn is not None else None
-        before_calabash = pre_state.last_calabash_at if pre_state is not None else 0.0
+        before_calabash = pre_state.last_calabash_at if pre_state is not None else None
+        press_at = time()
         self.send_key('f')
         self._pickup_pending = True
         previous = None
 
         def confirmed():
             nonlocal previous
-            log_state = log_state_fn() if log_state_fn is not None else None
-            if log_state is not None and log_state.last_calabash_at > before_calabash:
-                from src.coco.recorder.timing import note_count
-                note_count(self, 'log_echo_hits')
-                return 'clear'
             state = self._pickup_clear()
             if state in ('dialog', 'combat'):
                 return state
             if state and previous == state:
+                note_log_visual(self, 'echo', press_at)
                 return 'clear'
+            if state and before_calabash is not None:
+                snap = log_state_fn()
+                if (snap is not None and snap.last_calabash_at > before_calabash
+                        and snap.recent_event('calabash', press_at)):
+                    note_log_signal(self, 'echo', snap, snap.last_calabash_at, used=True)
+                    note_count(self, 'log_echo_hits')
+                    return 'clear'
             previous = state
 
         result = self.wait_until(confirmed, time_out=1.5, settle_time=0)

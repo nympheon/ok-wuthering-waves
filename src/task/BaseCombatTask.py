@@ -16,7 +16,8 @@ from src.char.CharFactory import DOUBT_SCORE, apply_team_char_classes, char_name
 from src.coco.combat_timing import (check_rotation, combat_sleep, forget_held_input, release_paused_input,
                                     remember_held_input, set_direct_mouse_release)
 from src.coco.concerto import con_colors, con_hud_visible, measure_con_arc
-from src.coco.recorder.timing import note_count, note_reuse, timed_task_method, timing_for
+from src.coco.recorder.timing import (note_count, note_log_signal, note_log_visual, note_reuse,
+                                      timed_task_method, timing_for)
 from src.coco.team_refresh import resolve_roster
 from src.combat.CombatCheck import CombatCheck
 from src.combat.cooldown import CooldownReadings, cd_regex, convert_cd  # noqa: F401
@@ -70,6 +71,7 @@ mismatched_names = {
 
 class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
     owns_switch_healer_config = False
+    LOG_FUSION_API = 2  # Actor-aware bridge used by portable MacroKit archives.
     """基础战斗任务类，封装了游戏"鸣潮"中角色自动化操作的通用逻辑。"""
     CD_OCR_REFERENCE_ASPECT_RATIO = 16 / 9
     hot_key_verified = False  # 热键是否已验证
@@ -108,86 +110,105 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
 
     def log_settlement_reached(self, *, since=None):
         state = self.log_state()
-        if state is None or not state.settlement_active:
+        if not since or state is None or not state.settlement_active:
             return False
-        if since is not None and state.settlement_at < since + 0.1:
+        if state.settlement_at < since or state.settlement_at <= getattr(self, '_settle_checked_at', 0):
             return False
+        self._settle_checked_at = state.settlement_at
+        note_log_signal(self, 'settlement', state, state.settlement_at, used=True)
         return True
 
-    def log_liberation_active(self, *, since=None):
+    def log_liberation_active(self, *, since=None, char=None):
         state = self.log_state()
-        if state is None:
+        if state is None or not since or char is None:
             return None
-        if not state.in_liberation:
+        event = state.recent_event('stop', since, char=char)
+        if (not event or event['x'] != 'u' or not state.in_liberation
+                or state.liberation_started_at != event['t'] or state.liberation_eid != event.get('w')):
             return False
-        if since is not None and state.liberation_started_at < since - 0.1:
+        visible, index, _ = self.in_team()
+        if visible and index != char.index:
             return False
+        note_log_signal(self, 'liberation', state, event['t'], used=True)
         return True
+
+    def log_visual_liberation(self, since, char):
+        note_log_visual(self, 'liberation', since, char=char)
 
     def log_concerto_full(self, char=None):
+        if char is None:
+            return False
+        since = max(getattr(self, 'combat_start', 0), getattr(char, 'last_switch_in_time', -1))
         state = self.log_state()
-        if state is None:
+        if since <= 0 or state is None or not state.char_concerto_full(char):
             return False
-        if not state.char_concerto_full(char):
+        event = state.recent_event('con', since, char=char)
+        if not event or event['t'] != state.concerto_full_at:
             return False
-        switched_in = getattr(char, 'last_switch_in_time', -1) if char is not None else -1
-        if switched_in > 0 and state.concerto_full_at < switched_in - 0.1:
-            return False
+        note_log_signal(self, 'concerto', state, event['t'], used=True)
         return True
 
     def log_break_active(self, *, since=None):
         state = self.log_state()
-        if state is None:
+        since = max(since or 0, getattr(self, 'combat_start', 0), getattr(self, '_break_checked_at', 0))
+        if state is None or not state.break_active or since <= 0 or state.break_at <= since:
             return None
-        if not state.break_active:
+        if not state.recent_event('brk', since):
             return None
-        if since is not None and state.break_at < since:
-            return None
+        self._break_checked_at = state.break_at
+        note_log_signal(self, 'break', state, state.break_at, used=True)
         return True
 
     def log_switch_arrived(self, target_char, since):
-        state = self.log_state()
-        if state is None or target_char is None:
+        if not since or target_char is None:
             return False
-        if state.last_possess_at >= since - 0.05 and state.matches_char(state.last_possess_bp, target_char):
-            return True
-        if state.last_swap_at >= since - 0.05 and state.active_bp and state.matches_char(state.active_bp, target_char):
-            return True
-        return False
+        state = self.log_state()
+        if state is None:
+            return False
+        # "开始切换角色" is a request. Only execution or possession can confirm it.
+        event = (state.recent_event('possess', since, char=target_char)
+                 or state.recent_event('swap_exec', since, char=target_char))
+        if not event:
+            return False
+        note_log_signal(self, 'switch', state, event['t'], used=True)
+        return True
 
-    def log_char_left_field(self, source_char, since):
-        state = self.log_state()
-        if state is None or source_char is None:
-            return False
-        if state.last_possess_at >= since - 0.05 and state.last_possess_bp and not state.matches_char(state.last_possess_bp, source_char):
-            return True
-        if state.last_swap_at >= since - 0.05 and state.last_swap_from_eid is not None:
-            bp = state.eid_to_bp.get(state.last_swap_from_eid, '')
-            if bp and state.matches_char(bp, source_char):
-                return True
-        return False
+    def log_visual_switch(self, target, since):
+        from src.coco.gamelog_hub import note_visual_switch
+        note_log_visual(self, 'switch', since, char=target)
+        note_visual_switch(self, target, since)
 
     def log_char_fallen(self, char):
-        state = self.log_state()
-        if state is None or char is None:
+        since = getattr(self, 'combat_start', 0)
+        if not since or char is None or getattr(char, 'is_current_char', False):
             return False
-        return state.char_is_dead(char)
+        state = self.log_state()
+        if state is None or not state.char_is_dead(char, since=since):
+            return False
+        event = state.recent_event('pdead', since, char=char)
+        if event is None or (state.last_possess_at >= event['t'] and state.matches_char(state.last_possess_bp, char)):
+            return False
+        note_log_signal(self, 'fallen', state, event['t'])
+        return True
 
     def log_skill_on_cd(self, since, *, char=None):
         state = self.log_state()
-        if state is None or state.last_skill_reject is None:
+        if state is None or char is None:
             return False
-        t, eid, _sid, _name, _cur, reason = state.last_skill_reject
-        if t < since - 0.05 or 'CD' not in (reason or ''):
+        event = state.recent_event('rej', since, char=char)
+        if (not event or (event.get('t0') or event['t']) < since or 'CD' not in event.get('why', '')
+                or event['t'] <= getattr(self, '_checked_cd_reject_at', 0)
+                or not re.search(r'共[鸣鳴]技能|Resonance Skill', event.get('n', ''), re.I)):
             return False
-        if char is not None and eid is not None:
-            bp = state.eid_to_bp.get(eid, '')
-            if bp and not state.matches_char(bp, char):
-                return False
-        return True
+        # The rejection may belong to another stage or charge. Check the actual E slot.
+        self._checked_cd_reject_at = event['t']
+        confirmed = self.has_cd('resonance', char.index)
+        note_log_signal(self, 'skill_cd', state, event['t'], used=confirmed)
+        return confirmed
 
     def reset_combat_state(self, reason='combat reset'):
         self.reset_to_false(reason)
+        self.combat_start = 0
         self.chars = [None, None, None]
         self.freeze_durations = []
         self._short_party_at = None
@@ -481,14 +502,13 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
         self._abyss_combat_active = False
         self._abyss_timer_checked_at = 0
         self._abyss_timer_value = None
-        hub = getattr(self, '_gamelog_hub', None)
+        self._lock_checked_at = self._last_arena_lock_at = 0.0
+        self._break_checked_at = self._revive_checked_at = 0.0
+        self._checked_cd_reject_at = self._settle_checked_at = 0.0
+        hub = getattr(self, '_active_gamelog_hub', None)
         if hub is not None:
             hub.set_combat_active(False)
-        else:
-            import sys
-            hub_mod = sys.modules.get('src.coco.gamelog_hub')
-            if hub_mod is not None and hub_mod._HUB_SINGLETON is not None:
-                hub_mod._HUB_SINGLETON.set_combat_active(False)
+            self._active_gamelog_hub = None
         return super().do_reset_to_false()
 
     def do_check_in_combat(self, target):
@@ -515,18 +535,35 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
         if char is not None and char.skip_combat_check():
             return  # 这会儿锁不了怪(守岸人飞着、莉莉睡着……)
         if not self.has_target() and self.in_team()[0]:
+            if self._log_lock_hint(getattr(self, '_last_arena_lock_at', 0)):
+                super().next_frame()
+                if self.has_target():
+                    note_log_visual(self, 'relock', self._last_arena_lock_at)
+                    return
+                if not self.in_team()[0]:
+                    return
             self._relock_at = time.monotonic()
+            self._last_arena_lock_at = time.time()
             self.middle_click()
 
     def lock_first_target(self):
         """程序自己开打(深塔、矩阵、海墟): force_abyss_combat 以后、出招以前先点中键锁怪, 跟手动按 F 一样
         (AutoCombatTask.start_combat_by_key)。不先锁, 持宏队伍整段启动轴都是对着镜头方向打(12-17 用户看出来的)。返回锁没锁上。"""
         started, clicked = time.monotonic(), 0.0
+        self._last_arena_lock_at = 0.0
         while not (locked := self.has_target()) and time.monotonic() - started < FIRST_LOCK_TIME_OUT:
             if time.monotonic() - clicked >= FIRST_LOCK_INTERVAL:
+                if self._log_lock_hint(self._last_arena_lock_at):
+                    super().next_frame()
+                    if self.has_target():
+                        locked = True
+                        break
                 clicked = time.monotonic()
+                self._last_arena_lock_at = time.time()
                 self.middle_click()
             super().next_frame()  # 不顺带查换没换队: 队伍刚认过, 这里抛出去没人接
+        if locked and self._last_arena_lock_at:
+            note_log_visual(self, 'relock', self._last_arena_lock_at)
         self.log_info(f'开打前锁怪: {"锁上了" if locked else "没锁上, 照样开打"}({time.monotonic() - started:.1f}s)')
         return locked
 
@@ -848,16 +885,16 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
         last_click = 0
         start = time.time()
         evidence = SwitchEvidence()
+        pressed_at = None
         while True:
             team = self.in_team()
             in_team, current_index, _ = team
             already_switched = evidence.confirmed(self, team, switch_to.index)
-            if not already_switched and self.log_switch_arrived(switch_to, start):
+            visual = already_switched
+            if (not already_switched and pressed_at and in_team and current_index == switch_to.index
+                    and self.log_switch_arrived(switch_to, pressed_at)):
                 already_switched = True
                 note_count(self, 'log_switch_hits')
-            if not already_switched and self.log_char_fallen(switch_to):
-                note_count(self, 'log_fallen_hits')
-                self.raise_not_in_combat('切换角色失败')
             if not already_switched and not (isinstance(switch_to, ShoreKeeper) and has_intro):
                 self.check_combat()
             now = time.time()
@@ -867,6 +904,7 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
                     self.sleep(0.02)
                     if current_char.is_con_full():
                         has_intro = True
+                        previous_target = switch_to
                         switch_to = self._choose_switch_target(current_char, has_intro,
                                                                target_low_con=target_low_con)
                         if not switch_to or switch_to == current_char:
@@ -875,6 +913,9 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
                                 "补一次普攻后重试")
                             current_char.continues_normal_attack(0.2)
                             return
+                        if switch_to is not previous_target:
+                            pressed_at = None
+                            evidence.candidate = None
                         logger.info(f'变奏技能就绪，重新选择切换目标：{switch_to}')
                 self._apply_intro_flags(current_char, switch_to, has_intro)
                 if has_intro:
@@ -885,9 +926,10 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
                     self.sleep(0.1)
                     continue
                 if now - last_click > 0.1:
-                    if not last_click:
+                    if pressed_at is None:
                         # An ambiguous pre-key HUD cannot confirm that this press took effect.
                         evidence.candidate = None
+                        pressed_at = time.time()
                     self.send_key(switch_to.index + 1)
                     self.sleep(0.001)
                     last_click = now
@@ -897,7 +939,9 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
                 team = self.in_team()
                 in_team, current_index, _ = team
                 already_switched = evidence.confirmed(self, team, switch_to.index)
-                if not already_switched and self.log_switch_arrived(switch_to, start):
+                visual = already_switched
+                if (not already_switched and pressed_at and in_team and current_index == switch_to.index
+                        and self.log_switch_arrived(switch_to, pressed_at)):
                     already_switched = True
                     note_count(self, 'log_switch_hits')
             if not in_team:
@@ -919,6 +963,8 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
                         self.screenshot(f'switch_not_detected_{current_char}_to_{switch_to}')
                     self.raise_not_in_combat('切换角色失败')
             else:
+                if visual and pressed_at is not None:
+                    self.log_visual_switch(switch_to, pressed_at)
                 self.in_liberation = False
                 if not has_intro:
                     current_char.f_break(check_f_on_switch=True)
@@ -926,10 +972,6 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
                 switch_to.is_current_char = True
                 switch_to.last_switch_in_time = time.time()
                 self._confirm_switch(switch_to.index)
-                state = self.log_state()
-                if state is not None and state.active_bp and state.last_possess_at >= start - 0.05:
-                    from src.coco.gamelog_hub import learn_bp_alias
-                    learn_bp_alias(state.active_bp, switch_to)
                 self._record_switch_chain(current_char, switch_to, has_intro)
                 if has_intro:
                     current_time = time.time()
@@ -1097,15 +1139,22 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
         over = getattr(self, 'fight_over', None)
         if over is None or not (self._abyss_combat_active and (self.skip_combat_check or self.in_liberation)):
             return
-        if self.log_settlement_reached(since=self.combat_start):
-            note_count(self, 'log_settlement_hits')
-            self.stop_at_result('Client.log 检测到战斗结算，宏停手')
         now = time.time()
-        if now - self.team_hud[0] < HUD_GONE_LOOK or now - self._over_looked < FIGHT_OVER_INTERVAL:
+        since = getattr(self, 'combat_start', 0)
+        early = now - self.team_hud[0] < HUD_GONE_LOOK or now - self._over_looked < FIGHT_OVER_INTERVAL
+        if early and not self.log_settlement_reached(since=since):
             return
-        self._over_looked = now
+        if not early:
+            self._over_looked = now
+        else:
+            over = getattr(self, '_result_visible', over)
         self.executor.next_frame()  # 宏连按的时候不截图, 手上的是旧的
-        if not self.in_team()[0] and over():
+        if self.in_team()[0]:
+            return
+        if over():
+            if early:
+                note_count(self, 'log_settlement_hits')
+            note_log_visual(self, 'settlement', since)
             self.stop_at_result('结算页出来了, 宏停手')
 
     def stop_at_result(self, message):
@@ -1344,11 +1393,13 @@ class BaseCombatTask(CombatCheck, SwitchSelection, CooldownReadings):
         Returns:
             bool: 如果协奏值已满则返回 True, 否则 False。
         """
-        current = self.get_current_char(raise_exception=False)
-        if current is not None and self.log_concerto_full(current):
+        con = self.get_current_con()
+        if con == 1:
+            return True
+        if con >= 0.99 and self.log_concerto_full(self.get_current_char(raise_exception=False)):
             note_count(self, 'log_concerto_hits')
             return True
-        return self.get_current_con() == 1
+        return False
 
     def _ensure_ring_index(self):
         """确保当前角色协奏值环的颜色索引已识别。

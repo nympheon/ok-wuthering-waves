@@ -81,7 +81,9 @@ class TeamRefresh:
                 self._party_refresh_seq = log_state.party_refresh_seq
             elif log_state.party_refresh_seq != self._party_refresh_seq:
                 self._party_refresh_seq = log_state.party_refresh_seq
-                self.next_check = 0
+                event = log_state.recent_event('team_refresh', getattr(task, 'combat_start', 0))
+                if event and event.get('phase') == 'end':
+                    self.next_check = 0
         if now < self.next_check:
             return
         self.next_check = now + self.CHECK_INTERVAL

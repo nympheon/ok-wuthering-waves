@@ -3981,3 +3981,123 @@ msgstr "绝对坐标"
 
 msgid "Fake Lock (legacy)"
 msgstr "伪锁定（旧）"
+
+msgid "Character switch"
+msgstr "切人"
+
+msgid "Switch execution"
+msgstr "切人执行"
+
+msgid "Switch cooldown reset"
+msgstr "换人冷却表现重置"
+
+msgid "Break opportunity"
+msgstr "破弱机会"
+
+msgid "Break window closed"
+msgstr "破弱窗口关闭"
+
+msgid "Full Concerto Energy"
+msgstr "协奏能量已满"
+
+msgid "Concerto Energy spent"
+msgstr "协奏能量消耗"
+
+msgid "Echo pickup"
+msgstr "声骸吸收"
+
+msgid "Dungeon chest"
+msgstr "副本宝箱"
+
+msgid "Target lock"
+msgstr "目标锁定"
+
+msgid "Settlement"
+msgstr "结算"
+
+msgid "Fallen character"
+msgstr "角色倒地"
+
+msgid "Skill rejection"
+msgstr "技能请求被拒"
+
+msgid "Skill request"
+msgstr "技能请求"
+
+msgid "Skill cast"
+msgstr "技能施放"
+
+msgid "Skill end"
+msgstr "技能结束"
+
+msgid "Combat start"
+msgstr "进入战斗"
+
+msgid "Combat end"
+msgstr "脱离战斗"
+
+msgid "Resonance Liberation"
+msgstr "共鸣解放"
+
+msgid "Dungeon time stop"
+msgstr "副本时停"
+
+msgid "Revive dialog"
+msgstr "复活弹窗"
+
+msgid "Event → first read"
+msgstr "事件发生 → 首次读到完整行"
+
+msgid "Read → snapshot"
+msgstr "读取 → 快照发布"
+
+msgid "Snapshot → task"
+msgstr "快照发布 → 任务观察"
+
+msgid "Action → visual confirmation"
+msgstr "动作 → 画面确认"
+
+msgid "Log ahead of visual"
+msgstr "日志领先画面"
+
+msgid "Log behind visual"
+msgstr "日志落后画面"
+
+msgid "Used"
+msgstr "已采用"
+
+msgid "Log-assisted checks"
+msgstr "日志辅助复核"
+
+msgid "Outside observation window"
+msgstr "超出观测窗口"
+
+msgid "No unique match"
+msgstr "无法唯一配对"
+
+msgid "Conflicts"
+msgstr "冲突次数"
+
+msgid "Log ahead (%)"
+msgstr "日志领先比例 (%)"
+
+msgid "Client.log settlement hits"
+msgstr "Client.log 结算命中"
+
+msgid "Client.log break hits"
+msgstr "Client.log 破弱命中"
+
+msgid "Client.log concerto-full hits"
+msgstr "Client.log 满协奏命中"
+
+msgid "Client.log liberation hits"
+msgstr "Client.log 共鸣解放命中"
+
+msgid "Client.log switch hits"
+msgstr "Client.log 切人命中"
+
+msgid "Client.log fallen hits"
+msgstr "Client.log 角色倒地命中"
+
+msgid "Client.log echo pickup hits"
+msgstr "Client.log 声骸吸收命中"

@@ -1748,15 +1748,13 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
 
     def fight_over(self):
         """宏(MacroKit)在队伍 HUD 不在 2 秒以上时来问: 结算页出来了没有。一秒最多看一次(只读右下那块字)。"""
-        log_settle = getattr(self, 'log_settlement_reached', None)
-        if log_settle is not None and log_settle(since=getattr(self, 'combat_start', None)):
-            from src.coco.recorder.timing import note_count
-            note_count(self, 'log_settlement_hits')
-            return True
         now = time.time()
         if now - self._over_checked < 1.0:
             return False
         self._over_checked = now
+        return MatrixTask._result_visible(self)
+
+    def _result_visible(self):
         return bool(self.ocr(*RESULT_BUTTON_BOX, match=RESULT_BUTTONS_TEXT, name='matrix_over'))
 
     def wait_arena(self, time_out=60):
@@ -1877,25 +1875,19 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         切不上 10 秒自己会报(note_failed_switch)。"""
         now = time.time() if now is None else now
         self.switch_tries.pop(current, None)
-        log_fallen = getattr(self, 'log_char_fallen', None)
-        if log_fallen is not None:
-            for index, char in enumerate(self.chars):
-                if char is not None and index not in self.fallen and log_fallen(char):
-                    from src.coco.recorder.timing import note_count
-                    note_count(self, 'log_fallen_hits')
-                    self.switch_tries.pop(index, None)
-                    name = member_zh(str(char))
-                    self.fallen.add(index)
-                    self.log_info(f'Client.log 检测到{name}阵亡，提前中止等待')
-                    self.note_death(name)
         for index, tries in list(self.switch_tries.items()):
             if now - tries.last <= SWITCH_REFUSED_WITHIN:
                 tries.refused = True
-            if (index in self.fallen or tries.bursts < 2 or not tries.refused or now - tries.burst_at < SWITCH_STUCK
-                    or now - tries.since < SWITCH_DEAD_AFTER):
+            if index in self.fallen or tries.bursts < 2 or not tries.refused or now - tries.burst_at < SWITCH_STUCK:
                 continue
-            del self.switch_tries[index]
             char = self.chars[index] if index < len(self.chars) else None
+            if now - tries.since < SWITCH_DEAD_AFTER:
+                log_fallen = getattr(self, 'log_char_fallen', None)
+                if char is None or log_fallen is None or not log_fallen(char):
+                    continue
+                from src.coco.recorder.timing import note_count
+                note_count(self, 'log_fallen_hits')
+            del self.switch_tries[index]
             name = member_zh(str(char)) if char is not None else '有人'
             self.fallen.add(index)
             self.log_info(f'切不到{name}(切了 {tries.bursts} 回、{now - tries.since:.0f} 秒没切过去, 多半倒了)')

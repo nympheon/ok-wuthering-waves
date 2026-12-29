@@ -15,14 +15,11 @@ from time import monotonic
 
 import cv2
 
+from src.coco.thread_priority import pin_background_thread_to_ecores
 from . import gamelog
 from .diagnostics import SwitchTracker
 from .timing import CombatTiming, runtime_info, timing_for, wgc_readbacks
 from .video import VIDEO_FPS, open_writer
-
-LIVE_GAME_LOG_TAIL_DELAY = 1.5
-_LIVE_REPLAY_WANTED = gamelog._WANTED
-
 
 RUN_FOLDER = re.compile(r'\d{8}_\d{6}_\d{6}')
 MEDIA_FILE = re.compile(r'(?:frame_\d+\.jpg|read_\d+\.png|video\.mp4)')
@@ -174,7 +171,8 @@ class Recording:
         self.ending = None
         self.error = None
         self.live_log_sub = None
-        self.live_log_lines = []
+        self.record_game_log = False
+        self.log_sources = ()
         self.worker = threading.Thread(target=self._write, name='AxisRecording', daemon=True)
 
     def elapsed(self, now=None):
@@ -397,6 +395,7 @@ class Recorder:
         self.run = None
         self.last = None
         self.workers = []
+        self._game_log_timers = {}
         self.log_tap = LogTap(self)
 
     def start(self, task):
@@ -411,11 +410,15 @@ class Recorder:
             self.executor._axis_recording = self
             if run.settings.get('game_log'):
                 try:
-                    from src.coco.gamelog_hub import get_gamelog_hub, is_live_fusion_enabled
-                    if is_live_fusion_enabled() and not getattr(task, 'is_browser', lambda: False)():
+                    from src.coco.gamelog_hub import get_gamelog_hub, is_live_fusion_enabled, local_log_allowed
+                    run.record_game_log = local_log_allowed(task)
+                    if run.record_game_log:
+                        run.log_sources = tuple(gamelog.game_exe_paths())
+                    if run.record_game_log and is_live_fusion_enabled():
                         hub = get_gamelog_hub(auto_start=True)
                         if hub is not None and hub.running:
-                            run.live_log_sub = hub.subscribe(include_lines=True, maxlen=65536)
+                            run.live_log_sub = hub.subscribe(include_lines=True, include_events=False,
+                                                             replay_only=True, maxlen=65536)
                 except Exception:
                     run.live_log_sub = None
             if run.settings['logs']:
@@ -431,14 +434,11 @@ class Recorder:
             run.close(reason)
             logger.removeHandler(self.log_tap)
             self.last, self.run = run, None
-            if schedule_game_log and run.settings.get('game_log'):
-                delay = LIVE_GAME_LOG_TAIL_DELAY if run.live_log_sub is not None else gamelog.CAPTURE_DELAY
-                timer = threading.Timer(delay, self._capture_game_events, args=(run,))
+            if schedule_game_log and run.record_game_log:
+                # Replay promises ten seconds after the fight, including buffered writes.
+                timer = threading.Timer(gamelog.CAPTURE_DELAY, self._finish_game_log, args=(run,))
                 timer.daemon = True
-                if not hasattr(self, '_game_log_timers'):
-                    self._game_log_timers = []
-                self._game_log_timers = [t for t in self._game_log_timers if t.is_alive()]
-                self._game_log_timers.append(timer)
+                self._game_log_timers[timer] = run
                 timer.start()
             elif run.live_log_sub is not None:
                 run.live_log_sub.close()
@@ -446,37 +446,84 @@ class Recorder:
             if getattr(self.executor, '_axis_recording', None) is self:
                 self.executor._axis_recording = None
 
+    def _finish_game_log(self, run):
+        # shutdown() takes ownership of pending timers, including their subscriptions.
+        timer = threading.current_thread()
+        with self.lock:
+            if timer not in self._game_log_timers:
+                return
+            self._game_log_timers[timer] = None
+        try:
+            pin_background_thread_to_ecores()
+            self._capture_game_events(run)
+        except OSError as error:
+            logger.info('Game events unavailable for %s: %s', run.path.name, type(error).__name__)
+        finally:
+            with self.lock:
+                self._game_log_timers.pop(timer, None)
+
     def _capture_game_events(self, run):
         sub = getattr(run, 'live_log_sub', None)
+        if sub is not None:
+            sub.close()
+            run.live_log_sub = None
         path = run.path / 'events.jsonl'
         if run.error or not path.is_file():
-            if sub is not None:
-                sub.close()
-                run.live_log_sub = None
             return
-        if sub is not None:
-            shift = getattr(getattr(sub, '_hub', None), 'clock_shift', 0)
-            try:
-                raw_lines = sub.drain_lines()
-            finally:
-                sub.close()
-                run.live_log_sub = None
-            if self._write_live_game_events(path, run, raw_lines, shift=shift):
+        folder = getattr(sub, 'source_folder', None)
+        start = run.wall_start - gamelog.MARGIN_BEFORE
+        wall_end = run.wall_start + run.ending['t']
+        end = wall_end + gamelog.MARGIN_AFTER
+        raw_lines = []
+        if sub is not None and not sub.gap:
+            shift = sub.source_shift or 0
+            raw_lines = sub.drain_lines()
+            if (not sub.dropped
+                    and sub.coverage_start is not None and sub.coverage_start <= start
+                    and sub.coverage_end is not None and sub.coverage_end >= end
+                    and self._write_live_game_events(path, run, raw_lines, shift=shift)):
                 return
         try:
-            gamelog.capture(path, run.wall_start, run.wall_start + run.ending['t'], busy=lambda: self.run is not None)
+            if not folder:
+                sources = getattr(run, 'log_sources', ())
+                if sources:
+                    folder = gamelog.find_log_dir(sources)
+                    if not folder:
+                        raise gamelog.GameLogError('原始日志目录不可用')
+                elif getattr(run, 'task', None) is not None:
+                    from src.coco.gamelog_hub import local_log_allowed
+                    if not local_log_allowed(run.task):
+                        return
+            gamelog.capture(path, run.wall_start, wall_end, log_dir=folder,
+                            busy=lambda: self.run is not None)
         except (OSError, gamelog.GameLogError) as error:
+            # Keep a single session's surviving fragment if its backup was already removed.
+            # A marked discontinuity can span logins and must never be stitched together.
+            if raw_lines:
+                coverage = gamelog._WindowCoverage(run.wall_start, wall_end, shift)
+                coverage.observe(raw_lines[0][0].encode('ascii'))
+                coverage.observe(raw_lines[-1][0].encode('ascii'))
+                first = coverage.first if coverage.first is not None else coverage.end
+                last = coverage.last if coverage.last is not None else coverage.start
+                if not sub.dropped and sub.coverage_start is not None:
+                    first = round(sub.coverage_start - run.wall_start, 3)
+                if sub.coverage_end is not None:
+                    last = round(sub.coverage_end - run.wall_start, 3)
+                coverage.mark(coverage.start, first, 'overflow' if sub.dropped else 'unverified')
+                coverage.mark(last, coverage.end, 'unverified')
+                if self._write_live_game_events(path, run, raw_lines, shift=shift, gaps=coverage.gaps):
+                    return
             logger.info('Game events unavailable for %s: %s', run.path.name, error)
 
     @staticmethod
-    def _write_live_game_events(run_path, run, raw_lines, *, shift=0):
+    def _write_live_game_events(run_path, run, raw_lines, *, shift=0, gaps=None):
         if not raw_lines:
             return False
         start_s = gamelog.epoch_stamp(run.wall_start - gamelog.MARGIN_BEFORE + shift)
         end_s = gamelog.epoch_stamp(run.wall_start + run.ending['t'] + gamelog.MARGIN_AFTER + shift)
         lines = []
         for stamp, text in raw_lines:
-            if start_s <= stamp <= end_s and _LIVE_REPLAY_WANTED.search(text.encode('utf-8')):
+            if start_s <= stamp <= end_s and gamelog._REPLAY_WANTED.search(text):
                 lines.append((stamp, text))
         if not lines:
             return False
@@ -489,6 +536,8 @@ class Recorder:
         }
         if shift:
             data['shift'] = shift
+        if gaps:
+            data['gaps'] = gaps
         data.update(gamelog.parse_lines(lines, run.wall_start, shift))
         out_path = gamelog.game_log_path(str(run_path))
         part = out_path + '.part'
@@ -525,11 +574,12 @@ class Recorder:
     def shutdown(self):
         self.stop('Application closed', schedule_game_log=False)
         with self.lock:
-            timers = list(getattr(self, '_game_log_timers', ()))
-            if hasattr(self, '_game_log_timers'):
-                self._game_log_timers.clear()
-        for timer in timers:
+            timers, self._game_log_timers = self._game_log_timers, {}
+        for timer, run in timers.items():
             timer.cancel()
+            if run is not None and run.live_log_sub is not None:
+                run.live_log_sub.close()
+                run.live_log_sub = None
         deadline = monotonic() + 2
-        for thread in self.workers:
+        for thread in [*self.workers, *timers]:
             thread.join(timeout=max(0.0, deadline - monotonic()))

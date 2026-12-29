@@ -11,6 +11,7 @@ FallenWatch 框架切人 10 秒没切上(切换角色失败)/ 看到了「使用
 import time
 
 from src.coco.endgame.characters import member_zh
+from src.coco.recorder.timing import note_log_signal, note_log_visual
 
 # 程序自己开打前找开战标记的框(深塔、矩阵、海墟共用): 比 BaseCombatTask 默认的上边多放 5%。出生点离标记近时
 # 图标在画面 12% 上下(12-17 残响之塔 4 层离 9 米: 图标上沿 y=172/1440), 默认的框从 15% 起把它切掉, 60 秒没找到。
@@ -43,9 +44,10 @@ class StartCheck:
                     self.log_info('按了 F 挑战没开始, 也走不回开战标记')
                     return None
                 self.log_info(f'按了 F 挑战没开始(开战提示还在), 再按一次 F(第 {press + 1} 次)')
+            sent_at = time.time()
             self.send_key('f')
             pressed_at = time.time()
-            if self.start_confirmed():
+            if self.start_confirmed(sent_at):
                 return pressed_at
         return None
 
@@ -104,28 +106,37 @@ class StartCheck:
                 if key:
                     self.send_key_up(key)
 
-    def start_confirmed(self):
+    def start_confirmed(self, pressed_at=None):
         """按了 F 以后 START_CHECK_TIME 秒内: 开战提示(F)连着 START_GONE_TIME 秒没了, 开战标记也没了(开打时跟着淡掉,
         框架认手动开打也是这么认的: check_abyss_start)算开起来了; 标记一直在的, 看计时往下走了也算。"""
         started_at = time.time()
+        since = pressed_at if pressed_at is not None else started_at
+        read_log = getattr(self, 'log_state', None)
+        checked = 0
         deadline, gone_at, timer = started_at + START_CHECK_TIME, None, None
         while time.time() < deadline:
-            log_state_fn = getattr(self, 'log_state', None)
-            log_state = log_state_fn() if log_state_fn is not None else None
-            if log_state is not None and log_state.in_fight is True and log_state.in_fight_at >= started_at - 0.1:
-                return True
             self.next_frame()
             now = time.time()
             if self.find_f_with_text():
                 gone_at = None
-            elif gone_at is None:
-                gone_at = now
-            elif now - gone_at >= START_GONE_TIME:
+            elif gone_at is None or now - gone_at < START_GONE_TIME:
+                if gone_at is None:
+                    gone_at = now
+                state = read_log() if read_log is not None else None
+                if (state is not None and state.in_fight is True and state.in_fight_at > checked
+                        and state.in_fight_at >= since and state.recent_event('infight', state.in_fight_at)):
+                    checked = state.in_fight_at
+                    note_log_signal(self, 'fight_start', state, state.in_fight_at, used=True)
+                    if not self.find_abyss_start_marker(box=self.box_of_screen(*START_MARKER_BOX)):
+                        return True
+            else:
                 if not self.find_abyss_start_marker(box=self.box_of_screen(*START_MARKER_BOX)):
+                    note_log_visual(self, 'fight_start', since)
                     return True
                 remaining = self.get_abyss_remaining_time()
                 if remaining is not None:
                     if timer is not None and timer - remaining >= 1:
+                        note_log_visual(self, 'fight_start', since)
                         return True
                     timer = timer if timer is not None else remaining
             self.sleep(0.1)
@@ -145,13 +156,8 @@ class FallenWatch:
         if char.index in self.fallen:
             return False
         log_fallen = getattr(self, 'log_char_fallen', None)
-        if log_fallen is not None and log_fallen(char):
-            if not isinstance(self.fallen, set):
-                self.fallen = set(self.fallen)
-            self.fallen.add(char.index)
-            self.log_info(f'Client.log 检测到{member_zh(str(char))}阵亡，这一局不再切他')
-            return False
-        return True
+        # A log hint may defer this selection, never blacklist a slot for the whole round.
+        return log_fallen is None or not log_fallen(char)
 
     def _choose_switch_target(self, current_char, has_intro, target_low_con=False):
         target = super()._choose_switch_target(current_char, has_intro, target_low_con=target_low_con)
