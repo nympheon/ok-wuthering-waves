@@ -9,6 +9,8 @@ import time
 
 import numpy as np
 
+from .world import real
+
 REACH = 15.0  # 到达半径(米)
 LINK = 3000.0  # 隔得比这还远的不连在一起
 EXACT = 12  # 这么多个以内算最短的, 再多先就近走再改进
@@ -107,7 +109,7 @@ def groups(marks):
         group = [left.pop()]
         for mark in group:
             near = [other for other in left if other['map'] == mark['map']
-                    and math.dist((mark['x'], mark['y']), (other['x'], other['y'])) <= LINK]
+                    and math.dist(real(mark), real(other)) <= LINK]
             group += near
             left = [other for other in left if other not in near]
         found.append(group)
@@ -139,6 +141,10 @@ class Route:
         """现在排好的先后, 一片接一片的标记 id。"""
         return [mark_id for _, order in self._orders for mark_id in order]
 
+    def number(self, mark_id):
+        """这个标记是几号, 到过的也算; 没排上是 None。"""
+        return next((order.index(mark_id) + 1 for _, order in self._orders if mark_id in order), None)
+
     def restart(self):
         """重新规划: 到过的也重新算进来, 下一次排的时候从离角色最近的标记走起(手动排过就从他的第一个)。"""
         self.reached, self._orders, self._last = set(), [], None
@@ -152,7 +158,7 @@ class Route:
             pieces = [[mark for mark in piece if mark['turn'] or not self._only] for piece in groups(marks)]
             self._marks, self._groups = marks, [piece for piece in pieces if piece]
         self._reach(before, here)
-        distance, index = min(((min(math.dist(here, (mark['x'], mark['y'])) for mark in group), number)
+        distance, index = min(((min(math.dist(here, real(mark)) for mark in group), number)
                                for number, group in enumerate(self._groups)), default=(math.inf, None))
         if distance > LINK:
             self.view, self.order = None, ()
@@ -160,9 +166,9 @@ class Route:
         group = {mark['id']: mark for mark in self._groups[index]}
         left = {mark_id for mark_id in group if mark_id not in self.reached}
         order = self._order(group, left, here) if left else []
-        self.view = ([(number, group[mark_id]['x'], group[mark_id]['y'], group[mark_id]['level'])
+        self.view = ([(number, *real(group[mark_id]), group[mark_id]['level'])
                       for number, mark_id in enumerate(order, 1) if mark_id in left],
-                     [(mark['x'], mark['y']) for mark_id, mark in group.items() if mark_id in self.reached])
+                     [real(mark) for mark_id, mark in group.items() if mark_id in self.reached])
         self.order = tuple(order)
 
     def _reach(self, before, here):
@@ -170,9 +176,10 @@ class Route:
         dx, dy = here[0] - before[0], here[1] - before[1]
         length = dx * dx + dy * dy
         for mark in (mark for group in self._groups for mark in group):
-            along = ((mark['x'] - before[0]) * dx + (mark['y'] - before[1]) * dy) / length if length else 0
+            x, y = real(mark)
+            along = ((x - before[0]) * dx + (y - before[1]) * dy) / length if length else 0
             along = min(1, max(0, along))
-            if math.hypot(before[0] + dx * along - mark['x'], before[1] + dy * along - mark['y']) <= REACH:
+            if math.hypot(before[0] + dx * along - x, before[1] + dy * along - y) <= REACH:
                 self.reached.add(mark['id'])
 
     def _order(self, group, left, here):
@@ -180,7 +187,7 @@ class Route:
         for known, order in self._orders:
             if known == mine and {mark_id for mark_id in order if mark_id not in self.reached} == left:
                 return order
-        places = {mark_id: (group[mark_id]['x'], group[mark_id]['y']) for mark_id in sorted(left)}
+        places = {mark_id: real(group[mark_id]) for mark_id in sorted(left)}
         ahead = [places.pop(mark_id) for mark_id in mine if mark_id in left]
         order = list(mine)  # 到过的也占着序号, 后面的才不会重新编号
         from_nearest, self._from_nearest = self._from_nearest, False

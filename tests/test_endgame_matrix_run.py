@@ -16,6 +16,8 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest import mock
 
+import numpy as np
+
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -36,23 +38,26 @@ from src.coco.endgame.matrix_run import (  # noqa: E402
     parse_members, parse_overwrite, parse_page, parse_result, parse_team_info, parse_total_score, portrait_x, refund,
     retry_gain, settle_unseen, skipped_low, spend, template_members, total_settled, underperformed, worth_trying,
 )
-from src.coco.endgame.matrix_model import Enemy, FightRecord, MatrixStore, Progress, Season  # noqa: E402
+from src.coco.endgame.matrix_model import Boost, Enemy, FightRecord, MatrixStore, Progress, Season  # noqa: E402
 from src.coco.endgame.roster import Roster  # noqa: E402
 from src.coco.endgame.team_code import OPENER_POLL  # noqa: E402
 from src.coco.endgame.planner import (  # noqa: E402
     MATRIX_SINGULARITY, MATRIX_STABLE, MISSING_PICK, NATIVE_PICK, Candidate, PlanOptions, Pools, slot_id,
 )
 from src.coco.endgame.formation import (  # noqa: E402
-    LIST_TAB_CENTERS, MATRIX_MODE_BUTTON, SCROLLBAR_SPAN, SCROLLBAR_X, TAB_OWN, TAB_TEMPLATE,
+    BUFF_TAB_NORMAL, BUFF_TAB_SPECIAL, LIST_TAB_CENTERS, MATRIX_MODE_BUTTON, SCROLLBAR_SPAN, SCROLLBAR_X, TAB_OWN, TAB_TEMPLATE,
 )
 from src.task.BaseCombatTask import BaseCombatTask, CharDeadException, NotInCombatException  # noqa: E402
 from src.task.BaseWWTask import BaseWWTask  # noqa: E402
 from src.coco.endgame.MatrixTask import (  # noqa: E402
-    AFFIX_CLOSE_POINT, ARENA_MARKER, ARENA_RUNNING, BUFF_CARD_XS, CLOSE_REF, DIALOG_CANCEL_POINT, FAILED_SWITCH,
+    AFFIX_CLOSE_POINT, ARENA_MARKER, ARENA_RUNNING, BUFF_CARD_XS, BUFF_NORMAL_TAB_POINT, BUFF_TABBED_TITLE_BOX,
+    BUFF_TITLE_BOX, CLOSE_REF, DIALOG_CANCEL_POINT, FAILED_SWITCH,
     LIST_CONFIRM_POINT, MAIN_ROW_CLICK_X, OVERWRITE_CANCEL_POINT, OVERWRITE_CONFIRM_POINT, PRE_FIGHT_WAIT,
     RESTART_LIMIT, RESULT_READ_INTERVAL, RESULT_SETTLE_TIME, SKIPPED_NEXT, SKIPPED_POPUP, START_CHECK_TIME,
     START_PRESSES, MatrixTask, SlotRun,
 )
+from src.coco.endgame.TowerTask import TowerTask  # noqa: E402
+from src.coco.endgame.WastesTask import WastesTask  # noqa: E402
 
 
 def bind(task, *names):
@@ -349,6 +354,7 @@ class BuffTest(unittest.TestCase):
 
         self.assertEqual(equipped([text('已选择', 0.214, 0.182, width=0.044)]), 1)  # 6.png: 第一张右上角
         self.assertEqual(equipped([text('已选择', 0.214 + 0.2435 * 2, 0.182, width=0.044)]), 3)
+        self.assertEqual(equipped([text('已达', 0.214 + 0.2435 * 3, 0.182, width=0.03)]), 4)  # 第 4 张露不全
         self.assertIsNone(equipped([]))
 
     TITLES = ('通用强化', '异常效应强化', '基础伤害强化', '谐度破坏强化')  # 12-09 这期
@@ -386,7 +392,7 @@ class BuffTest(unittest.TestCase):
         task = SimpleNamespace(
             click_ref=click_ref, click_relative=click_relative, click_box=click_box, send_key=send_key,
             wait_page=lambda predicate, time_out=0: Page(state['page']) if predicate(Page(state['page'])) else None,
-            read_page=lambda: Page(state['page']), equipped_buff=lambda: equipped,
+            read_page=lambda: Page(state['page']), equipped_buff=lambda: equipped, to_normal_buffs=lambda: None,
             ocr=lambda *args, **kwargs: [text('确认', 0.87, 0.9)], next_frame=lambda: None,
             log_info=self.logs.append, sub=MATRIX_SINGULARITY, buff_choice=lambda job: choice,
             read_buff_titles=lambda: tuple(titles), buff_position=lambda: default,
@@ -396,6 +402,7 @@ class BuffTest(unittest.TestCase):
             store=None if cards is None else MatrixStore(path='nul'))
         bind(task, 'pick_card', 'modes_in_use')
         with mock.patch('src.coco.endgame.MatrixTask.buff_slot_filled', return_value=filled), \
+                mock.patch('src.coco.endgame.MatrixTask.buff_tab', return_value=None), \
                 mock.patch('src.coco.endgame.MatrixTask.buff_pending', side_effect=lambda frame: state['pending']), \
                 mock.patch('src.coco.endgame.MatrixTask.load_titles', return_value=tuple(known)):
             result = MatrixTask.set_buff(task, job, retry=retry), clicks
@@ -534,7 +541,8 @@ class BuffTest(unittest.TestCase):
         saved, logs, reads = [], [], []
         store.save = lambda: saved.append(dict(season.cards))
         task = SimpleNamespace(store=store, season=season, cards_read=set(), width=2560, log_info=logs.append,
-                               ocr=lambda *args, **kwargs: reads.append(1) or boxes, capture=lambda tag: None)
+                               ocr=lambda *args, **kwargs: reads.append(1) or boxes, capture=lambda tag: None,
+                               next_frame=lambda: np.zeros((1440, 2560, 3), np.uint8))
         MatrixTask.learn_cards(task, ('通用强化', '异常效应强化', '', ''))
         self.assertEqual(season.cards, {'通用强化': '敌人受到伤害最终提升20%，受到共鸣解放伤害最终提升20%'})
         self.assertEqual(len(saved), 1)
@@ -549,11 +557,26 @@ class BuffTest(unittest.TestCase):
 
         boxes = [title('通用強化', 0.149, 0.06), title('異常效应强化', 0.392), title('基础伤害强化', 0.637)]  # 第 4 张没读出
         saved = []
-        task = SimpleNamespace(ocr=lambda *args, **kwargs: boxes, width=2560, sub=MATRIX_SINGULARITY)
+        read = []
+        task = SimpleNamespace(ocr=lambda *args, **kwargs: read.append(args) or boxes, width=2560, sub=MATRIX_SINGULARITY,
+                               next_frame=lambda: np.zeros((1440, 2560, 3), np.uint8))
         with mock.patch('src.coco.endgame.MatrixTask.save_titles', side_effect=lambda sub, titles: saved.append((sub, titles))):
             titles = MatrixTask.read_buff_titles(task)
         self.assertEqual(titles, ('通用强化', '异常效应强化', '基础伤害强化', ''))
         self.assertEqual(saved, [(MATRIX_SINGULARITY, titles)])
+        with mock.patch('src.coco.endgame.MatrixTask.save_titles'), \
+                mock.patch('src.coco.endgame.MatrixTask.buff_tab', return_value=BUFF_TAB_NORMAL):
+            MatrixTask.read_buff_titles(task)  # 有页签的新版式, 卡名那一行往下挪
+        self.assertEqual(read, [BUFF_TITLE_BOX, BUFF_TABBED_TITLE_BOX])
+
+    def test_leaves_the_special_buffs(self):
+        """停在「特殊回路」(要另搭三个五星的疲劳)就切回「通常回路」; 别的不点。"""
+        clicks = []
+        task = SimpleNamespace(next_frame=lambda: None, click_relative=lambda x, y, after_sleep=0: clicks.append((x, y)))
+        for tab in (None, BUFF_TAB_NORMAL, BUFF_TAB_SPECIAL):
+            with mock.patch('src.coco.endgame.MatrixTask.buff_tab', return_value=tab):
+                MatrixTask.to_normal_buffs(task)
+        self.assertEqual(clicks, [BUFF_NORMAL_TAB_POINT])
 
     def test_buff_choice_follows_the_team(self):
         settings = {'matrix_buffs': {team_key(MATRIX_SINGULARITY, FIRE.members): '通用强化'}}
@@ -574,7 +597,7 @@ def model_task(auto, rehearsal=False, sub=MATRIX_SINGULARITY):
         config={MatrixTask.CONFIG_RETRY: 4, MatrixTask.CONFIG_REHEARSAL: rehearsal, MatrixTask.CONFIG_RESIST: True},
         CONFIG_RETRY=MatrixTask.CONFIG_RETRY, CONFIG_REHEARSAL=MatrixTask.CONFIG_REHEARSAL,
         CONFIG_RESIST=MatrixTask.CONFIG_RESIST, log_info=lambda message: reads.append(('log', message)),
-        read_season=lambda: reads.append('season') or season, read_boosts_once=lambda: reads.append('boosts'),
+        read_season=lambda: reads.append('season') or season,
         read_progress=lambda info: reads.append('progress') or Progress(2, 1, 0.5), templates_for=lambda members: (),
         code_of=lambda entry: '')
     return bind(task, 'reads_model', 'retry_limit', 'check_progress', 'finish_pending', 'flush_pending'), reads
@@ -593,17 +616,17 @@ class ModelStyleTest(unittest.TestCase):
         self.assertEqual(state.progress, Progress(2, 1, 0.5))
         self.assertIs(state.fixed, task.fixed_lineups)  # 同一个主C换上的标准队, 一次跑的几队共用
         self.assertEqual(task.start_progress, Progress(2, 1, 0.5))  # 打完拿它记这队从哪打起
-        self.assertEqual(steps_of(reads), ['season', 'boosts', 'progress'])  # 这期没读过共鸣者强化: 也绕去读一次
+        self.assertEqual(steps_of(reads), ['season', 'progress'])
         self.assertEqual(MatrixTask.retry_limit(task), 0)  # 不重打
 
     def test_plan_style_rehearsal_reads_nothing(self):
-        """按配队表只编队不开打: 不开打没东西学, 不读(不绕去读共鸣者强化); 全自动分析要拿它挑队, 照读。"""
+        """按配队表只编队不开打: 不开打没东西学, 不读; 全自动分析要拿它挑队, 照读。"""
         task, reads = model_task(auto=False, rehearsal=True)
         self.assertIsNone(MatrixTask.matrix_state(task, TeamInfo(1)))
         self.assertEqual(reads, [])
         task, reads = model_task(auto=True, rehearsal=True)
         self.assertIsNotNone(MatrixTask.matrix_state(task, TeamInfo(1)))
-        self.assertEqual(steps_of(reads), ['season', 'boosts', 'progress'])
+        self.assertEqual(steps_of(reads), ['season', 'progress'])
         self.assertEqual(MatrixTask.retry_limit(task), 4)
 
     def test_records_know_everyones_chains(self):
@@ -824,6 +847,12 @@ def card(name, value=1, exhausted=False, element=None, level=90, selected=False)
                            card_top=280, level=level, selected=selected)
 
 
+class NameOffset(str):
+    """拿名字当卡的位置(假画面按名字认是哪张卡)。"""
+    def __truediv__(self, other):
+        return str(self)
+
+
 class ScanListTest(unittest.TestCase):
     """读疲劳和等级: 切到「角色选择」页签、点滚动条回到顶、一页页往下翻(不用滚轮), 翻到底以后列表上没看到的人记 0。"""
     PAGES = [  # (这页的卡, 滑块上下沿)
@@ -849,7 +878,7 @@ class ScanListTest(unittest.TestCase):
 
         task = SimpleNamespace(
             name='自动矩阵', width=2560, fatigue={}, levels={}, rover_form=None, scanned=False, config=level_config(),
-            **LEVEL_ATTRS, heads=SimpleNamespace(all_names=lambda: []), info_set=lambda *args: None,
+            season=None, **LEVEL_ATTRS, heads=SimpleNamespace(all_names=lambda: []), info_set=lambda *args: None,
             log_info=logs.append, next_frame=lambda: state['page'], click_ref=click_ref,
             switch_tab=lambda tab: tabs.append(tab) or tab_ok,
             read_fatigue=lambda frame, item, k: item.value, read_level=read_level,
@@ -877,6 +906,51 @@ class ScanListTest(unittest.TestCase):
         self.assertTrue(task.scanned)
         self.assertIn('没练的(低于 90 级, 上场从模板角色里选): 维里奈 1, 莫特斐 50, 釉瑚 70', logs)
         self.assertIn('卡卡罗', logs[-1])
+
+    def boost_task(self, details, arrows, selected=()):
+        """读共鸣者强化用的假 task: details 点开那张卡右边写的字 {类名: [行]}; arrows 有金箭头的人; selected 本来在队里的。"""
+        team, clicks, current = set(selected), [], []
+
+        def click(x, y, after_sleep=0):
+            clicks.append(x)
+            current[:] = [x]
+            team.symmetric_difference_update({x})
+
+        def ocr(*args, **kwargs):
+            lines = details.get(current[0], ())
+            return [SimpleNamespace(name=line, x=1500, y=600 + 55 * index, width=300, height=30)
+                    for index, line in enumerate(lines)]
+
+        cards = [SimpleNamespace(name=name, x=name, y=0, card_left=NameOffset(name), card_top=0, selected=name in team)
+                 for name in arrows | set(details)]
+        task = SimpleNamespace(width=2560, click=click, ocr=ocr, next_frame=lambda: None)
+        patches = (mock.patch('src.coco.endgame.MatrixTask.card_boosted', side_effect=lambda frame, left, top: left in arrows),
+                   mock.patch('src.coco.endgame.MatrixTask.is_selected_card', side_effect=lambda frame, left, top: left in team))
+        return task, cards, patches, team, clicks
+
+    def test_boosts_read_from_the_list(self):
+        details = {'Roccia': ['洛可可已获得强化', '角色最终伤害提升20%。施放共鸣解放时，队伍中的', '角色湮灭伤害加成提升20%，持续30秒。'],
+                   'Changli': ['今汐已获得强化', '角色最终伤害提升25%。'],  # 说明还是上一张卡的: 不算
+                   'Verina': ['维里奈']}
+        task, cards, patches, team, clicks = self.boost_task(details, {'Roccia', 'Changli'}, selected=('Roccia',))
+        boosts, missed = {}, set()
+        with patches[0], patches[1]:
+            MatrixTask.read_card_boosts(task, None, cards, boosts, missed)
+        self.assertEqual(boosts, {'Roccia': Boost(0.2, 0.2, '湮灭')})
+        self.assertEqual(missed, {'Changli'})
+        self.assertEqual(team, {'Roccia'})  # 点过的都点回原样
+        self.assertNotIn('Verina', clicks)
+
+    def test_boosts_saved_only_when_all_read(self):
+        logs, stored = [], []
+        season = Season(enemies=(Enemy('怪'),))
+        task = SimpleNamespace(season=season, log_info=logs.append, store=SimpleNamespace(
+            set_boosts=lambda season_, boosts: stored.append(boosts), save=lambda: None))
+        MatrixTask.save_boosts(task, {'Changli': Boost(0.25)}, {'Roccia'})
+        self.assertEqual((stored, season.boosts), ([], {'Changli': Boost(0.25)}))  # 这次先用着, 下次再读
+        self.assertIn('没读出来: 洛可可', logs[-1])
+        MatrixTask.save_boosts(task, {'Changli': Boost(0.25)}, set())
+        self.assertEqual(stored, [{'Changli': Boost(0.25)}])
 
     def test_tab_not_recognized_still_reads(self):
         task, _clicks, logs = self.run_scan(self.PAGES, tab_ok=False)
@@ -1512,16 +1586,62 @@ class ResultButtonsTest(unittest.TestCase):
         self.assertEqual(run(dialog[:3]), (True, [OVERWRITE_CANCEL_POINT]))  # 没读到「取消」点固定位置
         self.assertEqual(run([text('下一队伍', 0.8, 0.9)]), (False, []))
 
-    def test_circles_only_among_listed(self):
-        """认编队页圆圈只在列表上见过的人里认: 用户没有的露西不会顶掉心(12-14 实机)。没扫过列表照全部认。"""
-        seen = []
-        heads = SimpleNamespace(all_names=lambda: ['Hsin', 'Lily', 'Lucy', 'Suoming'])
-        task = SimpleNamespace(heads=heads, listed={'Hsin', 'Lily', 'Suoming'}, next_frame=lambda: None)
-        with mock.patch('src.coco.endgame.MatrixTask.read_team_circles', lambda frame, names, library: seen.append(names)):
-            MatrixTask.read_circles(task)
-            task.listed = set()
-            MatrixTask.read_circles(task)
-        self.assertEqual(seen, [['Hsin', 'Lily', 'Suoming'], ['Hsin', 'Lily', 'Lucy', 'Suoming']])
+    def test_hub_told_by_its_entries(self):
+        """险境强袭页的标题每季换(S3「心明魇灭」是艺术字读不对): 右边两块子模式和「共鸣者强化」入口都在就算。"""
+        def on_hub(entry, cards):
+            texts = {'matrix_boost_entry': entry, 'matrix_hub_cards': cards}
+            return MatrixTask.on_hub(SimpleNamespace(ocr=lambda *args, name='', **kwargs: texts[name]))
+
+        self.assertTrue(on_hub([text('共鸣者強化')], [text('稳态协议'), text('奇点扩张')]))
+        self.assertFalse(on_hub([], [text('奇点扩张')]))
+        self.assertFalse(on_hub([text('共鸣者强化')], []))
+
+    def test_wrong_screen_ratio_stops_the_task(self):
+        """不是 16:9(12-29 有人 2560x1600)不开始, 说清楚怎么改; 差一两个像素不算。"""
+        for size in ((2560, 1440), (1920, 1080), (1600, 901), (0, 0)):
+            MatrixTask.check_screen(SimpleNamespace(width=size[0], height=size[1]))
+        with self.assertRaisesRegex(RuntimeError, '2560x1600.*16:9.*1920x1080'):
+            MatrixTask.check_screen(SimpleNamespace(width=2560, height=1600))
+
+    def test_book_blocked_inside_the_arena(self):
+        """人站在挑战场地里点开始: 打不开索拉指南, 说清楚要先退出来。"""
+        def message(tips):
+            task = SimpleNamespace(
+                name='自动矩阵', key_config={}, info_set=lambda *args: None, ensure_main=lambda **kwargs: None,
+                send_key=lambda *args, **kwargs: None, in_team_and_world=lambda: False, wait_page=lambda *args, **kwargs: None,
+                in_arena=lambda: bool(tips))
+            with self.assertRaises(RuntimeError) as caught:
+                MatrixTask.open_book_periodic(task)
+            return str(caught.exception)
+
+        self.assertIn('挑战场地里', message([text('与回音之钥交互开启挑战')]))
+        self.assertIn('按 f2 没打开索拉指南', message([]))
+
+    def test_start_inside_the_arena_never_restarts_the_fight(self):
+        """人在场地里点开始(12-29 实机): 框架回大世界会按 esc 点弹框右边, 场地里那是「重新挑战」, 会重开正在打的这一局。
+        没开打认提示、打着认倒计时, 都不按键不点; 都没认出时看弹框, 有「重新挑战」就关掉。普通副本照旧点确认退出。"""
+        def start(cls, tip=(), timer=None, dialog=()):
+            done, texts = [], {'endgame_arena_tip': tip, 'endgame_arena_restart': dialog}
+            task = SimpleNamespace(
+                ocr=lambda *args, match=None, name='', **kwargs: [item for item in texts[name] if match.search(item.name)],
+                get_abyss_remaining_time=lambda force=False: timer, logged_in=False,
+                in_team_and_world=lambda: True, in_realm=lambda: True, wait_in_team_and_world=lambda **kwargs: None,
+                send_key=lambda key, **kwargs: done.append(key), click_dialog_right_button=lambda: done.append('右边按钮'))
+            task.in_arena = lambda: cls.in_arena(task)
+            task.esc_world_confirm = lambda: cls.esc_world_confirm(task)
+            try:
+                cls.is_main(task)
+            except RuntimeError as e:
+                self.assertIn('挑战场地里', str(e))
+                done.append('提示')
+            return done
+
+        for cls in (MatrixTask, TowerTask, WastesTask):
+            with self.subTest(cls.__name__):
+                self.assertEqual(start(cls, tip=[text('与回音之钥交互开启挑战')]), ['提示'])
+                self.assertEqual(start(cls, timer=98.4), ['提示'])
+                self.assertEqual(start(cls, dialog=[text('返回'), text('重新挑战')]), ['esc', 'esc', '提示'])
+                self.assertEqual(start(cls, dialog=[text('取消'), text('确认')]), ['esc', '右边按钮'])
 
     def test_progress_checked_against_the_last_score(self):
         """这队开打时的进度用上一队的得分核对: 没读出来、读错了都用得分推出来的(12-14 实机数)。"""

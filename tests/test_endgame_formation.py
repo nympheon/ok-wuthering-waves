@@ -20,6 +20,8 @@ import numpy as np  # noqa: E402
 
 from src.char.BaseChar import Elements  # noqa: E402
 from src.coco.endgame.formation import (  # noqa: E402
+    BOOST_ARROW_BOX, BOOST_ARROW_SHAPE, BUFF_TAB_NORMAL, BUFF_TAB_SPECIAL, BUFF_TAB_SPOTS, TEAM_CIRCLE_BACK, buff_tab,
+    card_boosted,
     BUFF_CARD_LEFTS, BUFF_CARD_WIDTH, BUFF_CONFIRM_REF, BUFF_SLOT_BOX, CARD_COLUMNS, ELEMENT_HUES, HEAD_FOLDER, MATRIX_FATIGUE_BOX, MODE_CARD_LEFTS, MODE_SIDE_XS,
     MODE_SIDE_Y, PREVIEW_CENTERS, RECORD_XS, RECORD_YS, TEAM_CIRCLES, UNKNOWN_MEMBER, VARIANT_FOLDER, HeadLibrary,
     Recognized, badge_box,
@@ -528,6 +530,15 @@ class BuffPageTest(unittest.TestCase):
         self.assertIsNone(buff_pending(self.frame(hover=4)))  # 鼠标停着的那张亮一点, 不算点中
         self.assertIsNone(buff_pending(blank(value=45)))
 
+    def test_tabs(self):
+        """12-29(S3)增幅回路页多了「通常回路」「特殊回路」页签: 选着的底色亮; 没有页签的老版式 None。"""
+        self.assertIsNone(buff_tab(self.frame()))
+        for tab in (BUFF_TAB_NORMAL, BUFF_TAB_SPECIAL):
+            frame = self.frame()
+            for name, (x1, y1, x2, y2) in BUFF_TAB_SPOTS.items():
+                cv2.rectangle(frame, (x1 - 10, y1 - 10), (x2 + 10, y2 + 10), (240,) * 3 if name == tab else (80,) * 3, -1)
+            self.assertEqual(buff_tab(frame), tab)
+
     def test_confirm_button(self):
         self.assertTrue(buff_confirm_enabled(self.frame(pending=2, confirm_on=True)))
         self.assertFalse(buff_confirm_enabled(self.frame()))
@@ -627,7 +638,7 @@ class MatrixFormationTest(unittest.TestCase):
     def test_team_circles(self):
         frame = blank(value=210)  # 编队页那一条是浅色底
         (x1, y1), (x2, y2), (x3, y3) = TEAM_CIRCLES
-        paste_head(frame, self.library, 'Hsin', x1 - 72, y1 - 72, 144)
+        paste_head(frame, self.library, 'Hsin', x1 - 90, y1 - 90, 180)
         blocks = np.kron(np.random.default_rng(5).integers(0, 255, (18, 18)), np.ones((8, 8))).astype(np.uint8)
         frame[y2 - 72:y2 + 72, x2 - 72:x2 + 72] = cv2.merge([blocks, blocks, blocks])  # 有人, 素材里没有
         cv2.line(frame, (x3 - 20, y3), (x3 + 20, y3), (90, 90, 90), 4)  # 空圆圈中间的「+」
@@ -636,6 +647,38 @@ class MatrixFormationTest(unittest.TestCase):
         self.assertEqual(read_team_circles(frame, self.names, self.library), ('Hsin', UNKNOWN_MEMBER, None))
         small = cv2.resize(frame, (1920, 1080), interpolation=cv2.INTER_AREA)
         self.assertEqual(read_team_circles(small, self.names, self.library), ('Hsin', UNKNOWN_MEMBER, None))
+
+    def test_team_circle_off_centre(self):
+        """圆圈里的头像比 12-14 量的大、还会偏(12-29 莉莉偏左 14 像素): 照样认对; 皮肤、补的圆头像(白芷)也认。"""
+        frame = blank(value=210)
+        (x1, y1), (x2, y2), (x3, y3) = TEAM_CIRCLES
+        for center in TEAM_CIRCLES:
+            cv2.circle(frame, center, 76, TEAM_CIRCLE_BACK, -1)  # 头像透明的地方露出圆圈的深底色
+        paste_head(frame, self.library, 'Lily', x1 - 84 - 14, y1 - 84, 168)
+        paste_head(frame, self.library, 'Suoming', x2 - 90 + 8, y2 - 90 + 6, 180)
+        circle = read_bgra(HEAD_FOLDER / 'circles' / 'Baizhi.png')
+        if circle.shape[2] == 3:
+            circle = cv2.cvtColor(circle, cv2.COLOR_BGR2BGRA)
+        paste_image(frame, circle, x3 - 80, y3 - 80, 160)
+        want = 'Lily', 'Suoming', 'Baizhi'
+        self.assertEqual(read_team_circles(frame, self.names, self.library), want)
+        small = cv2.resize(frame, (1920, 1080), interpolation=cv2.INTER_AREA)
+        self.assertEqual(read_team_circles(small, self.names, self.library), want)
+
+    def test_card_boosted(self):
+        """疲劳牌子上面的金箭头 = 这期共鸣者强化有他; 整片金发(12-29 维里奈)不算。"""
+        gold = (60, 200, 250)
+        frame = blank(value=60)
+        x1, y1, x2, y2 = BOOST_ARROW_BOX
+        for column, shape in ((142, True), (354, False)):
+            if shape:
+                points = np.array(BOOST_ARROW_SHAPE, np.int32) + (column + x1, 522 + y1)
+                cv2.fillPoly(frame, [points], gold)
+            else:
+                cv2.rectangle(frame, (column + x1, 522 + y1), (column + x2, 522 + y2), gold, -1)
+        small = cv2.resize(frame, (1920, 1080), interpolation=cv2.INTER_AREA)
+        for image, k in ((frame, 1), (small, 0.75)):
+            self.assertEqual([card_boosted(image, column * k, 522 * k) for column in (142, 354, 566)], [True, False, False])
 
     def test_buff_slot(self):
         frame = blank()

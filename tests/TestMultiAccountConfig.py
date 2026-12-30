@@ -535,6 +535,7 @@ class TestMultiAccountConfig(unittest.TestCase):
                 runner.in_team_and_world = lambda: state.screen == 'world'
                 runner.in_realm = lambda: False
                 runner.is_browser = lambda: False
+                runner.monthly_card_config = {'Check Monthly Card': False}
                 runner.handle_monthly_card = lambda: False
                 runner.find_one = Mock(return_value=None)
                 runner.ocr = lambda **kwargs: ['Log In'] if state.screen == 'login' else []

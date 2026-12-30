@@ -1,4 +1,4 @@
-"""按热键放大、能用鼠标点的悬浮图: 标高低、排先后、删标记, 左上角换套装路线(见 picker); 点「挪位置」还能把平时那个框拖到别处,
+"""按热键放大、能用鼠标点的悬浮图: 标高低、排先后、删标记, 按住标记拖到别处, 左上角换套装路线(见 picker); 点「挪位置」还能把平时那个框拖到别处,
 拖它的四个角调大小。
 
 平时那个框点得穿; 这个正相反, 盖满整个游戏画面并把焦点抢过来, 点击、滚轮、按键都落在它身上, 漏不到游戏里。
@@ -23,14 +23,14 @@ from . import (ABOVE, BELOW, DEFAULTS, FRAME_SIZE, HEIGHT, LEFT, OPACITY, ROUTE,
                grab)
 from .draw import (GOLD, HANDLE, LEVEL_COLORS, WHITE, draw_editing, draw_handle, draw_overlay, draw_status,
                    draw_walking, level_triangle, map_font)
-from .edits import AUTO, DELETE, DOWN, FLAT, TURN, UNDO, UP
+from .edits import AUTO, DELETE, DOWN, FLAT, PLACE, TURN, UNDO, UP
 from .picker import BLANK, NEW, Picker
 from .place import drag_corner, frame_box
 from .route import by_hand, groups
 from .trails import ADD, FILL
 from .world import MIX
 from .world import SCALE as MAP_SCALE
-from .world import TILE
+from .world import TILE, real
 
 EDIT_KEYS = ('E', 0x45), ('P', 0x50)  # 和 Ctrl+Alt 一起按, 前面的被别的软件占了就用后面的
 FRAME_MS = 33
@@ -67,11 +67,13 @@ TRAIL_HINTS = {TURN: '按顺序点标记, 没点的不走', AUTO: '从离你最�
 TRAIL_AGAIN, TRAIL_AUTO = '再点一下, 从这条里拿掉', '自动排'
 MIX_TURN = '加减点要先只选一套'  # 几条一起走, 「排路线」用不了
 FILL_TEXT, FILL_HINT = '用全部标记', '整批归这套, 先后和高低不变'  # 这条还没有点, 「自动排」换成它
-MOVE_HINT = '拖动看别处, 滚轮缩放'
+MOVE_HINT = '拖空地看别处, 滚轮缩放, 按住标记能拖到别处'
+CARRY_HINT = '挪了 {:.0f} 米, 松手放下, Esc 不挪'
 PLACE_HINT, NO_MARKS_HINT = '拖动方框, 拖角调大小, 会让开小地图和坐标', '还没有标记, 先在游戏里开一次大地图'
 REACH = 26  # 离标记这么近算指着它
 CORNER_REACH = 36  # 离角上的手柄这么近算按着它
 DRAG = 6  # 按着动了这么多才算拖
+CARRY = 10  # 按着标记动了这么多才算拖它: 点的时候手会抖
 
 user32 = ctypes.WinDLL('user32', use_last_error=True)
 user32.GetForegroundWindow.restype = wintypes.HWND
@@ -172,8 +174,9 @@ class Editor(QWidget):
         self._center, self._zoom = np.zeros(2), 1.0
         self._ground = Ground()
         self._pieces = None, []  # (照这份标记分的, 一片片的标记)
-        self._press = None  # 按下的 (键, 位置, 按在哪, 见 _target_at)
+        self._press = None  # 按下的 (键, 位置, 按在哪, 见 _target_at, 左键按着标记就是 (标记, 离它的正中多远))
         self._panning = False
+        self._carried = None  # 正拖着的、刚放下的标记 (id, x, y, 放下时的那份标记), 还拖着最后一样是 None
         self._start = None  # 按下时平时那个框在哪
         self._moved = False  # 框动过, 还没说
         self._pointer = None
@@ -197,8 +200,8 @@ class Editor(QWidget):
         self.placing = not worker.atlas.here  # 没有标记就只能挪位置
         self._game, self._opened_at = worker.game, time.time()
         self._focused = self._leaving = self._panning = False
-        self._press = self._pointer = self._drawn = None
-        first = next(((mark['x'], mark['y']) for mark in worker.atlas.here), (0, 0))
+        self._press = self._pointer = self._drawn = self._carried = None
+        first = next(map(real, worker.atlas.here), (0, 0))
         self._center = np.array(worker.position or first, float)
         self._zoom = self._settings[SCALE]
         self._trail = worker.atlas.trail
@@ -270,8 +273,10 @@ class Editor(QWidget):
         if worker.atlas.trail != self._trail:
             self._trail = worker.atlas.trail
             self._look_at_trail()
+        if self._carried and not self._carrying() and self._carried[3] is not worker.marks:
+            self._carried = None  # 放下的那步做完了
         state = (worker.marks, worker.route.order, len(worker.route.reached), worker.edits.can_undo, self.tool,
-                 tuple(self._center), self._zoom, self._hot(), self.size(), self.placing, self._box(),
+                 tuple(self._center), self._zoom, self._hot(), self._carried and self._carried[:3], self.size(), self.placing, self._box(),
                  self._picker.state())
         if state != self._drawn:
             self._drawn = state
@@ -279,7 +284,7 @@ class Editor(QWidget):
 
     def _look_at_trail(self):
         """换了路线: 它的点一个都不在框里, 就挪到最近的那个。"""
-        stops = [(mark['x'], mark['y']) for mark in self._worker.marks if mark['turn']]
+        stops = [real(mark) for mark in self._worker.marks if mark['turn']]
         frame = QRectF(QPointF(0, 0), self._frame().size())
         if self._worker.atlas.walking and stops and not any(frame.contains(self._to_frame(*stop)) for stop in stops):
             self._center = np.array(min(stops, key=lambda stop: math.dist(self._center, stop)), float)
@@ -293,7 +298,7 @@ class Editor(QWidget):
     def _arranged_here(self):
         """框里这一片手动排过的标记。"""
         def away(piece):
-            return min(math.dist(self._center, (mark['x'], mark['y'])) for mark in piece)
+            return min(math.dist(self._center, real(mark)) for mark in piece)
 
         return [mark['id'] for mark in by_hand(min(self._groups(), key=away, default=[]))]
 
@@ -321,12 +326,16 @@ class Editor(QWidget):
         middle, zoom = MAP.size() * self._scale / 2, self._zoom * self._scale
         return QPointF(middle.width() + (x - self._center[0]) * zoom, middle.height() + (y - self._center[1]) * zoom)
 
+    def _to_world(self, at):
+        """窗口里的位置 -> 世界坐标 (x, y)。"""
+        return tuple(map(float, self._center + np.array((at - self._frame().center()).toTuple()) / (self._zoom * self._scale)))
+
     def _mark_at(self, at):
         """at: 窗口里的位置。指着的标记, 没有是 None。"""
         inside = (at - self._frame().topLeft()).toTuple()
 
         def away(mark):
-            return math.dist(inside, self._to_frame(mark['x'], mark['y']).toTuple())
+            return math.dist(inside, self._to_frame(*real(mark)).toTuple())
 
         mark = min(self._worker.marks, key=away, default=None)
         return mark if mark and away(mark) <= REACH * self._scale else None
@@ -355,6 +364,8 @@ class Editor(QWidget):
         at = self._pointer
         if at is None or self._panning:
             return None, None
+        if self._carrying():
+            return None, self._carried[0]
         target = self._under(at)
         mark = self._mark_at(at) if target == 'map' and not self._picker.adding else None
         return target if target not in ('map', 'box', BLANK) else None, mark and mark['id']
@@ -374,6 +385,26 @@ class Editor(QWidget):
         if what == TURN:
             return self._worker.atlas.trail != MIX
         return what != UNDO or self._worker.edits.can_undo
+
+    # --- 拖标记 -----------------------------------------------------------------------
+
+    def _carrying(self):
+        return bool(self._carried) and self._carried[3] is None
+
+    def _carry(self, at):
+        """at: 鼠标在窗口里的位置。抓着标记的哪里就还是哪里; 拖不出地图那块。"""
+        mark, grip = self._press[3]
+        frame, at = self._frame(), at - grip
+        at = QPointF(min(frame.right(), max(frame.left(), at.x())), min(frame.bottom(), max(frame.top(), at.y())))
+        self._carried = mark['id'], *self._to_world(at), None
+
+    def _pieces_now(self):
+        """见 _groups; 拖着的那个在拖到的地方。"""
+        if not self._carried:
+            return self._groups()
+        number, x, y, _ = self._carried
+        return [[{**mark, 'spot': [x, y, None]} if mark['id'] == number else mark for mark in piece]
+                for piece in self._groups()]
 
     # --- 挪平时那个框、调大小 ---------------------------------------------------------
 
@@ -399,7 +430,11 @@ class Editor(QWidget):
     # --- 鼠标和键盘: 一样都不往外传 ---------------------------------------------------
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key.Key_Escape:
+        if event.key() == Qt.Key.Key_Escape and self._carrying():  # 只是不挪了; 松手前别的都不算
+            self._carried, self._press = None, (*self._press[:2], None, None)
+            self._point()
+            self._refresh()
+        elif event.key() == Qt.Key.Key_Escape and not event.isAutoRepeat():
             self._leaving = True
 
     def keyReleaseEvent(self, _event):
@@ -408,19 +443,26 @@ class Editor(QWidget):
     def mousePressEvent(self, event):
         at = event.position()
         if self._press is None:
-            self._press = event.button(), at, self._target_at(at)
+            target = self._target_at(at)
+            left = event.button() == Qt.MouseButton.LeftButton and target == 'map' and not self._picker.adding
+            mark = self._mark_at(at) if left else None
+            grip = mark and at - self._frame().topLeft() - self._to_frame(*real(mark))
+            self._press = event.button(), at, target, mark and (mark, grip)
             self._start = self._box()
 
     mouseDoubleClickEvent = mousePressEvent  # 点得快时第二下来的是双击
 
     def mouseMoveEvent(self, event):
         at, self._pointer = event.position(), event.position()
-        if self._press and self._press[2] == 'map':
-            button, start, target = self._press
+        if self._press and self._press[3]:
+            if self._carrying() or math.dist(at.toTuple(), self._press[1].toTuple()) > CARRY * self._scale:
+                self._carry(at)
+        elif self._press and self._press[2] == 'map':
+            button, start, target, _ = self._press
             if self._panning or math.dist(at.toTuple(), start.toTuple()) > DRAG * self._scale:
                 self._panning = True
                 self._center = self._center - np.array((at - start).toTuple()) / (self._zoom * self._scale)
-                self._press = button, at, target
+                self._press = button, at, target, None
         elif self._press and self._press[2] == 'box':
             corner = self._start.topLeft() + at - self._press[1]
             self._move_box(corner.x() / self.width(), corner.y() / self.height())
@@ -432,16 +474,21 @@ class Editor(QWidget):
     def mouseReleaseEvent(self, event):
         if self._press is None or event.button() != self._press[0]:
             return
-        (button, _, target), panned = self._press, self._panning
+        (button, _, target, held), panned, carrying = self._press, self._panning, self._carrying()
         self._press, self._panning, self._pointer = None, False, event.position()
         self._tell_moved()
-        if button == Qt.MouseButton.LeftButton and not self._leaving and not panned:
+        if carrying and self._leaving:
+            self._carried = None
+        elif carrying:
+            number, x, y, _ = self._carried
+            self._carried = number, x, y, self._worker.marks
+            self._worker.edit(PLACE, (number, x, y))
+        elif button == Qt.MouseButton.LeftButton and not self._leaving and not panned:
             if target == 'map' and self._picker.adding:  # 点到外面: 不加了
                 self._picker.adding = False
             elif target == 'map':
-                mark = self._mark_at(event.position())
-                if mark:
-                    self._worker.edit(self.tool, mark['id'])
+                if held:
+                    self._worker.edit(self.tool, held[0]['id'])
             elif target and target == self._target_at(event.position()):
                 self._click(target)
         self._point()
@@ -458,6 +505,8 @@ class Editor(QWidget):
             before = self._zoom
             self._zoom = min(SCALE_RANGE[1], max(SCALE_RANGE[0], before * 1.15 ** (event.angleDelta().y() / 120)))
             self._center = self._center + away / before - away / self._zoom
+            if self._carrying():
+                self._carry(at)
             self._refresh()
 
     def leaveEvent(self, _event):
@@ -493,7 +542,7 @@ class Editor(QWidget):
     def _point(self):
         button, mark = self._hot()
         shape = Qt.CursorShape.ArrowCursor
-        if self._panning:
+        if self._panning or self._carrying():
             shape = Qt.CursorShape.ClosedHandCursor
         elif button in CORNERS:
             right, below = CORNERS[button]
@@ -539,11 +588,16 @@ class Editor(QWidget):
         painter.translate(area.topLeft())
         frame = QRectF(QPointF(0, 0), area.size())
         self._ground.paint(painter, (worker.cleared, atlas.index, atlas.current.version), atlas.current, frame,
-                           self._center, self._zoom * self._scale)
+                           self._center, self._zoom * self._scale, atlas.left_behind)
         player = worker.position and (self._to_frame(*worker.position), worker.heading)
-        draw_editing(painter, chains(self._groups(), worker.route.order, worker.route.reached), player, self._to_frame,
+        draw_editing(painter, chains(self._pieces_now(), worker.route.order, worker.route.reached), player, self._to_frame,
                      frame, 1.15 * self._scale, hover)
-        draw_status(painter, frame, self._scale, MOVE_HINT)
+        draw_status(painter, frame, self._scale, self._map_hint())
+
+    def _map_hint(self):
+        if not self._carrying():
+            return MOVE_HINT
+        return CARRY_HINT.format(math.dist(self._carried[1:3], real(self._press[3][0])))
 
     def _paint_box(self, painter):
         """平时那个框, 样子也照平时的, 好看清挡住了什么。"""

@@ -8,7 +8,7 @@ builtin: {key 哪个文件, edition 文件的哪一版, first 原来的先后}; 
 可以选几条一起走(MIX): 点合在一起重新排, 先后另外记(见 world.new_mix), 各条自己的不动。
 
 导出的文件里只有套装名、作者、版本和每个点的坐标、图标、高低、在哪张地图, 按先后排。坐标是游戏左下角显示的, 每个人的都一样。
-作者和版本是导出的人自己填的, 可以没有(以前导出的都没有)。
+作者和版本是导出的人自己填的, 可以没有(以前导出的都没有)。实地记过、拖过的点多一项 spot(见 world.new_mark), 以前的版本读的时候会跳过它。
 """
 import json
 import math
@@ -21,7 +21,7 @@ from pathlib import Path
 from . import ABOVE, ASSETS, BELOW, maps
 from .marks import KINDS
 from .route import by_hand, groups, plan
-from .world import ALL, MIX, SAME, new_mark, new_mix, new_trail, signed
+from .world import ALL, MIX, SAME, SPOT_FAR, clean_spot, new_mark, new_mix, new_trail, real, signed
 
 SETS = {row['id']: row['name'] for row in json.loads((ASSETS / 'sets' / 'sets.json').read_text(encoding='utf-8'))}
 # 换到哪条 / 走哪一套, 没有就新建 / 删 / 导入 / 把「全部标记」整批给哪一套 / 多选: 加上哪条, 已经选了就去掉 / 预装的恢复原样 / 记下作者和版本
@@ -209,7 +209,7 @@ def _without(atlas, number):
 
 
 def _bring_in(atlas, data):
-    """导入的变成新的一条。已经有的标记直接用, 什么都不改; 缺的补上, 游戏里没有所以要留着(kept)。"""
+    """导入的变成新的一条。已经有的标记直接用, 只有还没实地记过、文件里又写着的补上; 缺的标记补上, 游戏里没有所以要留着(kept)。"""
     marks, stops, added, taken, cells = list(atlas.marks), [], [], set(), defaultdict(list)
     for mark in marks:  # 按 SAME 米一格分好, 只跟旁边几格的比
         cells[mark['map'], mark['x'] // SAME, mark['y'] // SAME].append(mark)
@@ -226,7 +226,20 @@ def _bring_in(atlas, data):
         taken.add(number)
     if added:
         atlas.marks = marks
+    known = {mark['id'] for mark in marks if mark.get('spot')}
+    _measure(atlas, {number: spot for number, spot in zip(stops, _spots(data)) if spot and number not in known})
     return new_trail(_next_id(atlas), data['set'], stops, True, added) | signed(data)
+
+
+def _spots(data):
+    """data 里每个点真的在哪, 没写的是 None。"""
+    return data.get('spots') or [None] * len(data['points'])
+
+
+def _measure(atlas, spots):
+    """记下这些标记真的在哪。spots: 标记的 id -> 见 world.new_mark 的 spot。"""
+    if spots:
+        atlas.marks = [{**mark, 'spot': spots[mark['id']]} if mark['id'] in spots else mark for mark in atlas.marks]
 
 
 # --- 预装的 -------------------------------------------------------------------------------
@@ -241,7 +254,8 @@ def builtin():
             note = json.loads(path.read_text(encoding='utf-8')).get('note', '')
         except (OSError, ValueError):
             continue
-        found[path.stem] = {**data, 'note': note, 'edition': zlib.crc32(repr(data['points']).encode())}
+        content = data['points'], *([data['spots']] if 'spots' in data else [])
+        found[path.stem] = {**data, 'note': note, 'edition': zlib.crc32(''.join(map(repr, content)).encode())}
     return found
 
 
@@ -287,7 +301,12 @@ def have(atlas, data):
 def untouched(atlas, number):
     """这条是不是和预装的一模一样, 先后也一样: 没改过的预装路线, 或者导出来又导入的。每个人都有, 不用传到工坊。"""
     trail = _find(atlas, number)
-    return trail is not None and any(trail['stops'] == _match(atlas, trail, data) for data in builtin().values())
+    if trail is None:
+        return False
+    marks = {mark['id']: mark for mark in atlas.marks}
+    return any(trail['stops'] == _match(atlas, trail, data)
+               and all(marks[stop].get('spot') in (None, spot) for stop, spot in zip(trail['stops'], _spots(data)))
+               for data in builtin().values())
 
 
 def _same(atlas, trail, data):
@@ -327,8 +346,13 @@ def _reset(atlas, number, place=None, reached=()):
         _swap(atlas, trail, {**trail, 'stops': list(first)})
     else:  # 换了内容, 或者有标记给删了: 重新来一遍
         at = atlas.trails.index(trail)
+        measured = [mark for mark in atlas.marks if mark.get('spot') and mark['id'] in {*trail['stops'], *first}]
         atlas.trails = _without(atlas, number)
         fresh = {**_bring_in(atlas, data), 'id': number}
+        marks = {mark['id']: mark for mark in atlas.marks}
+        _measure(atlas, {stop: old['spot'] for stop in fresh['stops'] for old in measured  # 玩家实地记过的留着
+                         if old['map'] == marks[stop]['map']
+                         and math.dist((old['x'], old['y']), (marks[stop]['x'], marks[stop]['y'])) <= SAME})
         atlas.trails = [*atlas.trails[:at], _tagged(fresh, _key(trail), fresh['stops']), *atlas.trails[at:]]
     of = picked(atlas)
     if len(of) > 1 and number in of:
@@ -362,22 +386,33 @@ def _find(atlas, number):
 
 def points(atlas, number):
     """这条的点 [[x, y, 图标, 高低, 地图]], 按先后排, 和 parse 给的一样。一个都没有抛 ValueError。"""
+    return [[mark[key] for key in POINT] for mark in _stops(atlas, number)]
+
+
+def _stops(atlas, number):
     trail, marks = _find(atlas, number), {mark['id']: mark for mark in atlas.marks}
     stops = [marks[stop] for stop in trail['stops']] if trail else _everything(atlas.own(atlas.marks))
     if not stops:
         raise ValueError('这条路线还没有点')
-    return [[mark[key] for key in POINT] for mark in stops]
+    return stops
 
 
 def write_file(atlas, number, path, author=None, version=None):
     """导出一条路线。author、version 不给就用它自己记着的, 都没有就不写。"""
     trail = _find(atlas, number)
-    rows = [json.dumps(dict(zip(POINT, point))) for point in points(atlas, number)]
+    rows = [json.dumps({**{key: mark[key] for key in (*POINT, 'spot') if key in mark}, **_moved_far(mark)})
+            for mark in _stops(atlas, number)]
     who = signed(trail or {})
     who = signed({'author': one_line(who.get('author') if author is None else author, MOST_AUTHOR),
                   'version': clean_version(who.get('version') if version is None else version)})
     head = json.dumps({FORMAT: 1, 'set': name(trail['set'] if trail else ALL), **who}, ensure_ascii=False)
     Path(path).write_text(head[:-1] + ', "points": [\n' + ',\n'.join(rows) + '\n]}\n', encoding='utf-8')
+
+
+def _moved_far(mark):
+    """拖得太远, spot 读的时候会不要(见 parse): 就当点本来标在那里。"""
+    x, y = real(mark)
+    return {} if math.dist((x, y), (mark['x'], mark['y'])) <= SPOT_FAR else {'x': x, 'y': y}
 
 
 def _everything(marks, order=()):
@@ -386,22 +421,21 @@ def _everything(marks, order=()):
     for piece in sorted(groups(marks), key=lambda piece: maps.rank(piece[0]['map'])):
         known = [mark for mark in piece if not mark['turn'] and mark['id'] in turns]
         first = by_hand(piece) + sorted(known, key=lambda mark: turns[mark['id']])
-        first = first or [min(piece, key=lambda mark: (mark['x'], mark['y']))]
+        first = first or [min(piece, key=real)]
         rest = [mark for mark in piece if mark not in first]
         found += first + _nearby(first[-1], rest)
     return found
 
 
 def _nearby(start, marks):
-    places = [(mark['x'], mark['y']) for mark in marks]
-    return [marks[index] for index in plan((start['x'], start['y']), places)]
+    return [marks[index] for index in plan(real(start), list(map(real, marks)))]
 
 
 def shorter(marks, start=None):
     """从离 start (x, y) 最近的走起, 后面的就近排; 不知道 start 就第一个不动。"""
     if not marks:
         return []
-    first = marks[0] if start is None else min(marks, key=lambda mark: math.dist(start, (mark['x'], mark['y'])))
+    first = marks[0] if start is None else min(marks, key=lambda mark: math.dist(start, real(mark)))
     return [first] + _nearby(first, [mark for mark in marks if mark is not first])
 
 
@@ -412,7 +446,7 @@ def read_file(path):
 
 
 def parse(content):
-    """content: 导出的文件的字节。{set 哪一套, points [[x, y, 图标, 高低, 地图]], author, version}。
+    """content: 导出的文件的字节。{set 哪一套, points [[x, y, 图标, 高低, 地图]], author, version}, 有写着真位置的多一项 spots(见 world.new_mark, 没写的点是 None)。
 
     以前导出的没写地图, 算大世界; 没写作者、版本, 或者写得不对, 是空的。
     内容不对抛 ValueError(说给玩家听的)。工坊仓库收投稿时照同样的规矩查(那边的 scripts/routes.py), 这里改了那边也要改。
@@ -433,5 +467,7 @@ def parse(content):
         raise ValueError(f'这一版还没有「{title[:20]}」, 更新后再导入')
     if any(point[4] not in maps.NAMES for point in points):
         raise ValueError('里面有这一版还没有的地图, 更新后再导入')
+    spots = [clean_spot(row.get('spot')) for row in data['points']]
+    spots = [spot if spot and math.dist(spot[:2], point[:2]) <= SPOT_FAR else None for spot, point in zip(spots, points)]
     return {'set': known[title], 'points': points, 'author': one_line(data.get('author'), MOST_AUTHOR),
-            'version': clean_version(data.get('version'))}
+            'version': clean_version(data.get('version')), **({'spots': spots} if any(spots) else {})}

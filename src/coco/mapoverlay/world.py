@@ -6,6 +6,7 @@
 一块约 1 MB 内存, 所以用到才读, 附近用不到的放掉; 存盘只存改过的。
 """
 import json
+import math
 import os
 import shutil
 import threading
@@ -23,6 +24,7 @@ SCALE, TILE = 1.5, 512
 KEEP_CURRENT, KEEP_OTHER = 192, 16  # 内存里最多留几块: 正在看的那层 / 别的层
 # 隔这么近(米)算同一个标记: 同一张图里认得出的两个, 放到最大也隔着 marks.APART 像素 = 8.8 米; 每次拼图会差几米
 SAME = 8.5
+SPOT_FAR = 30  # 离一个点这么多米以内, 才算是在记它
 ALL = 0  # 「全部标记」那条路线
 MIX = -1  # 几条套装路线一起走
 NOWHERE = -1  # 角色所在的地图还没有底图
@@ -356,16 +358,21 @@ class Atlas:
 
     @property
     def covered(self):
-        """不显示、图标又截进了现在这层底图的标记在哪, 画的时候要盖掉: ((x, y), ...)。
+        """图标截进了现在这层底图, 又不显示、或者不在那里显示的标记, 图标在哪, 画的时候要盖掉: ((x, y), ...)。"""
+        trail = self.walking
+        stops = set(trail['stops']) if trail else ()
+        return self._icons(lambda mark: 'spot' in mark or stops and mark['id'] not in stops)
 
-        游戏里还在的才会截进去; 没有自带底图的层只盖在这层看到的, 免得白白补一块。
-        """
-        trail, index = self.walking, self._index
-        if trail is None or not trail['stops']:
-            return ()
-        stops, whole = set(trail['stops']), self.current.under is not None
+    @property
+    def left_behind(self):
+        """covered 里, 因为换了位置才要盖掉的那些。"""
+        return self._icons(lambda mark: 'spot' in mark)
+
+    def _icons(self, wanted):
+        """游戏里还在的才会截进底图; 没有自带底图的层只要在这层看到的, 免得白白补一块。"""
+        index, whole = self._index, self.current.under is not None
         return tuple((mark['x'], mark['y']) for mark in self.here
-                     if not mark['kept'] and mark['id'] not in stops and (whole or mark['layer'] == index))
+                     if not mark['kept'] and wanted(mark) and (whole or mark['layer'] == index))
 
     def used(self):
         """套装路线用到的标记的 id。"""
@@ -478,17 +485,33 @@ def read_layers(folder):
         return []
 
 
-def new_mark(number, x, y, kind, layer, missed=0, kept=False, level=0, turn=0, hidden=False, map=WORLD):
+def new_mark(number, x, y, kind, layer, missed=0, kept=False, level=0, turn=0, hidden=False, map=WORLD, spot=None):
     """layer 哪层看到的; missed 连着几次没看到; kept 游戏里删了、只有这里留着;
-    level 玩家标的高低; turn 玩家排的先后, 只比大小, 0 = 没排; hidden 玩家在这里删掉了; map 在哪张地图(见 maps)。"""
-    return {'id': int(number), 'x': float(x), 'y': float(y), 'kind': int(kind), 'layer': int(layer),
+    level 玩家标的高低; turn 玩家排的先后, 只比大小, 0 = 没排; hidden 玩家在这里删掉了; map 在哪张地图(见 maps);
+    spot 真的在哪 [x, y, 脚下的高度]: 玩家走到那里实地记的, 或者在放大的图上拖过去的, 只留最后一次的; 高度不知道是 None。
+    没记过、没拖过就没有这一项。x、y 一直是标的时候的(游戏里的图标就在那), 靠它认是哪个标记; 要用位置的都用 real。"""
+    mark = {'id': int(number), 'x': float(x), 'y': float(y), 'kind': int(kind), 'layer': int(layer),
             'missed': int(missed), 'kept': bool(kept), 'level': int(level), 'turn': int(turn), 'hidden': bool(hidden),
             'map': int(map)}
+    spot = clean_spot(spot)
+    return {**mark, 'spot': spot} if spot else mark
+
+
+def real(mark):
+    """这个标记真的在哪 (x, y), 见 new_mark 的 spot。"""
+    return tuple(mark['spot'][:2]) if 'spot' in mark else (mark['x'], mark['y'])
+
+
+def clean_spot(spot):
+    """存着的、别人文件里写的真位置, 见 new_mark; 写得不对是 None。"""
+    right = isinstance(spot, (list, tuple)) and len(spot) == 3 and all(
+        type(value) in (int, float) and math.isfinite(value) for value in (spot if spot[2] is not None else spot[:2]))
+    return [None if value is None else round(float(value), 1) for value in spot] if right else None
 
 
 def read_marks(folder):
     """存着的标记, 连玩家删掉的那些; 没有或坏了是 []。以前存的没有后面几项, 没写地图的算大世界。"""
-    known = new_mark(0, 0, 0, 0, 0).keys() - {'id'}
+    known = new_mark(0, 0, 0, 0, 0).keys() - {'id'} | {'spot'}
     try:
         return [new_mark(mark['id'], **{key: mark[key] for key in known & mark.keys()})
                 for mark in json.loads((Path(folder) / 'marks.json').read_text(encoding='utf-8'))]

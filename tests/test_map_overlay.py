@@ -22,19 +22,21 @@ from ok import Config, og
 from src.coco.gui import MapPanel as panel_module
 from src.coco.gui import MapTrails as trails_module
 from src.coco.gui.MapPanel import MapPanel, status_line
-from src.coco.mapoverlay import (ABOVE, BAD_SIZE, BELOW, CLEAR, DEFAULTS, DONE, FAILED, FILES_BUSY, KEEP, LEFT, LOCAL_ONLY, NO_GAME, NO_MARKS, NO_POSITION,
-                            ON, OPACITY, REPLAN, ROUTE, SCALE, SHOWN, SIZE, SIZE_RANGE, TOP, bigmap, clean_settings, grab, maps, marks,
+from src.coco.mapoverlay import (ABOVE, BAD_SIZE, BELOW, CLEAR, CURSOR, DEFAULTS, DONE, FAILED, FILES_BUSY, KEEP, LEFT, LOCAL_ONLY, NO_GAME, NO_MARKS, NO_POSITION,
+                            ON, OPACITY, REPLAN, ROUTE, RUNNING, SCALE, SHOWN, SIZE, SIZE_RANGE, TOP, bigmap, clean_settings, grab, maps, marks,
                             minimap, trails, watermark)
-from src.coco.mapoverlay import arrow, base
+from src.coco.mapoverlay import arrow, base, heights
 from src.coco.mapoverlay import editor as editor_module
 from src.coco.mapoverlay import window as window_module
 from src.coco.mapoverlay import worker as worker_module
 from src.coco.mapoverlay.app import Link, Overlay
-from src.coco.mapoverlay.edits import AUTO, BEGIN, DELETE, DOWN, FLAT, TURN, UNDO, UP, Edits
+from src.coco.mapoverlay.camera import MIDDLE
+from src.coco.mapoverlay.edits import AUTO, BEGIN, DELETE, DOWN, FLAT, PLACE, TURN, UNDO, UP, Edits
 from src.coco.mapoverlay.host import MapOverlay
 from src.coco.mapoverlay.picker import BLANK, NEW
 from src.coco.mapoverlay.place import NEEDED, drag_corner, frame_box
 from src.coco.mapoverlay.route import REACH, Route, plan
+from src.coco.mapoverlay.track import Track
 from src.coco.mapoverlay.trails import ADD, FILL, IMPORT, PICK, REMOVE, RESET, SETS, USE, read_file, write_file
 from src.coco.mapoverlay.trust import TELEPORT, Trust
 from src.coco.mapoverlay.watermark import ADVANCE, INK, Reader, load_glyphs, text_width
@@ -651,8 +653,8 @@ class BigMapTest(unittest.TestCase):
         route = Route()
         edits = Edits(atlas, lambda: route)
         first, second, third = (mark['id'] for mark in atlas.marks)
-        for step in ((UP, first), (DOWN, second), (TURN, second), (TURN, first), (DELETE, third)):
-            self.assertTrue(edits.do(*step))
+        for step in ((UP, first), (DOWN, second), (TURN, second), (TURN, first), (DELETE, third), (PLACE, (first, 1350, 960))):
+            self.assertTrue(edits.do(*step))  # 拖走的, 游戏里的图标还在老地方, 不会当成又打了一个
         mine = [(1, ABOVE, 2, False), (2, BELOW, 1, False)]
         self.assertEqual(look(places), mine)  # 删掉的游戏里还在, 不会又冒出来
         mapper.shots = []  # 重新拼图, 位置差了 7 米
@@ -664,6 +666,7 @@ class BigMapTest(unittest.TestCase):
         self.assertEqual(look(places[:2], keep=True), mine)  # 游戏里也删了: 忘掉, 再打一个就是新的
         self.assertEqual(atlas.hidden, [])
         self.assertEqual(look(places), [*mine, (3, 0, 0, False)])
+        self.assertEqual([row.get('spot', [])[:2] for row in atlas.marks], [[1350, 960], [], []])
 
     def test_maps_with_the_same_coordinates_stay_apart(self):
         atlas = Atlas()
@@ -718,7 +721,7 @@ class StartTest(TempFolder):
     def setUp(self):
         super().setUp()
         self.now = NOW
-        clock = mock.patch.object(worker_module, 'time', mock.Mock(time=lambda: self.now))
+        clock = mock.patch.object(worker_module, 'time', mock.Mock(time=lambda: self.now, perf_counter=lambda: self.now))
         clock.start()
         self.addCleanup(clock.stop)
         rng = np.random.default_rng(5)
@@ -817,6 +820,7 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(route.view, ([(1, 100, 0, 0), (2, 200, 0, 0), (3, 300, 0, 0)], []))
         route.feed(places, (100 - REACH, 0), 1)
         self.assertEqual(route.view, ([(2, 200, 0, 0), (3, 300, 0, 0)], [(100, 0)]))
+        self.assertEqual([route.number(mark_id) for mark_id in (1, 2, 9)], [1, 2, None])
         route.feed(places + [mark(4, 90, 60)], (90, 0), 2)
         self.assertEqual([spot[0] for spot in route.view[0]], [1, 2, 3])
 
@@ -1354,6 +1358,56 @@ class TrailTest(TempFolder):
                                         'points': [{'x': 1, 'y': 2, 'kind': 1, 'level': 0}]}), encoding='utf-8')
             self.assertEqual((read_file(path)['author'], read_file(path)['version']), ('', ''))
 
+    def test_measured_spots_travel_along(self):
+        """实地记过的跟着导出、导入; 没记过的文件和以前一模一样, 以前的文件照读; 写得不对的只丢这一项。"""
+        frost, path = self.make(1, 3, 2), self.folder / '路线.json'
+        write_file(self.atlas, frost, path)
+        self.assertNotIn('spot', path.read_text(encoding='utf-8'))
+        self.assertNotIn('spots', read_file(path))
+        self.edits.measure(2, [203.4, -1.2, 45.6])
+        write_file(self.atlas, frost, path)
+        data = read_file(path)
+        self.assertEqual((data['points'], data['spots']), ([[300, 0, 1, 0, 8], [200, 0, 1, BELOW, 8]], [None, [203.4, -1.2, 45.6]]))
+        other = Atlas()
+        other.marks, other.last_id = [mark(1, 301, 0, spot=[305, 5, 6]), mark(2, 199, 0)], 2
+        trails.change(other, IMPORT, {**data, 'spots': [[1., 2., 3.], data['spots'][1]]})
+        self.assertEqual([row['spot'] for row in other.marks], [[305, 5, 6], [203.4, -1.2, 45.6]])  # 自己记过的不动
+        other.save(self.folder / 'map')
+        self.assertEqual([row['spot'] for row in Atlas(self.folder / 'map').marks], [[305, 5, 6], [203.4, -1.2, 45.6]])
+        content = json.loads(path.read_text(encoding='utf-8'))
+        for bad in ('203,1,45', [203, 1], [203, None, 1], [203, 1, float('nan')], [203, 1, True], [900, 0, 45], None):
+            content['points'][1]['spot'] = bad
+            path.write_text(json.dumps(content), encoding='utf-8')
+            self.assertNotIn('spots', read_file(path), bad)
+
+    def test_dragged_marks_travel_along(self):
+        """拖过的也跟着导出, 不知道多高也行; 拖得很远, 文件里就当点本来标在那里。"""
+        frost, path = self.make(1, 3, 2), self.folder / '路线.json'
+        with mock.patch.object(heights, 'level', lambda *_: None):
+            for step in ((3, 310, 8), (2, 200, 500)):
+                self.assertTrue(self.edits.do(PLACE, step))
+        write_file(self.atlas, frost, path)
+        data = read_file(path)
+        self.assertEqual((data['points'], data['spots']), ([[300, 0, 1, 0, 8], [200, 500, 1, BELOW, 8]], [[310, 8, None], [200, 500, None]]))
+        self.assertEqual(trails.points(self.atlas, frost)[1][:2], [200, 0])  # 自己这里还认得出是哪个标记
+        self.atlas.save(self.folder / 'map')
+        self.assertEqual(Atlas(self.folder / 'map').marks, self.atlas.marks)
+
+    def test_measured_spots_in_a_builtin_route(self):
+        """预装的路线上实地记过: 算玩家改过的(能传到工坊), 换新版、恢复原样都留着。"""
+        found = {'a': {'set': 6, 'points': [[x, 0, 1, 0, 8] for x in (7000, 7100)], 'edition': 1, 'note': ''}}
+        with mock.patch.object(trails, 'builtin', lambda: found):
+            trails.add_builtin(self.atlas)
+            number = self.atlas.trails[0]['id']
+            stops = self.atlas.trails[0]['stops']
+            self.assertTrue(trails.untouched(self.atlas, number))
+            self.edits.measure(stops[1], [7103, 2, 9])
+            self.assertFalse(trails.untouched(self.atlas, number))
+            found['a'] = {**found['a'], 'points': [[x, 0, 1, 0, 8] for x in (7300, 7102)], 'edition': 2}
+            self.assertTrue(trails.add_builtin(self.atlas))
+            marks = {row['id']: row for row in self.atlas.marks}
+            self.assertEqual([marks[stop].get('spot') for stop in self.atlas.trails[0]['stops']], [None, [7103, 2, 9]])
+
     def test_export_everything(self):
         path = self.folder / '全部.json'
         write_file(self.atlas, ALL, path)
@@ -1631,6 +1685,82 @@ class OverlayTest(OverlayCase):
         self.assertEqual(with_route, '#ffd24a')
         self.assertNotEqual(gold(), with_route)
 
+    def test_the_cursor_goes_to_the_monster(self):
+        """光标去标的点边上的怪那里, 悬浮图写的距离和它一样; 不知道有没有怪就是标的点。"""
+        self.worker.atlas.marks = [mark(1, 60, 0), mark(2, 90, 90)]
+        self.worker._set_position((0, 0), '水印')
+        self.step()
+        self.assertIsNone(self.worker.goal)  # 位置还拿不准
+        self.worker._trust.sure = True
+        self.worker._set_position((0, 0), '水印')
+        self.worker._goal = None
+        with mock.patch.object(heights, 'spot', lambda *_: (63., 4., 12.)):
+            self.assertEqual(self.worker.goal, (1, 63, 4, 12, 0))
+            self.assertIsNone(self.window._goal())
+            self.window.settings[CURSOR] = True
+            self.assertEqual(self.window._goal(), (63, 4))
+        self.worker._goal = None
+        with mock.patch.object(heights, 'spot', lambda *_: None):
+            self.assertEqual(self.worker.goal, (1, 60, 0, None, 0))
+
+    def test_the_monster_counts_as_there(self):
+        """光标钉的怪离标的点比 REACH 还远: 走到怪那里也算到过, 不会一直指着它。"""
+        self.worker.atlas.marks = [mark(1, 60, 0), mark(2, 300, 0)]
+        self.worker._trust.sure = True
+        with mock.patch.object(heights, 'spot', lambda _, x, y: (x + 22., y, 12.)):
+            for x, reached in ((0, set()), (62, {1})):
+                self.worker.atlas.marks = [mark(1, 60, 0), mark(2, 300, 0)]
+                self.worker._routes.clear()
+                self.worker._set_position((x, 0), '水印')
+                self.assertEqual(self.worker.route.reached, reached)
+            self.worker._routes.clear()
+            self.worker._set_position((90, 0), '水印')
+            self.assertEqual(self.worker.route.reached, {1})
+            self.worker._feed_route()
+            self.assertEqual(self.worker.goal[0], 2)
+
+    def test_records_where_the_player_stands(self):
+        """记到离脚下最近的点, 哪怕已经指着下一个了; 再按一次撤回; 太远、没读到坐标的不记。"""
+        self.worker.atlas.marks = [mark(1, 60, 0), mark(2, 90, 0), mark(3, 400, 0)]
+
+        def press(x, y, z):
+            self.worker._trust.sure, self.worker.state = True, RUNNING
+            self.worker._set_position((x, y), '水印')
+            self.worker._feed_route()
+            self.worker.track = Track()
+            if z is not None:
+                self.worker.track.add(time.perf_counter() - .01, x, y, z)
+            self.hotkeys.press(window_module.RECORD)
+            self.worker._take_edits()
+            return [row.get('spot') for row in self.worker.atlas.marks], self.worker.message[1]
+
+        press(0, 0, None)
+        spots, said = press(63, 4, 30.9)
+        self.assertEqual((spots, said), ([[63, 4, 30], None, None], '记下了 1 号点: 63, 4, 高 30\n再按一次撤回'))
+        self.assertEqual(self.worker.showing.view[0][0][0], 2)  # 早就指着 2 号了
+        self.worker.save(wait=True)
+        self.assertEqual([row.get('spot') for row in Atlas(self.folder / 'map').marks], spots)
+        self.assertEqual(press(63, 4, 30.9), ([None] * 3, '已撤回'))
+        press(63, 4, 30.9)
+        self.worker._recorded = 0, None, None  # 过了一会儿
+        self.assertEqual(press(74.5, 0, 9.9)[0], [[63, 4, 30], [74.5, 0, 9], None])  # 两个差不多近, 记没记过的
+        self.worker._recorded = 0, None, None
+        self.assertEqual(press(80, 0, 9.9)[0], [[63, 4, 30], [80, 0, 9], None])  # 重新记
+        self.worker._recorded = 0, None, None
+        spots = press(0, 0, None)[0]
+        for place, why in (((200, 0, 5), '30 米内没有路线上的点'), ((60, 0, None), '没读到左下角的坐标, 再按一次')):
+            self.assertEqual(press(*place), (spots, why))
+
+    def test_the_cursor_prefers_what_was_measured(self):
+        self.worker.atlas.marks = [mark(1, 60, 0, spot=[64, 5, 21])]
+        self.worker._trust.sure = True
+        self.worker._set_position((0, 0), '水印')
+        self.worker._feed_route()
+        with mock.patch.object(heights, 'spot', lambda *_: (63., 4., 12.)):
+            self.assertEqual(self.worker.goal, (1, 64, 5, 21, 0))
+            self.worker.edits.measure(1, None)
+            self.assertEqual(self.worker.goal, (1, 63, 4, 12, 0))
+
     def test_arrow_points_where_the_player_looks(self):
         """尖朝着角色看的方向, 站的地方在箭头身上; 位置读不到了变灰。"""
         for size in SCREENS:
@@ -1704,6 +1834,10 @@ class OverlayTest(OverlayCase):
         self.worker.edit(USE, ALL)
         self.worker._take_edits()
         self.assertEqual((seen(), atlas.covered), ([1, 2, 3, 4], ()))
+        with mock.patch.object(heights, 'level', lambda *_: None):  # 拖走的: 底图里的图标盖掉, 在新地方画
+            self.worker.edit(PLACE, (2, 100, 300))
+            self.worker._take_edits()
+        self.assertEqual((seen(), atlas.covered, atlas.left_behind), ([1, 3, 4], ((100, 0),), ((100, 0),)))
 
     def test_a_set_without_marks_shows_the_players_own(self):
         """选中的套装还没有点: 先画玩家自己标的那条, 不带别的套装导入的; 点上第一个就只剩它自己的。"""
@@ -1763,6 +1897,7 @@ class OverlayTest(OverlayCase):
         with mock.patch.object(window_module, 'user32'), mock.patch.object(Worker, 'start'):
             overlay = Overlay({KEEP: True}, self.folder / 'map', Link())
             self.addCleanup(overlay.window.close)
+            self.addCleanup(overlay.beacon.close)
             overlay._timer.stop()
             self.assertTrue(overlay.worker.keep)
             overlay._hear({'set': {KEEP: False}})
@@ -1788,6 +1923,11 @@ class OverlayTest(OverlayCase):
         self.assertIn('Ctrl+Alt+E 被占用, 标标记和挪位置改按 Ctrl+Alt+P', self.window._status(time.time()))
         none = self.take_hotkeys(lambda number, key: number != window_module.EDIT)
         self.assertEqual((none.edit_key, self.window.busy_keys), ('', ['E']))
+        self.window.busy_keys.clear()
+        self.take_hotkeys(lambda number, key: number not in (window_module.HIDE, window_module.RECORD))
+        self.assertEqual(self.window.busy_keys, ['H', 'Alt+J'])
+        self.worker._set_position((0, 0), '水印')
+        self.assertIn('热键被占用: Ctrl+Alt+H Alt+J', self.window._status(0))
 
     def test_clear_needs_two_presses(self):
         self.worker.atlas.marks = [mark(1, 60, 0, level=ABOVE), mark(2, 90, 0, kept=True)]
@@ -1979,19 +2119,77 @@ class EditorTest(OverlayCase):
 
     def test_drag_and_wheel(self):
         self.open()
-        start = self.place(100, 0)
-        self.mouse(QEvent.Type.MouseButtonPress, start)
-        self.mouse(QEvent.Type.MouseMove, start + QPointF(90, 45))
-        self.mouse(QEvent.Type.MouseButtonRelease, start + QPointF(90, 45))
-        self.tick()
-        self.assertEqual([mark['level'] for mark in self.worker.atlas.marks], [0, 0, 0])  # 拖动不算点
-        np.testing.assert_allclose(self.place(100, 0).toTuple(), (start + QPointF(90, 45)).toTuple(), atol=.01)
+        before = self.worker.atlas.marks
+        for button, at in ((Qt.MouseButton.LeftButton, (100, 60)), (Qt.MouseButton.RightButton, (100, 0))):  # 空地; 右键按在标记上也一样
+            start = self.place(*at)
+            for kind, away in ((QEvent.Type.MouseButtonPress, 0), (QEvent.Type.MouseMove, 1), (QEvent.Type.MouseButtonRelease, 1)):
+                self.mouse(kind, start + QPointF(90, 45) * away, button)
+            self.tick()
+            self.assertIs(self.worker.atlas.marks, before)  # 拖动不算点
+            np.testing.assert_allclose(self.place(*at).toTuple(), (start + QPointF(90, 45)).toTuple(), atol=.01)
         at = self.place(250, 80)
         zoom = self.editor._zoom
         QApplication.sendEvent(self.editor, QWheelEvent(at, at, QPoint(), QPoint(0, 240), Qt.MouseButton.NoButton,
                                                         Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False))
         self.assertGreater(self.editor._zoom, zoom)
         np.testing.assert_allclose(self.place(250, 80).toTuple(), at.toTuple(), atol=.01)
+
+    def test_drag_a_mark(self):
+        """拖一个标记: 地图不动, 小地图和光标跟着去新位置, 能撤回, 重启还在; 点一下照旧, Esc 不挪。"""
+        self.open()
+        center, spots = self.editor._center.copy(), lambda: [row.get('spot') for row in self.worker.atlas.marks]
+        grip = QPointF(9, -7)  # 没抓在正中
+        with mock.patch.object(heights, 'level', lambda *_: 12.34):
+            self.drag(self.place(100, 0) + grip, self.place(130, -40) + grip)
+        np.testing.assert_allclose(spots()[0], (130, -40, 12.3), atol=.06)
+        self.assertEqual(spots()[1:], [None, None])
+        self.assertEqual([(row['x'], row['y'], row['level']) for row in self.worker.atlas.marks], [(100, 0, 0), (250, 80, 0), (-200, 120, 0)])
+        np.testing.assert_array_equal(self.editor._center, center)
+        x, y, z = spots()[0]
+        self.assertEqual((self.worker.route.view[0][0][1:3], self.worker.goal[1:4]), ((x, y), (x, y, z)))
+        self.assertEqual(self.editor._mark_at(self.place(x, y))['id'], 1)
+        self.assertIsNone(self.editor._mark_at(self.place(100, 0)))
+        self.press_button(DOWN)
+        self.mouse(QEvent.Type.MouseButtonPress, self.place(x, y))
+        self.mouse(QEvent.Type.MouseMove, self.place(x, y) + QPointF(5, 3))  # 手抖不算拖
+        self.mouse(QEvent.Type.MouseButtonRelease, self.place(x, y) + QPointF(5, 3))
+        self.tick()
+        self.assertEqual((spots()[0], self.worker.atlas.marks[0]['level']), ([x, y, z], BELOW))
+        with mock.patch.object(heights, 'level', lambda *_: None):
+            self.drag(self.place(x, y), self.place(180, 10))
+        self.assertEqual((spots()[0][2], self.worker.goal[3]), (None, None))
+        self.worker.save(wait=True)
+        self.assertEqual(Worker(self.folder / 'map').atlas.marks, self.worker.atlas.marks)
+        self.press_button(UNDO)
+        self.assertEqual(spots()[0], [x, y, z])
+        self.mouse(QEvent.Type.MouseButtonPress, self.place(250, 80))
+        self.mouse(QEvent.Type.MouseMove, self.place(300, 80))
+        self.editor.grab()
+        self.assertIn('50 米', self.editor._map_hint())
+        self.key(Qt.Key.Key_Escape)
+        self.mouse(QEvent.Type.MouseButtonRelease, self.place(300, 80))
+        self.tick()
+        self.assertEqual((spots()[1], self.worker.atlas.marks[1]['level'], self.editor.isVisible()), (None, 0, True))
+        self.press_button(UNDO)
+        self.press_button(UNDO)
+        self.assertEqual(spots(), [None] * 3)
+
+    def test_last_one_wins(self):
+        """实地记过的又拖了, 或者拖过的又去记, 都照最后一次的; 拖得不远, 高度还照记过的。"""
+        self.worker.atlas.marks = [mark(1, 100, 0, spot=[110, 5, 40]), *self.worker.atlas.marks[1:]]
+        self.worker._recorded = time.time() + 5, 1, None  # 刚记的
+        self.tick()
+        self.open()
+        with mock.patch.object(heights, '_all', lambda: {8: np.array([(118., 9., 43.), (118., 9., 80.)])}):
+            self.drag(self.place(110, 5), self.place(120, 5))
+            np.testing.assert_allclose(self.worker.atlas.marks[0]['spot'], (120, 5, 43), atol=.06)
+        self.press_button(editor_module.LEAVE)
+        self.step()
+        self.worker.position, self.worker.position_at, self.worker.source = (112., 3.), time.time(), '水印'
+        with mock.patch.object(self.worker.track, 'at', lambda _: (112., 3., 41 + MIDDLE)):
+            self.worker.record()
+            self.worker._take_edits()
+        self.assertEqual(self.worker.atlas.marks[0]['spot'], [112, 3, 41])
 
     def drag(self, start, end):
         self.mouse(QEvent.Type.MouseButtonPress, start)
@@ -2461,8 +2659,11 @@ class MapPanelTest(unittest.TestCase):
     def test_switches_and_sliders(self):
         self.assertIn('前台', self.panel.status_label.text())
         self.assertIn('标记 28 个', self.panel.status_label.text())
+        self.panel.cursor_switch.setChecked(True)
+        self.assertTrue(self.host.settings[CURSOR])
         self.panel.route_switch.setChecked(False)
         self.assertFalse(self.host.settings[ROUTE])
+        self.assertFalse(self.panel.cursor_switch.isEnabled())  # 没有路线就没有下一个点
         self.panel.keep_switch.setChecked(True)
         self.assertTrue(self.host.settings[KEEP])
         self.panel.scale_slider.setValue(200)
@@ -2647,7 +2848,7 @@ class MapPanelTest(unittest.TestCase):
         self.host.status = {**self.host.status, 'busy_keys': ['H', '↓']}
         self.host.changed.emit()
         self.assertEqual([label.text() == '被别的软件占用' for _, _, label, _ in self.panel.hotkeys],
-                         [True, False, False, True, False, False, False])
+                         [True, False, False, False, True, False, False, False])
         cap, label = self.panel.hotkeys[1][1:3]
         self.assertEqual((cap.text, label.text()), ('E', '标标记, 挪位置'))
         self.host.status = {**self.host.status, 'edit_key': 'P'}

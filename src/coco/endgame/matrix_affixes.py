@@ -8,6 +8,11 @@
 - 辛吉勒姆 基础特性: 声骸技能命中时附加一层【迷航】(最多 5 层, 同名声骸只算一次), 每层受到的最终伤害提升 10%,
   满 5 层再提升 30%; 危机演进·壁垒协议: 受到伤害最终降低 25%
 - 矩阵奇藏: 全属性抗性相同, 伤害按 1.1 倍算分, 击败 +1000(matrix_model.CHEST_SCORE / CHEST_BONUS 算, 这里没有效果)
+12-29 实机读的 S3 第一阶段:
+- 无常凶鹭 危机演进·孤影无存: 被附加恒谐·偏移时受到伤害最终提升 30%; 角色受到治疗 5 秒内对它的伤害最终提升 10%
+- 海维夏 基础特性: 受到的震谐伤害最终提高 100%; 处于震谐·偏移状态下、被谐度破坏命中时, 受到的伤害最终提升 15%
+- 飞廉之猩 危机演进·破枷之怒: 和上期一样
+- 天演溯心 基础特性: 附近角色响应同奏时获得一层【悖谬】(最多 2 层), 每层受到的最终伤害提升 15%; 2 层时全属性抗性为 0
 - 每只都有的 危机应对·乘胜追击: 击败后全队免伤、不被打断 15 秒(不加伤害, 不点开读)
 
 拆法和增幅卡一样(matrix_cards.parse_sentence: 条件 + 加给谁 + 哪类伤害 + 提升多少), 多认几种只有怪身上才有的写法:
@@ -29,9 +34,14 @@ STATE_ANOMALY = {'霜结': FROST}  # 「受到【霜结】后」: 怪身上这�
 _TAKEN_RE = re.compile(r'受到(?:的)?(?:所有)?(?:最终)?伤害(?:最终)?降低(\d{1,2}(?:\.\d{1,2})?)%')
 _LAYER_RE = re.compile(r'声骸技能命中.*?附加一层(\w+?)，(?:最多|最大)可?叠加(\d{1,2})层')
 _PER_LAYER_RE = re.compile(r'^每层(\w+?)使')
+# 「附近角色响应同奏时，天演溯心获得一层悖谬，最多可叠加2层」: 不是声骸叠的层, 要对上条件才有
+_WHEN_LAYER_RE = re.compile(r'^(.*?响应同奏时)，\w*?获得一层(\w+?)，(?:最多|最大)可?叠加(\d{1,2})层')
 _FULL_LAYER_RE = re.compile(r'^(\w+?)达到(\d{1,2})层时')
 # 只有怪身上才有的条件, 换成增幅卡的说法再拆(matrix_cards 认的条件)
 _REWRITES = (
+    # 「处于震谐偏移状态下，被谐度破坏命中时」: 前半句已经包括后半句(被附加了偏移才破坏得了), 合成一个条件
+    (re.compile(r'(?:其|自身)?处于(\w+?(?:偏移|干涉))状态下，被谐度破坏(?:命中)?(?:时|后)'),
+     lambda match: f'敌人处于{match[1]}状态时'),
     (re.compile(r'被(?:谐度破坏|谐度偏移)(?:时|后)'), lambda match: '敌人处于谐度偏移状态时'),
     (re.compile(r'受到(%s)(?:时|后)' % '|'.join(STATE_ANOMALY)),
      lambda match: f'敌人拥有{STATE_ANOMALY[match[1]]}效应时'),
@@ -67,6 +77,7 @@ def parse_affix(texts):
     """这只怪几个词条的说明(OCR 读的, 一条一段) -> Affix。"""
     taken, stacked, effects, unknown = 1.0, 0.0, [], []
     layers = {}  # 叠层的名字 -> 一般叠到几层
+    when_layers = {}  # 对上条件才叠的层的名字 -> (条件那半句, 最多几层)
     for text in texts or ():
         for sentence in normalize(text).split('。'):
             if not sentence:
@@ -78,8 +89,18 @@ def parse_affix(texts):
                 most = int(layer[2])
                 layers[layer[1]] = min(most, ECHO_STACKS) if '同名' in sentence else most
                 continue
+            layer = _WHEN_LAYER_RE.search(sentence)
+            if layer:
+                when_layers[layer[2]] = layer[1], int(layer[3])
+                continue
             per, full = _PER_LAYER_RE.search(sentence), _FULL_LAYER_RE.search(sentence)
             amount = _AMOUNT_RE.search(sentence)
+            if per and per[1] in when_layers and amount:
+                when, most = when_layers[per[1]]
+                found, missed = parse_sentence(f'{when}，敌人受到伤害提升{float(amount[1]) * most:g}%')
+                effects += found
+                unknown += missed
+                continue
             if per and per[1] in layers:
                 stacked += float(amount[1]) / 100 * layers[per[1]] if amount else 0.0
                 continue

@@ -827,7 +827,8 @@ class FarmEchoTask(EchoHunt, WWOneTimeTask, BaseCombatTask):
                 if night_elapsed > 660:
                     self.change_time_to_night()
                     self.last_night_change = time.time()
-            if boss in ('Fallacy of No Return'):
+            # 副本由 _farm_rounds 核对“重新挑战”，避免在领奖点重复按 F。
+            if boss == 'Fallacy of No Return' and (not self._in_realm or self.in_world()):
                 if not self.find_f_with_text():
                     self.teleport_to_nearest_boss()
                     self.send_key('d', down_time=0.25, after_sleep=0.5)

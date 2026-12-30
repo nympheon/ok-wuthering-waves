@@ -1,4 +1,4 @@
-"""左上角小地图: 1440p 下也是 1.5 像素/米(拉海洛只有一半, 见 maps)、正北朝上, 能直接在底图上比对。用来兜底(水印看不清时)和取角色朝向。"""
+"""左上角小地图: 1440p 下也是 1.5 像素/米(拉海洛只有一半, 见 maps)、正北朝上, 能直接在底图上比对。用来兜底(水印看不清时)和取角色朝向、镜头朝向。"""
 import cv2
 import numpy as np
 
@@ -101,3 +101,41 @@ def heading(image):
     before, top, after = scores[best - 1], scores[best], scores[(best + 1) % len(scores)]
     between = (before - after) / (2 * (before - 2 * top + after))  # 三个点连成抛物线, 顶在哪
     return float((best + between) * STEP % 360)
+
+
+SPOKES, NEAR, FAR = 720, 44, 104  # 半度一格; 扇形看圆心外这么多像素
+CONE = 64  # 扇形的一半是多少格
+CLOSE, ALIKE = 16, .58  # 大概的方向左右这么多格里, 有最像的几成像就算
+_turns = np.arange(SPOKES) * 2 * np.pi / SPOKES
+_reach = np.arange(NEAR, FAR, 2)
+_spoke_x = (CENTER_X + np.outer(_reach, np.cos(_turns))).astype(np.float32)
+_spoke_y = (CENTER_Y + np.outer(_reach, np.sin(_turns))).astype(np.float32)
+
+
+def camera(image, about=None):
+    """镜头朝向, 就是那个浅色扇形的正中: 0 = 东(右), 顺时针为正, 度, 半度一格; 没有扇形是 None。
+
+    扇形是盖上去的一层半透明的白, 两条边正好隔 64 度: 找隔这么远、一边变亮一边变暗的。
+    about: 大概朝哪, 知道的话先看那附近: 任务图标一圈圈往外扩的白光偶尔比扇形的边还像(2026-12-29 实机)。
+    """
+    ring = cv2.remap(image, _spoke_x, _spoke_y, cv2.INTER_LINEAR).astype(np.float32).mean(2)
+    wrapped = np.concatenate([ring[:, -5:], ring, ring[:, :5]], 1)
+    sums = np.cumsum(np.pad(wrapped, ((0, 0), (1, 0))), 1)
+    before, after = (sums[:, 5:5 + SPOKES] - sums[:, :SPOKES]) / 5, (sums[:, 10:10 + SPOKES] - sums[:, 5:5 + SPOKES]) / 5
+    step = np.clip(after - before, -30, 30) / (256 - np.minimum(before, after)) * 200
+    edge = np.median(step, 0) * .6 + np.clip(step, -12, 12).mean(0) * .4
+    score = np.minimum(np.roll(edge, CONE), 18) - np.maximum(np.roll(edge, -CONE), -18)
+    best, sure = int(score.argmax()), False
+    if about is not None:
+        around = (round(about / 360 * SPOKES) + np.arange(-CLOSE, CLOSE + 1)) % SPOKES
+        close = int(around[score[around].argmax()])
+        if score[close] > score[best] * ALIKE:
+            best, sure = close, True
+    top = score[best]
+    around = np.arange(best - 30, best + 31) % SPOKES
+    rest = score.copy()
+    rest[around] = -99
+    if top < 9 or not sure and top - rest.max() < 4:
+        return None
+    same = [turn for turn in range(-8, 9) if score[(best + turn) % SPOKES] > top - .5]  # 顶是平的就取中间
+    return float((best + sum(same) / len(same)) * 360 / SPOKES % 360)

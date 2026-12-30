@@ -1,6 +1,6 @@
 """悬浮大地图: 游戏画面左侧一块点得穿的地图, 跟着角色走, 把自定义标记连成一条路线。
 
-只截屏, 不读内存、不碰游戏文件、不给游戏发按键。底图就是玩家自己开大地图时截下来的画面拼的。
+截图定位，实景光标开启时读取前台游戏的鼠标相对位移。不读游戏内存、不碰游戏文件、不给游戏发按键。
 
 读坐标、拼图一直在算(约半个核), 所以单独起一个进程, 不和战斗轴抢 Python 的锁:
 - host: 主程序这头, 起停那个进程、传设置、收状态
@@ -13,6 +13,8 @@
 - bigmap / marks / world: 认大地图页和比例、认自定义标记、拼底图和存盘
 - route: 标记怎么排成一条路线; edits: 玩家标的高低、排的先后、删掉的
 - place: 框摆在哪; grab: 找游戏窗口、截屏
+- beacon: 游戏画面里钉在下一个点上的光标; aim: 算它在画面的哪里, 用到 eyes(看画面)、mouse(听鼠标)、look(镜头朝哪)、
+  camera(怎么投影)、track(角色在哪)、heights(那个点多高)
 - workshop: 别人分享的路线, 从工坊仓库下载; 投稿页的地址
 
 所有模板和坐标都按 1440p 量的, 别的分辨率先缩放到 1440p; 只支持 16:9。
@@ -23,12 +25,14 @@ ROOT = Path(__file__).resolve().parents[3]
 ASSETS = ROOT / 'assets' / 'map_overlay'
 
 # KEEP: 游戏里删掉的自定义标记也留着(游戏最多打 100 个, 想刷的点可能更多)
+# CURSOR: 游戏画面里用光标标出下一个点
 # SCALE: 图上的东西放大几倍, 不管框多大
 # LEFT、TOP: 框的左上角在游戏画面里的位置; SIZE: 框的宽、高是 FRAME_SIZE 的几倍。玩家都能拖; 位置和宽、高都是占画面的比例
 ON, SHOWN, ROUTE, KEEP, SCALE, OPACITY = 'on', 'shown', 'route', 'keep', 'scale', 'opacity'
+CURSOR = 'cursor'
 LEFT, TOP, SIZE = 'left', 'top', 'size'
-DEFAULTS = {ON: False, SHOWN: True, ROUTE: True, KEEP: False, SCALE: 1.2, OPACITY: 0.62, LEFT: 0.073, TOP: 0.276,
-            SIZE: 1.0}
+DEFAULTS = {ON: False, SHOWN: True, ROUTE: True, KEEP: False, CURSOR: False, SCALE: 1.2, OPACITY: 0.62, LEFT: 0.073,
+            TOP: 0.276, SIZE: 1.0}
 FRAME_SIZE = 0.377, 0.577
 SCALE_RANGE, OPACITY_RANGE = (0.4, 3.0), (0.15, 1.0)
 SIZE_RANGE = 0.5, 1.6  # 再大就没地方让开定位要看的几处了(见 place)

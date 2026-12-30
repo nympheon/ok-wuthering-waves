@@ -17,6 +17,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
 from . import CLEAR, KEEP, REPLAN, clean_settings, trails
+from .beacon import Beacon
 from .editor import Editor
 from .window import Hotkeys, MapWindow
 from .worker import Worker
@@ -69,6 +70,7 @@ class Overlay(QObject):
         self.worker.keep = self.settings[KEEP]
         self.worker.on_done = lambda what, result: link.send(done=what, result=result)
         self.window = MapWindow(self.worker, self.settings)
+        self.beacon = Beacon(self.worker, self.settings)
         self.editor = Editor(self.worker, self.settings)
         self.editor.moved.connect(lambda: link.send(settings=self.settings))
         self.hotkeys = Hotkeys(self.window, self.worker, self.editor)
@@ -116,6 +118,7 @@ class Overlay(QObject):
         self._timer.stop()
         self.hotkeys.release()
         self.editor.finish()
+        self.beacon.close()
         self.window.close()
         self.worker.stop()
 
@@ -123,6 +126,7 @@ class Overlay(QObject):
 def main(arguments):
     os.environ['QT_ENABLE_HIGHDPI_SCALING'] = '0'
     cv2.setNumThreads(3)
+    sys.setswitchinterval(.001)  # 看画面的线程忙着的时候, 光标也要按时挪
     settings, folder = json.loads(arguments[0]), Path(arguments[1])
     app = QApplication(sys.argv[:1])
     app.setQuitOnLastWindowClosed(False)

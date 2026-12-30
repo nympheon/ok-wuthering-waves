@@ -325,7 +325,7 @@ def season_key(enemies):
 
 
 # ---------------- 共鸣者强化 ----------------
-# 每期(阶段)一批角色在矩阵里被强化(险境强袭页右下「共鸣者强化」, 12-14 实机这期 12 个): 多是老角色「角色最终伤害
+# 每期(阶段)一批角色在矩阵里被强化(角色列表卡上有金色箭头, 12-14 实机这期 12 个, 12-29 S3 13 个): 多是老角色「角色最终伤害
 # 提升 20%/25%」, 有的再加「施放共鸣解放时, 队伍中的角色湮灭伤害加成提升 20%」这种给全队的, 有的多 1 点疲劳。
 # 记录按当期的强化折算成「不带强化」的实力(学到的才能跨期用), 排先后时再按这期的强化乘回去。
 
@@ -336,6 +336,8 @@ ELEMENT_BUFF_WEIGHT = 0.45  # 「X伤害加成」和装备、别的加成相加,
 SKILL_BUFF_WEIGHT = 0.25  # 「共鸣技能加成」这种只加某一种伤害的, 再打个折
 FINAL_RE = re.compile(r'最终伤害提升\s*(\d{1,3})\s*[%％]')
 TEAM_BUFF_RE = re.compile(r'队伍中的角色\s*([一-鿿]{2,4}?)\s*(?:伤害)?加成提升\s*(\d{1,3})\s*[%％]')
+BOOSTED_RE = re.compile(r'已[获獲]得[强強]化')
+BOOST_DETAIL_HEIGHT = 140  # 「已获得强化」那行往下两行说明的高度(2560 下)
 FATIGUE_RE = re.compile(r'疲劳值增加\s*(\d)\s*点|[+＋]\s*(\d)\s*在本阶段')
 
 
@@ -367,6 +369,16 @@ def parse_boost(text):
     extra = int(fatigue[1] or fatigue[2]) if fatigue else (1 if '额外疲劳' in text else 0)
     return Boost(int(final[1]) / 100 if final else 0.0, int(team[2]) / 100 if team else 0.0,
                  team[1] if team else '', extra)
+
+
+def card_boost(boxes, unit):
+    """角色编队页点了一张带金箭头的卡, 右边写着「洛可可已获得强化」, 下面一两行是强化说明, 再下面是技能原文(不要):
+    OCR 框 -> (「已获得强化」那行的字, Boost); 没写着返回 None。unit: 2560 下的一像素在这张图上是几像素。"""
+    head = next((box for box in boxes or () if BOOSTED_RE.search(_clean(box.name))), None)
+    if head is None:
+        return None
+    lines = [box for box in boxes if head.y + head.height / 2 < box.y < head.y + BOOST_DETAIL_HEIGHT * unit]
+    return _clean(head.name), parse_boost(''.join(str(box.name) for box in sorted(lines, key=lambda box: (box.y, box.x))))
 
 
 def boost_factor(members, boosts, rover_form=None, roster=None):

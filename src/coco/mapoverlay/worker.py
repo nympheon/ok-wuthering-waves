@@ -8,17 +8,19 @@ import cv2
 import numpy as np
 
 from . import (BACKGROUND, BAD_SIZE, CLEAR, DONE, FILES_BUSY, NO_GAME, NO_MARKS, NO_POSITION, REPLAN, RUNNING, grab,
-               maps, minimap, trails)
+               heights, maps, minimap, trails)
 from .area import AreaReader
 from .bigmap import SLIDER, Mapper, page_zoom
+from .camera import MIDDLE
 from .edits import AUTO, BEGIN, Edits
-from .route import Route, by_hand, groups
+from .route import REACH, Route, by_hand, groups
 from .search import Search, agrees, clear
+from .track import Track
 from .trust import TELEPORT, Trust
 from .watermark import BOX as WATERMARK
 from .watermark import Reader
 from .whichmap import WhichMap
-from .world import ALL, Atlas, clear_folder
+from .world import ALL, SPOT_FAR, Atlas, clear_folder, real
 
 PERIOD = 0.1
 GONE_SECONDS = .1  # 自己的窗口收起来以后, 过这么久桌面上才肯定没有了
@@ -28,6 +30,8 @@ KEEP_WAITING = 8  # 位置没确认时最多先存几张大地图
 ONE_DIGIT = 12  # 水印末位看错最多差 9 米, 再加底图拼歪的
 HELD, PAUSE = 2, 1  # 从头读到的一直是它这么多秒(中间最多断这么久), 小地图对不上也信: 可能是没扫过的地下、新出的地方
 JUMP = 30  # 比上次的位置远这么多米, 就要看看是不是还在原来那里
+RECORD, TAKE_BACK = 'record', 5  # 把站着的地方记成路线点的位置; 这么多秒里再按一次是撤回
+CLOSE = 4  # 两个点离得差不到这么多米, 就记还没记过的
 LOST = 1.5  # 这么多秒没跟上, 才从没读清的水印里重新找
 
 
@@ -51,6 +55,7 @@ class Worker(threading.Thread):
         self.rect = None  # 游戏画面在桌面上的 (x, y, 宽, 高)
         self.position, self.position_at, self.source = None, 0, ''
         self.heading = None
+        self.track = Track()  # 位置和高度, 光标用
         self.in_map = False  # 大地图开着
         self.keep = False  # 游戏里删掉的标记也留着
         self.editing = False  # 玩家在放大的图上标东西, 先不看游戏画面
@@ -62,6 +67,7 @@ class Worker(threading.Thread):
         self.on_done = lambda what, result: None  # 清空、重新规划做完了叫一声, 在后台线程里
         self._stopping = self._clear_asked = self._replan_asked = False
         self._edits_asked, self._wake = queue.SimpleQueue(), threading.Event()
+        self._recorded = 0, None, None  # 刚记的点: (到几时能撤回, 标记的 id, 原来记着的)
         self._disk = threading.Lock()  # 存盘、清空、试着贴图不能同时
         self._screen, self._reader, self._area = grab.Screen(), Reader(), AreaReader()
         self._found_at = self._checked_at = self._layer_at = 0
@@ -82,6 +88,7 @@ class Worker(threading.Thread):
     def _start_over(self, atlas):
         self.atlas, self.mapper, self._which = atlas, Mapper(atlas), WhichMap(atlas)
         self._routes = {}  # 每条路线一个, 到过的、排好的先后各记各的
+        self._goal = None  # 见 goal: (照这份 view, 照这些标记, 结果)
         self._seen = None  # 见 marks: (照这份标记, 其中玩家自己标的, 照这条路线, 结果)
         self.edits = Edits(atlas, lambda: self.route, self._routes, lambda: self.position[:2] if self.sure and self.position is not None else None)
         self._waiting = []  # 还不知道角色在哪时看到的大地图 [(图, 比例)]
@@ -101,6 +108,20 @@ class Worker(threading.Thread):
         """平时那个框里画的那条: 选中的套装还没有点, 就画玩家自己标的。"""
         trail = self.atlas.walking
         return self.route if trail is None or trail['stops'] else self._route_of(ALL)
+
+    @property
+    def goal(self):
+        """下一个要去的点 (序号, x, y, 高度, 高低)。玩家实地记过、拖过就是那里, 没有就是那里的怪在的地方; 不知道多高, 高度是 None。
+        没有要去的是 None。"""
+        view, here, seen = self.showing.view, self.atlas.here, self._goal
+        if not view or not view[0] or not self.sure:
+            return None
+        if seen is None or seen[0] is not view or seen[1] is not here:
+            number, x, y, level = view[0][0]
+            measured = next((mark.get('spot') for mark in here if real(mark) == (x, y)), None)
+            place = measured or heights.spot(self.atlas.map, x, y) or (x, y, None)
+            seen = self._goal = view, here, (number, *place, level)
+        return seen[2]
 
     def _route_of(self, number):
         return self._routes.get(number) or self._routes.setdefault(number, Route(only=number != ALL))
@@ -213,6 +234,7 @@ class Worker(threading.Thread):
 
     def _read_position(self):
         """读水印; 读到了(或者小地图说读错了、已经改正)是 True。"""
+        taken = time.perf_counter()
         image, now = self._screen.take(WATERMARK), time.time()
         position = self._reader.read(image, now)
         if position is not None and self._unlikely(position, now):
@@ -262,6 +284,7 @@ class Worker(threading.Thread):
         if self._waiting and self._trust.sure and self.atlas.map != maps.UNKNOWN:
             self._settle(position)
         self._set_position((_middle(position[0]), _middle(position[1])), WATERMARK_SOURCE)
+        self.track.add(taken, *map(_middle, position))
         return True
 
     def _unlikely(self, position, now):
@@ -454,12 +477,15 @@ class Worker(threading.Thread):
         self.route.feed(self.marks, self.position, now)
         if self.showing is not self.route:
             self.showing.feed(self.atlas.mine, self.position, now)
+        goal = self.goal
+        if goal and math.dist(goal[1:3], self.position) <= REACH:  # 光标钉的那群怪可能离标的点不止这么远
+            self.showing.reached.add(self.showing.order[goal[0] - 1])
 
     def _sort(self):
         """正在走的套装路线, 离角色最近的那一片重新排。"""
         x, y = self.position[:2]
         pieces = [piece for piece in map(by_hand, groups(self.marks)) if piece]
-        nearest = min(pieces, key=lambda piece: min(math.dist((x, y), (mark['x'], mark['y'])) for mark in piece), default=[])
+        nearest = min(pieces, key=lambda piece: min(math.dist((x, y), real(mark)) for mark in piece), default=[])
         if self.edits.do(AUTO, [mark['id'] for mark in nearest]):
             self.save()
 
@@ -467,10 +493,46 @@ class Worker(threading.Thread):
         """把玩家点的几步一起做了, 再排路线、存盘。"""
         changed = False
         while not self._edits_asked.empty():
-            changed |= self.edits.do(*self._edits_asked.get())
+            what, target = self._edits_asked.get()
+            if what == BEGIN:
+                self._recorded = 0, None, None  # 放大以后可能又拖过, 再按就不是撤回了
+            changed |= self._record(target) if what == RECORD else self.edits.do(what, target)
         if changed:
             self._feed_route()
             self.save()
+
+    def _record(self, when):
+        """玩家站在路线点上按了键: 把脚下记成离他最近的那个点的位置, 以后光标钉在这里。返回变没变。
+
+        走到 15 米内就算到过、指下一个了, 所以不看现在指着谁, 只看离谁近, 到过的也算。
+        """
+        now, (until, number, before) = time.time(), self._recorded
+        self._recorded = 0, None, None
+        if now < until and any(mark['id'] == number for mark in self.atlas.marks):
+            self.edits.measure(number, before)
+            self.message = now + 3, '已撤回'
+            return True
+        fresh = self.state == RUNNING and self.sure and not self.in_map and now - self.position_at < 1
+        place = self.track.at(when) if fresh and self.source == WATERMARK_SOURCE else None
+        if place is None:
+            self.message = now + 3, '没读到左下角的坐标, 再按一次'
+            return False
+        x, y, z = float(place[0]), float(place[1]), float(place[2]) - MIDDLE
+        only = self.atlas.walking and self.atlas.walking['stops']
+        away = {mark['id']: (math.dist((x, y), real(mark)), mark) for mark in
+                ([mark for mark in self.marks if mark['turn']] if only else self.atlas.mine)}
+        nearest = min((distance for distance, _ in away.values()), default=math.inf)
+        if nearest > SPOT_FAR:
+            self.message = now + 3, f'{SPOT_FAR} 米内没有路线上的点'
+            return False
+        mark = min((pair for pair in away.values() if pair[0] <= min(nearest + CLOSE, SPOT_FAR)),
+                   key=lambda pair: ('spot' in pair[1], pair[0]))[1]
+        self.edits.measure(mark['id'], [round(x, 1), round(y, 1), round(z, 1)])
+        self._recorded = now + TAKE_BACK, mark['id'], mark.get('spot')
+        turn = self.showing.number(mark['id'])
+        self.message = now + TAKE_BACK, ('记下了' + (f' {turn} 号点' if turn else '这个点')
+                                         + f': {x:.0f}, {y:.0f}, 高 {z:.0f}\n再按一次撤回')
+        return True
 
     # --- 界面线程用的 -----------------------------------------------------------------
 
@@ -491,6 +553,10 @@ class Worker(threading.Thread):
         """玩家点了一下, 或者在主程序的页面上换路线, 见 Edits.do。"""
         self._edits_asked.put((what, target))
         self._wake.set()
+
+    def record(self):
+        """见 _record。"""
+        self.edit(RECORD, time.perf_counter())
 
     def finish_edit(self):
         self.rect = None  # 不知道现在前台是不是游戏, 看过一次才显示

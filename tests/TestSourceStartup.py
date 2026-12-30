@@ -1,3 +1,4 @@
+import gettext
 import importlib
 import os
 import runpy
@@ -87,6 +88,37 @@ class TestSourceStartup(unittest.TestCase):
             Globals(None)
         install.assert_not_called()
 
+    def test_qt_resolution_hint_and_input_filter_cleanup(self):
+        from PySide6.QtWidgets import QScrollArea, QSpinBox
+        from ok.ui.qt.kit import inputs
+        from ok.ui.qt.tasks import mouse_buttons
+        from ok.ui.qt.util.touch_scroll import enable_touch_scrolling
+        from src.gui.qt_compat import install_qt_compat, _remove_input_filters
+        import shiboken6
+
+        area, spin = QScrollArea(), QSpinBox()
+        self.addCleanup(area.deleteLater)
+        self.addCleanup(spin.deleteLater)
+        controller = SimpleNamespace(tr=str)
+        install_qt_compat(SimpleNamespace(app=self.app, start_controller=controller))
+        self.addCleanup(self.app.aboutToQuit.disconnect, _remove_input_filters)
+        self.assertEqual(controller.tr('Ready'), 'Ready')
+        self.assertIn('1920×1080', controller.tr(', the supported min resolution is {min_size}'))
+        with patch.object(inputs, '_focused_wheel_filter', None), \
+                patch.object(mouse_buttons, '_global_mouse_filter', None), \
+                patch.object(QApplication, 'allWidgets', return_value=[area, spin]):
+            enable_touch_scrolling(area)
+            mouse_buttons.ensure_global_filter()
+            inputs.require_focus_for_wheel(spin)
+            wheel = inputs._focused_wheel_filter
+            self.assertIsNotNone(mouse_buttons._global_mouse_filter)
+            self.assertTrue(area._touch_scroll_click_guard._active)
+            self.assertTrue(shiboken6.isValid(wheel))
+            _remove_input_filters()
+            self.assertIsNone(mouse_buttons._global_mouse_filter)
+            self.assertFalse(area._touch_scroll_click_guard._active)
+            self.assertFalse(shiboken6.isValid(wheel))
+
     def test_desktop_and_headless_use_simplified_chinese_without_saving_preferences(self):
         from ok.ui.qt.common.config import Language, cfg
 
@@ -96,9 +128,18 @@ class TestSourceStartup(unittest.TestCase):
             self.assertEqual('zh_CN', app_config['locale'])
             self.assertEqual('zh_CN', cfg.language.value.name())
             save.assert_not_called()
+
+    def test_main_quest_translations_are_compiled(self):
+        folder = Path(__file__).resolve().parents[1] / 'i18n'
+        locales = {'zh_CN', 'zh_TW', 'es_ES', 'ko_KR', 'ja_JP'}
         for ext in ('po', 'mo'):
-            catalogs = list((root / 'i18n').glob(f'*/LC_MESSAGES/ok.{ext}'))
-            self.assertEqual(['zh_CN'], [path.parents[1].name for path in catalogs])
+            self.assertEqual(locales, {p.parents[1].name for p in folder.glob(f'*/LC_MESSAGES/ok.{ext}')})
+        for locale in locales:
+            with self.subTest(locale=locale):
+                tr = gettext.translation('ok', localedir=folder, languages=[locale]).gettext
+                for key in ('🧭 Auto Main Quest', 'Main Quest Stuck - Manual Takeover Needed',
+                            'Automatic control restored. Main quest continues.'):
+                    self.assertNotEqual(tr(key), key)
 
     def test_settings_keep_theme_and_debug_generation_uses_one_catalog(self):
         from ok.ui.qt.settings import settings_page

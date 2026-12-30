@@ -69,6 +69,19 @@ class ParseTest(unittest.TestCase):
         self.assertEqual((affix.taken, affix.stacked, affix.effects, affix.unknown), (1.0, 0.0, (), ()))
         self.assertEqual(parse_affix(()).describe(), '不加减伤害')
 
+    def test_s3_wording(self):
+        """12-29 实机读的 S3 第一阶段: 条件要对得上才加, 不能当成谁打都加。"""
+        haiwei = parse_affix(['海维夏受到的震谐伤害最终提高100%，其处于震谐·偏移状态下，被谐度破坏命中时，受到的伤害最终提升15%，'
+                              '持续15秒。'])
+        self.assertEqual((haiwei.unknown, len(haiwei.effects)), ((), 2))
+        self.assertAlmostEqual(affix_gain(haiwei, team_damage(PLAIN)), 1.0)
+        self.assertGreater(affix_gain(haiwei, team_damage(BREAK)), 1.15)
+        tianyan = parse_affix(['附近角色响应同奏时，天演溯心获得一层【悖谬】，最多可叠加2层：每层【悖谬】使得天演溯心受到的最终伤害'
+                               '提升15%，最多提升30%。【悖谬】达到2层时，天演溯心全属性抗性为0。'])
+        self.assertEqual((tianyan.taken, tianyan.stacked, len(tianyan.effects)), (1.0, 0.0, 1))
+        self.assertAlmostEqual(affix_gain(tianyan, team_damage(PLAIN)), 1.0)
+        self.assertGreater(affix_gain(tianyan, team_damage(SYNC)), 1.2)
+
     def test_stack_without_same_echo_limit(self):
         affix = parse_affix(['声骸技能命中它时，附加一层【印记】，最多叠加4层。每层【印记】使它受到的伤害提升5%。'
                              '【印记】达到4层时，它受到的伤害额外提升20%。'])

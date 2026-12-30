@@ -377,6 +377,13 @@ class IntegrationTests(unittest.TestCase):
                 ui.start(parse(SAMPLE))
             controls.assert_not_called()
             auto.enabled = False
+            from src.task.MainQuestTask import MainQuestTask
+            executor.current_task = MainQuestTask(Mock(debug=False), None)
+            executor.onetime_tasks = [executor.current_task]
+            with self.assertRaisesRegex(ValueError, '一次性任务'):
+                ui.start(parse(SAMPLE))
+            controls.assert_not_called()
+            executor.current_task = None
             ui.start(parse(SAMPLE))
             ui._tick()
             at = ui._session.since

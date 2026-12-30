@@ -13,6 +13,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainterPath, QPen, QPolygonF
 
 from . import ABOVE, ASSETS, BELOW, trails
 from .arrow import draw_player
+from .world import real
 
 GOLD, INK, WHITE = QColor('#FFD24A'), QColor('#161A20'), QColor('#FFFFFF')
 LEVEL_COLORS = {ABOVE: QColor('#63D8FF'), BELOW: QColor('#D59BFF')}
@@ -198,11 +199,11 @@ def _mark_icon(kind):
 
 
 def draw_kept(painter, marks, to_frame, frame, scale):
-    """游戏里删了、只有这里留着的标记: 底图上已经没有图标, 自己画。"""
+    """游戏里删了、只有这里留着的, 和换了位置的标记: 底图上那里没有图标, 自己画。"""
     size = .7 * scale
     for mark in marks:
-        at = to_frame(mark['x'], mark['y'])
-        if mark['kept'] and frame.contains(at):
+        at = to_frame(*real(mark))
+        if (mark['kept'] or 'spot' in mark) and frame.contains(at):
             image, point = _mark_icon(mark['kind'])
             painter.drawImage(QRectF(at - point * size, image.size().toSizeF() * size), image)
 
@@ -210,7 +211,7 @@ def draw_kept(painter, marks, to_frame, frame, scale):
 def draw_levels(painter, marks, to_frame, frame, scale):
     """不显示路线时, 高低标在图标边上。"""
     for mark in marks:
-        at = to_frame(mark['x'], mark['y'])
+        at = to_frame(*real(mark))
         if frame.contains(at):
             _level(painter, at, 20 * scale, mark['level'], scale)
 
@@ -229,8 +230,9 @@ def draw_status(painter, frame, scale, text):
     painter.drawText(rect, align, text)
 
 
-def draw_route(painter, view, player, to_frame, frame, scale, position):
-    """player: 角色在框里的位置; to_frame(x, y): 世界坐标 -> 框里的位置; scale: 游戏画面高 / 1440; position: 角色坐标。"""
+def draw_route(painter, view, player, to_frame, frame, scale, position, goal=None):
+    """player: 角色在框里的位置; to_frame(x, y): 世界坐标 -> 框里的位置; scale: 游戏画面高 / 1440; position: 角色坐标;
+    goal: 下一个点算距离时用的坐标, 不给就是标的那个点。"""
     waiting, reached = view
     inner = frame.adjusted(42 * scale, 42 * scale, -42 * scale, -80 * scale)  # 底下留给状态文字
     painter.save()
@@ -241,7 +243,7 @@ def draw_route(painter, view, player, to_frame, frame, scale, position):
             _reached(painter, at, scale)
     if waiting:
         _waiting(painter, waiting, player, to_frame, frame, inner, scale,
-                 f'{math.dist(position, waiting[0][1:3]):.0f}米{LEVEL_NAMES[waiting[0][3]]}')
+                 f'{math.dist(position, goal or waiting[0][1:3]):.0f}米{LEVEL_NAMES[waiting[0][3]]}')
     painter.restore()
 
 
@@ -282,11 +284,11 @@ def _waiting(painter, waiting, player, to_frame, frame, inner, scale, distance):
         _off_frame(painter, first, points[1], inner, numbers[1], scale)
 
 
-def draw_overlay(painter, marks, view, player, to_frame, frame, scale, position, heading, stale=False):
+def draw_overlay(painter, marks, view, player, to_frame, frame, scale, position, heading, stale=False, goal=None):
     """悬浮图里底图上面的东西。view: 路线, 不显示是 None; 别的见 draw_route、draw_player。"""
     draw_kept(painter, marks, to_frame, frame, scale)
     if view:
-        draw_route(painter, view, player, to_frame, frame, scale, position)
+        draw_route(painter, view, player, to_frame, frame, scale, position, goal)
     else:
         draw_levels(painter, marks, to_frame, frame, scale)
     draw_player(painter, player, scale, heading, stale)
@@ -357,7 +359,7 @@ def draw_editing(painter, chains, player, to_frame, frame, scale, hover):
         for spot in spots:
             if spot.number is None or spot.reached:
                 continue
-            at = to_frame(spot.mark['x'], spot.mark['y'])
+            at = to_frame(*real(spot.mark))
             line = before is not None and _between(before, at, 17 * scale, 17 * scale)
             if line and spot.mark['turn']:
                 _line(painter, line, 4.5 * scale, GOLD, .7)
@@ -369,7 +371,7 @@ def draw_editing(painter, chains, player, to_frame, frame, scale, hover):
         draw_player(painter, player[0], scale, player[1])
     for spots, _ in chains:
         for spot in reversed(spots):
-            at = to_frame(spot.mark['x'], spot.mark['y'])
+            at = to_frame(*real(spot.mark))
             if frame.adjusted(-40, -40, 40, 40).contains(at):
                 _level(painter, at, _editing_spot(painter, spot, at, scale), spot.mark['level'], scale)
                 if spot.mark['id'] == hover:

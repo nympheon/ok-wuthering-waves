@@ -11,7 +11,7 @@ from ok import og
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.cards import Card
 from ok.ui.qt.kit.dialogs import Dialog
-from ok.ui.qt.kit.feedback import StatusDot, show_toast
+from ok.ui.qt.kit.feedback import Pill, StatusDot, show_toast
 from ok.ui.qt.kit.inputs import require_focus_for_wheel
 from ok.ui.qt.kit.labels import Label
 from ok.ui.qt.kit.layout import FlowLayout
@@ -19,17 +19,17 @@ from ok.ui.qt.kit.switch import Switch
 from ok.ui.qt.kit.theme import theme
 from src.coco.gui.MapPreview import Preview
 from src.coco.gui.MapTrails import TrailCard
-from src.coco.mapoverlay import (BACKGROUND, BAD_SIZE, CLEAR, DEFAULTS, DONE, FAILED, FILES_BUSY, KEEP, LOCAL_ONLY, NO_GAME,
+from src.coco.mapoverlay import (BACKGROUND, BAD_SIZE, CLEAR, CURSOR, DEFAULTS, DONE, FAILED, FILES_BUSY, KEEP, LOCAL_ONLY, NO_GAME,
                                  NO_MARKS, NO_POSITION, ON, OPACITY, OPACITY_RANGE, REPLAN, ROUTE, SCALE, SCALE_RANGE,
                                  SHOWN)
 from src.coco.mapoverlay.world import ALL
 
 CONTROLS_WIDTH = 330
 SAVE_MS = 80  # 拖滑条时隔这么久才传一次
-# 和 Ctrl+Alt 一起按的键, 名字和 mapoverlay.window 里的一样; EDIT 那个被占时会换一个键, 用哪个看状态里的 edit_key
+# 和 Ctrl+Alt 一起按的键(写了加号的就是那几个), 名字和 mapoverlay.window 里的一样; EDIT 那个被占时会换一个键, 用哪个看状态里的 edit_key
 EDIT = 'E'
-HOTKEYS = (('H', '显示 / 隐藏'), ('E', '标标记, 挪位置'), ('G', '路线提示'), ('↑ ↓', '缩放'), ('← →', '透明度'),
-           ('退格', '清空底图和标记, 连按两次'), ('Q', '关闭'))
+HOTKEYS = (('H', '显示 / 隐藏'), ('E', '标标记, 挪位置'), ('G', '路线提示'), ('Alt+J', '站到怪那记位置'),
+           ('↑ ↓', '缩放'), ('← →', '透明度'), ('退格', '清空底图和标记, 连按两次'), ('Q', '关闭'))
 RESULTS = {(CLEAR, DONE): ('success', '已清空, 开一次大地图重新识别'),
            (CLEAR, FILES_BUSY): ('danger', '没清成: 文件被占用, 请再试一次'),
            (REPLAN, DONE): ('success', '路线已重新规划'),
@@ -208,11 +208,14 @@ class MapPanel(QWidget):
         column.setSpacing(0)
 
         self.on_switch, self.route_switch, self.keep_switch = Switch(), Switch(), Switch()
+        self.cursor_switch = Switch()
         self.on_switch.setAccessibleName('悬浮大地图')
         self.route_switch.setAccessibleName('路线提示')
+        self.cursor_switch.setAccessibleName('画面里的光标')
         self.keep_switch.setAccessibleName('保留标记')
         self.on_switch.toggled.connect(lambda on: self._set(ON, on))
         self.route_switch.toggled.connect(lambda on: self._set(ROUTE, on))
+        self.cursor_switch.toggled.connect(lambda on: self._set(CURSOR, on))
         self.keep_switch.toggled.connect(lambda on: self._set(KEEP, on))
         self.status_dot, self.status_label = StatusDot(), Label('', 'secondary', word_wrap=True)
         column.addLayout(_row(Label('悬浮大地图', 'title'), None, self.on_switch))
@@ -227,6 +230,10 @@ class MapPanel(QWidget):
         column.addLayout(_row(self.replan_button, None))
         column.addSpacing(5)
         column.addWidget(Label('从离你最近的点重新排, 到过的也重新算', 'caption'))
+        column.addSpacing(16)
+
+        column.addLayout(_row(Label('画面里的光标', 'strong'), Pill('测试中', 'warning'), None, self.cursor_switch))
+        column.addWidget(Label('在游戏画面里标出下一个点, 位置可能不准', 'caption'))
         column.addSpacing(16)
 
         column.addLayout(_row(Label('保留标记', 'strong'), None, self.keep_switch))
@@ -263,8 +270,9 @@ class MapPanel(QWidget):
             column = QVBoxLayout(cell)
             column.setContentsMargins(0, 0, 0, 0)
             column.setSpacing(6)
-            cap, label = KeyCap(keys), Label(title, 'caption')
-            column.addLayout(_row(KeyCap('Ctrl'), KeyCap('Alt'), cap, None, spacing=4))
+            *held, key = keys.split('+')
+            cap, label = KeyCap(key), Label(title, 'caption')
+            column.addLayout(_row(*map(KeyCap, held or ('Ctrl', 'Alt')), cap, None, spacing=4))
             column.addWidget(label)
             row.addWidget(cell)
             self.hotkeys.append((set(keys.split()), cap, label, title))
@@ -292,6 +300,7 @@ class MapPanel(QWidget):
         self._refreshing = True
         self.on_switch.setChecked(settings[ON])
         self.route_switch.setChecked(settings[ROUTE])
+        self.cursor_switch.setChecked(settings[CURSOR])
         self.keep_switch.setChecked(settings[KEEP])
         self.scale_slider.setValue(round(settings[SCALE] * 100))
         self.opacity_slider.setValue(round(settings[OPACITY] * 100))
@@ -303,6 +312,7 @@ class MapPanel(QWidget):
         for widget in (self.on_switch, self.route_switch, self.keep_switch, self.scale_slider, self.opacity_slider,
                        self.clear_button):
             widget.setEnabled(host is not None)
+        self.cursor_switch.setEnabled(bool(host is not None and settings[ROUTE]))
         self.replan_button.setEnabled(bool(settings[ON] and settings[ROUTE] and status.get('state') != LOCAL_ONLY
                                            and (status.get('marks') or status.get('trail', ALL) != ALL)))
         self.trail_card.refresh(host)

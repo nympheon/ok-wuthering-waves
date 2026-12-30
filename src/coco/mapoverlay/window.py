@@ -14,7 +14,7 @@ from PySide6.QtCore import QAbstractNativeEventFilter, QCoreApplication, QObject
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
-from . import OPACITY, OPACITY_RANGE, ROUTE, SCALE, SCALE_RANGE, SHOWN, grab, maps, trails
+from . import CURSOR, OPACITY, OPACITY_RANGE, ROUTE, SCALE, SCALE_RANGE, SHOWN, grab, maps, trails
 from .draw import draw_overlay, draw_status, draw_walking, map_font
 from .editor import EDIT_KEYS, Ground
 from .place import frame_box
@@ -26,11 +26,12 @@ TIP_SECONDS = 20  # 编辑的热键换了, 刚开那会儿说一声
 
 WM_HOTKEY = 0x0312
 MOD_ALT, MOD_CONTROL, MOD_NOREPEAT = 0x0001, 0x0002, 0x4000
-HIDE, ZOOM_IN, ZOOM_OUT, FAINTER, STRONGER, QUIT, TOGGLE_ROUTE, CLEAR, EDIT = range(1, 10)
+HIDE, ZOOM_IN, ZOOM_OUT, FAINTER, STRONGER, QUIT, TOGGLE_ROUTE, CLEAR, EDIT, RECORD = range(1, 11)
 # (热键号, 键, 显示的名字, 按住不放会不会连着触发); 都要同时按 Ctrl+Alt
 HOTKEYS = ((HIDE, 0x48, 'H', False), (ZOOM_IN, 0x26, '↑', True), (ZOOM_OUT, 0x28, '↓', True),
            (FAINTER, 0x25, '←', True), (STRONGER, 0x27, '→', True), (QUIT, 0x51, 'Q', False),
            (TOGGLE_ROUTE, 0x47, 'G', False), (CLEAR, 0x08, '退格', False))
+RECORD_KEY = 'J', 0x4A  # 只要同时按 Alt: 刷的时候常按, 而 Ctrl 在游戏里是走、跑切换
 
 user32 = ctypes.WinDLL('user32', use_last_error=True)
 user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
@@ -126,12 +127,17 @@ class MapWindow(QWidget):
 
             draw_overlay(painter, self._worker.atlas.shown, self._worker.showing.view if self.settings[ROUTE] else None,
                          frame.center(), to_frame, frame, self._scale, self._worker.position, self._worker.heading,
-                         now - self._worker.position_at > STALE_SECONDS)
+                         now - self._worker.position_at > STALE_SECONDS, self._goal())
             draw_status(painter, frame, self._scale, self._status(now))
             draw_walking(painter, self._trail(), self._scale)
         if now < self._worker.message[0]:
             self._paint_message(painter, self._worker.message[1])
         painter.end()
+
+    def _goal(self):
+        """画面里有光标时, 距离和它写的一样, 都算到怪那里。"""
+        goal = self._worker.goal if self.settings[CURSOR] else None
+        return goal and goal[1:3]
 
     def _trail(self):
         """要显示的套装路线; 关了路线提示、走的是「全部标记」就是 None。"""
@@ -157,7 +163,7 @@ class MapWindow(QWidget):
             elif self._trail():
                 parts += self._elsewhere()
         if self.busy_keys:
-            parts.append('热键被占用: Ctrl+Alt+' + ' '.join(self.busy_keys))
+            parts.append('热键被占用: ' + ' '.join(key if '+' in key else f'Ctrl+Alt+{key}' for key in self.busy_keys))
         if now < self.tip[0]:
             parts.append(self.tip[1])
         return '   '.join(parts)
@@ -208,7 +214,7 @@ class _Listener(QAbstractNativeEventFilter):
 
 
 class Hotkeys(QObject):
-    """Ctrl+Alt 加一个键。只在悬浮地图开着时占用, 要在界面线程里建。"""
+    """Ctrl+Alt 加一个键(RECORD 只要 Alt)。只在悬浮地图开着时占用, 要在界面线程里建。"""
 
     changed = Signal()  # 设置变了
     quit_asked = Signal()
@@ -228,13 +234,15 @@ class Hotkeys(QObject):
             window.busy_keys.append(wanted)
         elif self.edit_key != wanted:
             window.tip = time.time() + TIP_SECONDS, f'Ctrl+Alt+{wanted} 被占用, 标标记和挪位置改按 Ctrl+Alt+{self.edit_key}'
+        if not self._take(RECORD, RECORD_KEY[1], modifiers=MOD_ALT):
+            window.busy_keys.append(f'Alt+{RECORD_KEY[0]}')
         self._listener = _Listener(self.press)
         QCoreApplication.instance().installNativeEventFilter(self._listener)
 
-    def _take(self, number, key, repeat=False):
+    def _take(self, number, key, repeat=False, modifiers=MOD_ALT | MOD_CONTROL):
         if grab.OFFSCREEN:
             return False
-        modifiers = MOD_ALT | MOD_CONTROL | (0 if repeat else MOD_NOREPEAT)
+        modifiers |= 0 if repeat else MOD_NOREPEAT
         taken = bool(user32.RegisterHotKey(None, number, modifiers, key))
         if taken:
             self._held.append(number)
@@ -255,6 +263,8 @@ class Hotkeys(QObject):
             return
         elif number == CLEAR:
             self._press_clear()
+        elif number == RECORD:
+            self._worker.record()
         else:
             self._change(number)
             self.changed.emit()

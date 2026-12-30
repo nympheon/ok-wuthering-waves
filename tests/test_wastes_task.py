@@ -504,7 +504,7 @@ class LeaveArenaTest(unittest.TestCase):
         calls, wants_retry = [], iter(wants_retry)
         task = SimpleNamespace(
             name='自动海墟', info_set=lambda *args: None, log_info=lambda message, **kwargs: calls.append(message),
-            prepare_jobs=lambda: [SimpleNamespace(label='9 层', zone='gap')],
+            check_screen=lambda: None, prepare_jobs=lambda: [SimpleNamespace(label='9 层', zone='gap')],
             go_to_map=lambda zone: calls.append('map'),
             run_level=lambda job, retry=False: calls.append(('level', retry)) or next(wants_retry),
             report=lambda: calls.append('report'))

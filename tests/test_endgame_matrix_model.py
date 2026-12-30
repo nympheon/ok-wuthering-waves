@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
 
@@ -644,6 +645,16 @@ class BoostTest(unittest.TestCase):
         self.assertEqual(boosts['Phoebe'], mm.Boost(0.2, 0.2, '衍射'))
         self.assertEqual(mm.parse_boost('角色最终伤害提升25%').describe(), '最终伤害+25%')
         self.assertEqual(mm.parse_boost(''), mm.Boost())
+
+    def test_card_boost(self):
+        """角色编队页点开一张带箭头的卡: 只要「已获得强化」下面两行, 再下面是技能原文(12-29 实机的位置)。"""
+        def box(name, y):
+            return SimpleNamespace(name=name, x=1200, y=y, width=300, height=30)
+
+        boxes = [box('霰弹射击', 512), box('洛可可已獲得强化', 582), box('角色最终伤害提升20%。施放共鸣解放时，队伍', 640),
+                 box('中的角色湮灭伤害加成提升20%，持续30秒。', 690), box('常态攻击伤害提升25%', 795)]
+        self.assertEqual(mm.card_boost(boxes, 1), ('洛可可已獲得强化', mm.Boost(0.2, 0.2, '湮灭')))
+        self.assertIsNone(mm.card_boost(boxes[2:], 1))
 
     def test_factor(self):
         boosts = self.boosts()
