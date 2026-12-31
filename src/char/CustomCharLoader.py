@@ -754,11 +754,34 @@ class TeamCodeSnapshot:
     version: str
 
 
-def team_code_sources(team, folder):
+def saved_axis_sources(team, folder):
+    """打本可选内置模式下保留的导入轴。手改过任何成员时仍以当前整队为准。"""
+    folder = Path(folder)
+    names = normalize_team(team)
+    paths = {name: folder / f"{name}{TEAM_IMPORT_SUFFIX}" for name in names}
+    if not all(path.is_file() for path in paths.values()):
+        return None
+    manifest = _builtin_mode_manifest(folder, names)
+    if manifest is None:
+        return None
+    classes = _team_char_classes(names)
+    for name, cls in classes.items():
+        current = folder / f"{name}.py"
+        if current.is_file() and not _is_builtin_copy(current.read_text(encoding="utf-8"), cls, manifest):
+            return None
+    sources = {name: path.read_text(encoding="utf-8") for name, path in paths.items()}
+    if any(not _is_builtin_copy(sources[name], cls, {}) for name, cls in classes.items()):
+        return sources
+    return None
+
+
+def team_code_sources(team, folder, *, as_axis=False):
     """Read the effective sources without executing code during endgame planning."""
     classes = _team_char_classes(normalize_team(team))
     if folder == TEAM_CODE_OVERRIDE_BUILTIN:
         return {name: read_builtin_char_code(cls) for name, cls in classes.items()}
+    if as_axis and (saved := saved_axis_sources(team, folder)):
+        return saved
     return {name: read_folder_char_code(folder, team, cls) for name, cls in classes.items()}
 
 
@@ -779,10 +802,10 @@ def local_workshop_id(manifest, sources):
     return digest.hexdigest()
 
 
-def selected_team_sources(team, folder, expected_workshop_id):
+def selected_team_sources(team, folder, expected_workshop_id, *, as_axis=False):
     """Read the manifest and scripts as a unit, before running any user code."""
     with team_version_lock:
-        sources = team_code_sources(team, folder)
+        sources = team_code_sources(team, folder, as_axis=as_axis)
         manifest = {} if folder == TEAM_CODE_OVERRIDE_BUILTIN else (_read_manifest_in(folder) or {})
     if expected_workshop_id is not None and local_workshop_id(manifest, sources) != expected_workshop_id:
         raise ValueError('Team code has changed. Refresh the team selection.')
@@ -791,7 +814,7 @@ def selected_team_sources(team, folder, expected_workshop_id):
 
 def snapshot_team_code(team, folder, *, variant, expected_workshop_id=None):
     """Compile the exact text used for this fight's fingerprint, including the second half."""
-    sources, manifest = selected_team_sources(team, folder, expected_workshop_id)
+    sources, manifest = selected_team_sources(team, folder, expected_workshop_id, as_axis=variant)
     classes = _team_char_classes(normalize_team(team))
     name = version = ""
     if folder != TEAM_CODE_OVERRIDE_BUILTIN:

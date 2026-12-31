@@ -116,6 +116,7 @@ class WastesTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
     CONFIG_SHOTS = '存过程截图'
 
     _team_refresh = None
+    game_to_front = True
     # 角色列表和预览的布局: 海域详情页的(深塔的编队方法借过来用)
     list_layout = WASTES_LIST
     preview_centers = TEAM_CIRCLES[WASTES_UPPER]  # 编哪队换成哪队的(set_team)
@@ -626,7 +627,8 @@ class WastesTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         tried = 0
         for page in range(LIST_MAX_PAGES):
             frame = self.next_frame()
-            for card in unknown_cards(frame, names, self.heads, element, self.card_check, self.list_layout):
+            for card in unknown_cards(frame, names, self.heads, element, self.card_check, self.list_layout,
+                                      target=target):
                 k = self.width / REF_WIDTH
                 key = (round(card.card_left / k), round(card.card_top / k / 40))
                 if page == 0 and key in protected:

@@ -17,7 +17,7 @@
 「下一队伍」→ 下一队编队页)。
 12-15 用户要的(看了 12-15 那轮实打):
 - 站到开战标记上先等 5 秒再按 F(有的角色进战斗前要等几秒才有 BUFF), 计时还在走就不等。
-- 有人倒了(切人切不上 / 框架看到复苏道具框)直接重开: 场内 esc 菜单点「重新挑战」, 一队最多重开 3 次; 菜单里没有、
+- 有人倒了(切人切不上 / 框架看到复苏道具框)直接重开: 场内 esc 菜单点「重新挑战」, 一队最多重开 3 次(凑分的队 1 次); 菜单里没有、
   重开满了就打完这一局。矩阵场内的菜单还没实机看过, 照深塔的点。
 - 结算页当前总积分有往上滚的动画: 每 0.3 秒读一次, 连续两次一样才算数, 最多等 2 秒; 再用总积分核对队伍得分
   (开打前总积分 − 这个位置原来的记录 + 这队得分 = 结算页总积分), 得分左边的金色三角被认成「1」(373 → 1373)、
@@ -25,13 +25,14 @@
 稳态协议是低难度的、会复写(用户 12-09 说的): 「自动打本」矩阵页签没勾「打稳态协议」(默认不勾)时只打奇点扩张。
 还没核对的(对不上会停下, 画面存到 screenshots/matrix): 稳态协议, 当成和奇点扩张同一套页面。
 「重置全部」任何时候都不点; 弹出来的确认框里写着重置/清空的一律点取消(下面重打那一处除外)。
-两种打法(「自动打本」页每个本各选各的, settings.mode_style): 按配队表 = 上面这套原来的规矩(手选的照用);
+两种打法(「自动打本」页每个本各选各的, settings.mode_style): 按配队表 = 上面这套原来的规矩, 奇点扩张照表上排的一队队打
+(手选的、自动的都照, 有人上不了才现挑, 见 matrix_run.choose_team 的 table);
 全自动分析(12-14 用户要的分支) = 不看手选, 用出分模型(matrix_model)挑队排先后, 没单独选增幅的队按主C体系选卡,
 打差了重打或换队(下面)。奇点扩张两种打法每队开打前都读这期的怪、现在打到哪, 每局记下来给出分模型学
 (按配队表只记、不拿它挑队, 12-14 用户要的; 只编队不开打的按配队表不读, 见 reads_model)。
 打差了重打(12-14 用户要的, 只在全自动分析): 一队打完比出分模型估的少得多(或有人倒了), 就在这个位置重打: 结算页「返回」回这个位置的编队页
 再打; 重打完点「下一队伍」弹「成绩确认」覆盖框, 新的分高点确认、不然取消, 都进下一队; 还要再打就回主页选中这一行点
-「重新挑战」(提示框写着保存了才清记录, 只对最后打的那队这么做)。同一队打两次还不行换一队, 最多试三队, 留分最高的。
+「重新挑战」(提示框写着保存了才清记录, 只对最后打的那队这么做)。同一队打两次还不行换一队(椰果轴和轮椅轴分开数), 最多试三队, 留分最高的。
 重打不多扣疲劳: 只算留下的那次。规矩见 matrix_run.next_try。
 打得不差也再打(12-18 用户要的): 按这队一局的分上下浮动多少(出分模型学的), 估同一队带同一张卡再打一局比现在的记录
 多拿多少分(matrix_run.retry_gain), 够「再打一局至少多拿」(默认 1000 分)就再打, 一个位置连同打差了的一共最多多打
@@ -44,6 +45,12 @@
 共鸣模态(12-16 用户要的): 队里有双模态的人(心、爱弥斯、洛瑟菈、达妮娅、琳奈)时, 编好队点「前往」左边的 ✦ 切到这支队
 该用的模态(set_modes)。用哪个: 轴的说明写了的照写的, 没写的按队友定(characters.MODE_RULES); 挑队(体系对不对得上怪)、
 选增幅也按这个模态算(选增幅看面板上实际是哪个: 没切成、定不下来时和打算用的不一样)。
+算力支援(特殊回路, 12-30 用户要的, 只在奇点扩张): 献祭三个限定五星的全部疲劳, 这队敌人受伤最终 +45%。
+按配队表打的(12-31 用户要的): 哪队用、献祭谁在配队表「增幅」那格选好(table_aids)。下面几行说的是全自动分析:
+用不用、献祭谁由玩家在开打前的弹窗里定(gui/MatrixAidDialog, 建议的人见 matrix_aid), 不从弹窗开的不用。献祭的人疲劳必须
+是满的(两点的用掉一点也不行), 从第一队起就留着不上场; 给换掉本来那张卡多拿分最多的队(matrix_run.aid_note)。
+有人不满、次数没了、选不上: 不换别人献祭, 这队带普通的卡, 留着的人放回去。12-30 实机: 点「确认」不弹框, 直接回编队页;
+只是占住, 次数和疲劳都还没扣(开打才扣), 那三个人在列表里灰着。带着它打完一局、重打还在不在没试过: 重打时方块里还有才接着用。
 """
 import os
 import re
@@ -54,25 +61,28 @@ import time
 import cv2
 
 from ok import Logger, TaskDisabledException
-from src.coco.endgame.axis_catalog import KIND_ADVANCED, MODE_MATRIX, build_catalog
-from src.coco.endgame.characters import DUAL_MODES, ROVER, all_characters, char_info, match_member, member_zh
+from src.coco.endgame.axis_catalog import KIND_ADVANCED, KIND_FILL, KIND_GENERIC, MODE_MATRIX, build_catalog
+from src.coco.endgame.characters import DUAL_MODES, ROVER, all_characters, char_info, match_member, member_zh, team_zh
 from src.coco.endgame.damage_profile import missing_profiles, team_damage
 from src.coco.endgame.formation import (
-    BUFF_SLOT_BOX, BUFF_TAB_SPECIAL, LEARNED_FOLDER, LIST_TAB_CENTERS, MATRIX_MODE_BUTTON, MODE_TITLE_BOX, REF_WIDTH,
-    SCROLLBAR_END_SLACK, SCROLLBAR_SPAN, SCROLLBAR_X, TAB_OWN, TAB_TEMPLATE, TEAM_CIRCLES, UNKNOWN_MEMBER, HeadLibrary,
-    buff_pending, buff_slot_filled, buff_tab, card_boosted, card_click_point, card_crop, card_element, card_exhausted,
+    AID_CIRCLES, AID_CONFIRM_REF, AID_LIST, AID_SCROLLBAR_SPAN, BUFF_SLOT_BOX, BUFF_TAB_SPECIAL, LEARNED_FOLDER, LIST_TAB_CENTERS, MATRIX_MODE_BUTTON, MODE_TITLE_BOX, REF_WIDTH,
+    SCROLLBAR_END_SLACK, SCROLLBAR_SPAN, SCROLLBAR_X, TAB_OWN, TAB_TEMPLATE, TEAM_CIRCLES, TOWER_LIST, UNKNOWN_MEMBER,
+    HeadLibrary,
+    aid_in_slot, buff_confirm_enabled, buff_pending, buff_slot_filled, buff_tab, card_boosted, card_click_point, card_crop, card_element, card_exhausted,
     fatigue_box,
-    fatigue_mask_image, fatigue_ocr_image, find_card, is_selected_card, level_box, list_scrollbar, list_tab,
+    fatigue_ocr_image, fatigue_readers, find_card, is_selected_card, level_box, list_scrollbar, list_tab,
     matrix_mode_button_shown, parse_fatigue, parse_level, read_team_circles, scan_cards, scrollbar_page_down,
     selected_cards, unknown_cards,
 )
 from src.coco.endgame.last_runs import save_last_run
+from src.coco.endgame.matrix_aid import AID_MEMBERS, aid_groups, fatigue_spent, full_fatigue
 from src.coco.endgame.matrix_run import (
     BOOSTS_TITLE_RE, FULL_LEVEL, LOW_CHOICES, LOW_TEMPLATE, MATRIX_TITLE_RE, OVERWRITE_RE, PAGE_BOOSTS, PAGE_BUFF,
     PAGE_DIALOG, PAGE_HUB, PAGE_LIST, PAGE_MAIN, PAGE_MATRIX, PAGE_OVERWRITE, PAGE_PERIODIC, PAGE_RESULT, PAGE_TEAM,
-    PAGE_UNKNOWN, PAGE_WORLD, PORTRAIT_Y, RECHALLENGE_RE, RETRY_CARD, RETRY_COCO, RETRY_FLOOR, RETRY_LUCK, RETRY_SAME, Attempt,
+    PAGE_UNKNOWN, PAGE_WORLD, PORTRAIT_Y, RECHALLENGE_RE, RETRY_CARD, RETRY_COCO, RETRY_FLOOR, RETRY_LUCK, RETRY_SAME,
+    RETRY_SWAP, Attempt,
     MatrixResult, Page, any_team_left, check_team_score, coco_of, coco_step,
-    choose_team, fill_result, find_team_row, is_low, next_try, parse_current_score, parse_members, parse_overwrite,
+    choose_team, fill_result, find_team_row, handpicked, is_low, next_try, parse_current_score, parse_members, parse_overwrite,
     parse_page, parse_result, parse_sub, parse_team_info, parse_total_score, portrait_x, refund, resist_zh,
     retry_gain, settle_unseen, skipped_low, spend, template_members, total_settled, worth_trying,
 )
@@ -80,10 +90,10 @@ from src.coco.endgame.matrix_buffs import (
     load_titles, resolve, save_titles, stored_choice, texts_from_boxes, titles_from_boxes,
 )
 from src.coco.endgame.matrix_affixes import chip_titles
-from src.coco.endgame.matrix_cards import close_second, describe_ranking, parse_card
+from src.coco.endgame.matrix_cards import AID_TITLE, close_second, describe_ranking, parse_card
 from src.coco.endgame.matrix_model import (
-    FightRecord, MatrixState, MatrixStore, Progress, advance, broken, card_boost, card_for, find_enemy, lead_of, misread,
-    parse_enemy, parse_strip, profile_key, recorded_chains, team_systems,
+    FightRecord, MatrixState, MatrixStore, Progress, advance, broken, card_boost, card_for, find_enemy, lead_of,
+    low_points, misread, parse_enemy, parse_strip, profile_key, raise_to_floor, recorded_chains, team_systems,
 )
 from src.coco.endgame.matrix_model import fight as simulate_fight
 from src.coco.endgame.planner import (
@@ -152,6 +162,11 @@ BUFF_TABBED_TITLE_BOX = (0.02, 0.39, 0.99, 0.45)  # 用原来的框切掉字的�
 BUFF_TABBED_TEXT_BOX = (0.02, 0.45, 0.99, 0.84)
 BUFF_TABBED_CONFIRM_POINT = (0.865, 0.944)
 BUFF_NORMAL_TAB_POINT = (0.107, 0.137)  # 「通常回路」页签
+BUFF_SPECIAL_TAB_POINT = (0.274, 0.137)  # 「特殊回路」页签(算力支援)
+AID_LEFT_REF = (1140, 1200, 1440, 1262)  # 特殊回路页「剩余使用次数：2」(照原样读会丢掉那个 2, 照疲劳牌子放大了读)
+AID_LEFT_TEXT = re.compile(r'次[数數]\D{0,3}(\d)')
+AID_CONFIRM_BOX = (0.40, 0.88, 0.60, 0.94)  # 特殊回路页的「确认」
+AID_CONFIRM_POINT = (0.5, 0.91)
 BUFF_OPEN_TRIES = 2  # 点编队页的方块打不开增幅回路, 一共点几次
 RESULT_LEFT_BOX = (0.03, 0.18, 0.35, 0.45)  # 结算页左边 队伍得分 / 当前总积分 / 挑战进度
 RESULT_BUTTON_BOX = (0.55, 0.85, 0.99, 0.96)  # 结算页右下「返回」「下一队伍」(左下的「重新挑战」不在框里)
@@ -175,6 +190,9 @@ MATRIX_BOOK_TEXT = re.compile(r'终焉矩阵|終焉矩陣')
 BOOST_ENTRY_TEXT = BOOSTS_TITLE_RE  # 险境强袭页右下的入口; 12-14 实机 OCR 读成「共鸣者強化」
 SUB_TITLE_TEXT = re.compile(r'稳态协议|穩態協議|奇点扩张|奇點擴張')
 NEXT_TEXT = re.compile(r'下一队伍|下一隊伍')
+NEXT_TRIES = 3  # 点了「下一队伍」没换页, 一共点几次
+BACK_TRIES = 3  # 重打时每一步(回打过的位置路上的、成绩确认框)没反应一共点几次
+BACK_WAIT = 5.0  # 点一次等换页几秒(实机点完两秒多就换好了)
 RESULT_RETURN_TEXT = re.compile(r'^\s*返回\s*$')
 MAIN_START_TEXT = re.compile(r'^\s*(前往|开始挑战|開始挑戰|继续挑战|繼續挑戰|开始|開始)\s*$')  # 「重新挑战」「重置全部」对不上
 BUFF_TAG_TEXT = re.compile(r'^\W*已')  # 第 4 张卡右边露不全, 只剩「已选」, 会读成「已达」「已送」(12-29 实机)
@@ -187,8 +205,11 @@ RESULT_READ_INTERVAL = 0.3  # 结算页每隔这么久读一次, 当前总积分
 RESULT_SETTLE_TIME = 2.0  # 最多等它停这么久
 PRE_FIGHT_WAIT = 5.0  # 走到开战标记以后等几秒再按 F: 有的角色进战斗前要等几秒才有 BUFF(12-15 用户要的)
 RESTART_LIMIT = 3  # 打的时候有人倒了直接重开, 一队最多重开几次(12-15 用户要的)
+FILL_RESTART_LIMIT = 1  # 凑分的队(FILL_KINDS)最多重开几次: 12-30 桃祈/丹瑾/秧秧重开满 3 次多花四分半, 只打出 436 分
+FILL_KINDS = (KIND_GENERIC, KIND_FILL)  # 凑分的队: 按定位凑的、凑数的
 RESTART_TEXT = re.compile(r'^\s*(重新挑战|重新挑戰|再次挑战|再次挑戰)\s*$')  # 场内 esc 菜单(深塔的是「返回」「重新挑战」)
 RESTART_CONFIRM_TIME = 4  # 点了重新挑战等确认框多久
+RESULT_BUTTON_TOP = 0.8  # 「重新挑战」在画面这么靠下 = 结算页左下那个(实机 0.91), 场内菜单的在中间(0.63)
 RECORDS_RESET_TEXT = re.compile(r'之后的所有记录|之後的所有記錄|后续所有队伍|後續所有隊伍|重置全部')  # 会清掉别的队记录的框
 OVER_PAGES = (PAGE_RESULT, PAGE_TEAM, PAGE_OVERWRITE)  # 这一局打完了: 结算页 / 结算页被按过去了(编队页、覆盖框)
 COMBAT_TIME_OUT = 420  # 一队最多打多久
@@ -243,6 +264,8 @@ class SlotRun:
         self.floor_expected = None  # 保底的轴从这开打的估分: 椰果轴打到它就算凹出来了
         self.floor_word = '轮椅轴'  # 保底的是哪种轴(日志里说)
         self.coco = False  # 这个位置用椰果轴凹过
+        self.coco_from = 0  # 从第几次开始是现在这队在凹(换上来的队也先凹, 前面几次是别的队打的)
+        self.unsettled = None  # 重打完、成绩确认框还没点成的那次 (MatrixJob, MatrixResult)
 
     @property
     def best_score(self):
@@ -251,6 +274,17 @@ class SlotRun:
     def add(self, job, attempt):
         self.jobs.append(job)
         self.attempts.append(attempt)
+
+    def start_coco(self, job, floor_expected, card):
+        """刚打完的这次(已经 add 了)是 job 的椰果轴第一次凹: 记下保底的轴、它带同一张卡 card 从这开打的估分。"""
+        self.floor, self.coco, self.floor_word = job.floor, True, axis_word(job.floor.entry)
+        self.floor_expected, self.card = floor_expected, card
+        self.coco_from = len(self.attempts) - 1
+
+    @property
+    def coco_attempts(self):
+        """现在这队从开始凹到现在打的几次。"""
+        return self.attempts[self.coco_from:]
 
 
 class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
@@ -268,6 +302,8 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
     CONFIG_TARGET = '总积分到多少就停'
     CONFIG_COCO = '椰果轴凹几次'
 
+    game_to_front = True
+
     # 深塔任务里和深塔页面无关的几段直接借来用: 索拉指南、等页面、场内开战点(角色列表翻页不借: 矩阵点滚动条)
     wait_page = TowerTask.wait_page
     open_book_periodic = TowerTask.open_book_periodic
@@ -283,6 +319,8 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
     switch_mode = TowerTask.switch_mode
     read_mode = TowerTask.read_mode
     modes_not_set = TowerTask.modes_not_set
+    # 角色列表、滚动条在画面哪一段: 平时是编队的, 选献祭的人时换成 AID_LIST(use_aid)
+    list_layout, list_span = TOWER_LIST, SCROLLBAR_SPAN
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -311,7 +349,7 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
             self.CONFIG_SUB: '奇点扩张能打很多队(打到疲劳用完); 稳态协议会复写, 「自动打本」矩阵页签勾了「打稳态协议」才打',
             self.CONFIG_BUFF: '配队表里没单独选增幅的队用这个: 按从左到右的位置(1~4); 点不上就往后顺延',
             self.CONFIG_MAX: '0 = 打到疲劳用完',
-            self.CONFIG_RESIST: '怪抗某个属性时, 先上主C不是这个属性的队',
+            self.CONFIG_RESIST: '怪抗某个属性时, 先上主C不是这个属性的队; 按配队表打奇点扩张时照表打, 只有现挑的队看它',
             self.CONFIG_REHEARSAL: '只给下一队编好队、选好增幅, 不点前往(先看编得对不对)',
             self.CONFIG_SHOTS: '每队的编队、结算画面存到 screenshots/matrix',
             self.CONFIG_LEVEL: '编队时读卡上自己练到几级, 低于这个算没练',
@@ -338,7 +376,12 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         self.listed = set()  # 角色选择列表上看到了能上的卡的人
         self.pools = None
         self.planned = {}
+        self.table = {}  # 照着打的配队表 {第几队: 队}(只有按配队表打奇点扩张时有)
         self.auto = False  # 这次是「全自动分析」打法(prepare 照「自动打本」页存的设)
+        self.aid_plan = ()  # 开打前弹窗里定的献祭名单(三个一组 = 用一次算力支援), 开始跑时拿走; 不从弹窗开的是空的
+        self.aid_last = None  # 上一回弹窗里定的名单(再开始时先照它勾); None = 这次开程序还没问过
+        self.aid_groups = []  # 还没献祭的几组: 从第一队起就留着不上场(excluded)
+        self.table_aids = {}  # 按配队表打: 配队表上哪几队用算力支援 {第几队: 献祭的三个人}
         self.planned_count = None  # 配队表里这个子模式定了几队(加过、删过队才有)
         self.team_limit = 0  # 这次打满几队就停(配队表定的队数和「最多打几队」取小的); 0 = 打到疲劳用完
         self.sub = MATRIX_SINGULARITY
@@ -348,8 +391,9 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         self.switch_target = (None, 0.0)  # 最近一次挑的切人目标和时刻
         self.died = None  # 这一局谁倒了(中文名; 不知道是谁写「有人」), 要重开
         self.restarts = 0  # 这一队有人倒了重开了几次
+        self.restart_cap = RESTART_LIMIT  # 这一队最多重开几次(凑分的队 FILL_RESTART_LIMIT)
         self.restart_off = False  # 这一队不再重开(场内菜单里没找到「重新挑战」)
-        self.coco_restarts = None  # 这一局是椰果轴凹分: 有人倒了最多重开几次(凹的次数还剩几次); None = RESTART_LIMIT
+        self.coco_restarts = None  # 这一局是椰果轴凹分: 有人倒了最多重开几次(凹的次数还剩几次); None = restart_cap
         self.switch_watch = False  # 正在打(combat_loop 里队伍代码出招的时候): 看号码键和队伍 HUD, 一直切不上的当倒了
         self.switch_thread = None  # 打的那个线程(只在它上面停下队伍代码)
         self.switch_tries = {}  # 号位 -> SwitchTries: 按了号码键还没切过去的
@@ -394,6 +438,7 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         self.info_set(self.name, '准备配队')
         try:
             self.prepare()
+            self.take_aid_plan()
             self.run_teams()
         finally:
             self.flush_pending()
@@ -404,7 +449,7 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         return False
 
     def prepare(self):
-        """和配队表同一套打分算出候选; 稳态协议另外按配队表排好 3 队(先在这 3 队里挑)。"""
+        """和配队表同一套打分算出候选; 稳态协议另外按配队表排好 3 队(先在这 3 队里挑); 按配队表打奇点扩张的排好整张表照着打。"""
         settings = load_settings()
         self.sub = self.sub_to_run(settings)
         roster = load_roster()  # 「自动打本」用人里勾的人(三个本共用)
@@ -415,15 +460,25 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         self.pools = candidate_pools(catalog, roster, MODE_MATRIX, options)
         # 配队表里给这个子模式加过、删过队的: 打满那么多队就停(高链队一队就能打通稳态); 没改过的照旧打到疲劳用完
         self.planned_count = matrix_team_counts(options.matrix_teams).get(self.sub)
-        self.planned = {}
-        if self.sub == MATRIX_STABLE:
+        self.planned, self.table, self.table_aids = {}, {}, {}
+        if self.sub == MATRIX_STABLE or not self.auto:
             plan = plan_matrix(catalog, roster, options)
-            self.planned = {pick.key[2]: pick.candidate for pick in plan.picks if pick.key[1] == MATRIX_STABLE}
+            teams = {pick.key[2]: pick.candidate for pick in plan.picks if pick.key[1] == self.sub}
+            if self.sub == MATRIX_STABLE:
+                self.planned = teams
+            else:
+                self.table = teams
+                self.table_aids = {key[2]: names for key, names in plan.aids.items()}
         if not self.pools.ranked:
             raise RuntimeError('勾的人凑不出矩阵的队, 先在「自动打本」的用人里勾上要用的角色')
         self.log_info(f'自动矩阵: 打{MATRIX_LABELS[self.sub]} · {style_label(mode_style(settings, MODE_MATRIX))}, '
                       f'能用的队 {len(self.pools.ranked)} 支')
         self.chosen, unknown = parse_members(self.config.get(self.CONFIG_TEMPLATES), list(all_characters()))
+        if self.table:
+            self.log_info('照配队表打: ' + ', '.join(
+                f'{number} {team_zh(team.order or team.members, team.entry.rover_form)}'
+                + ('(手选)' if handpicked(self.pools, self.sub, number) else '')
+                for number, team in sorted(self.table.items())))
         if self.chosen:
             self.log_info('这些人从模板角色里选: ' + '、'.join(member_zh(name) for name in self.chosen))
         if unknown:
@@ -449,8 +504,9 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         return value if value in LOW_CHOICES else LOW_TEMPLATE
 
     def excluded(self):
-        """挑队时当没有的人: 列表里找不到的, 加上没练又设成不上场的。"""
-        return self.banned | skipped_low(self.levels, self.level_line(), self.low_policy(), self.chosen)
+        """挑队时当没有的人: 列表里找不到的, 加上没练又设成不上场的, 还有留着要献祭的(算力支援)。"""
+        held = {name for group in self.aid_groups for name in group}
+        return self.banned | skipped_low(self.levels, self.level_line(), self.low_policy(), self.chosen) | held
 
     def note_unlisted(self):
         """列表上有能上的卡、用人里没勾的人: 不拿来配队(没勾就是不用), 日志里提一句。
@@ -475,6 +531,12 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         first = self.planned.get(number)
         rest = [candidate for key, candidate in sorted(self.planned.items()) if key != number]
         return tuple(([first] if first is not None else []) + rest)
+
+    def table_rows(self):
+        """照着打的配队表 {第几队: 队}; 设了「总积分到多少就停」的要强的先上, 只照手选的几队, 别的照旧现挑。"""
+        if not self.target_score():
+            return self.table
+        return {number: team for number, team in self.table.items() if handpicked(self.pools, self.sub, number)}
 
     def max_teams(self):
         try:
@@ -556,7 +618,11 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
                 if not skipped:
                     self.leave_result()
                 return
-            if not any_team_left(self.pools, self.fatigue, self.excluded(), self.rover_form):
+            left = any_team_left(self.pools, self.fatigue, self.excluded(), self.rover_form)
+            if not left and self.aid_groups:
+                self.drop_aid('别的人凑不出队了, 算力支援还没用上')
+                left = any_team_left(self.pools, self.fatigue, self.excluded(), self.rover_form)
+            if not left:
                 self.log_info('剩下的人凑不出队了, 停下')
                 if not skipped:
                     self.leave_result()
@@ -975,6 +1041,9 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         state = self.matrix_state(info)
         if not self.auto:
             state = None  # 按配队表: 读到的只记下来给模型学, 挑队照原来的规矩
+        self.settle_table_aids(number, index)
+        if not self.scanned:
+            self.free_held_aid()
         job, reason, recheck = None, '', 0
         for _attempt in range(4):
             filled = sum(1 for member in self.read_circles() if member is not None)
@@ -984,18 +1053,20 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
             if not self.scanned:
                 self.scan_list()
                 self.note_unlisted()
+                self.check_aid()
             job, notes = choose_team(self.sub, number, self.pools, self.fatigue, info.resisted, self.excluded(),
                                      self.rover_form, self.preferred(number),
                                      avoid_resist=bool(self.config.get(self.CONFIG_RESIST, True)),
                                      remaining=self.remaining_teams(index), state=state,
-                                     strong_first=bool(self.target_score()))
+                                     strong_first=bool(self.target_score()), aids=len(self.aid_groups),
+                                     table=self.table_rows())
             if job is None:
                 reason = '; '.join(notes)
                 self.close_list()
                 break
             for note in notes:
                 self.log_info(f'{label}: {note}')
-            job = self.coco_job(job, label)
+            job = self.coco_job(self.with_table_aid(job), label)
             self.log_info(f'{label}: {job.team_label} · {job.entry.title}')
             templates = self.templates_for(job.order)
             if templates:
@@ -1038,24 +1109,25 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
                 return True
         return False
 
-    def close_list(self):
-        """不改了: esc 回编队页(改了一半的不算)。"""
+    def close_list(self, back=PAGE_TEAM):
+        """不改了: esc 回编队页(改了一半的不算; 特殊回路选献祭的人是回增幅回路页 PAGE_BUFF)。"""
         for _ in range(2):
             self.send_key('esc', after_sleep=1.2)
-            if self.wait_page(lambda page: page.kind == PAGE_TEAM, time_out=4) is not None:
+            if self.wait_page(lambda page: page.kind == back, time_out=4) is not None:
                 return True
         return False
 
-    def confirm_list(self):
-        """角色编队页右下「确定」。认不出字只在确实还在角色编队页时点位置: 编队页同一个地方是「前往」, 点错就开打了。"""
+    def confirm_list(self, back=PAGE_TEAM):
+        """角色编队页右下「确定」, 回到 back 那页。认不出字只在确实还在角色编队页时点位置: 编队页同一个地方是「前往」,
+        点错就开打了。"""
         buttons = self.ocr(*LIST_CONFIRM_BOX, match=CONFIRM_TEXT, name='matrix_list_confirm')
         if buttons:
             self.click_box(buttons[0], after_sleep=1.2)
         elif self.read_page().kind == PAGE_LIST:
             self.click_relative(*LIST_CONFIRM_POINT, after_sleep=1.2)
         else:
-            return self.read_page().kind == PAGE_TEAM
-        return self.wait_page(lambda page: page.kind == PAGE_TEAM, time_out=6) is not None
+            return self.read_page().kind == back
+        return self.wait_page(lambda page: page.kind == back, time_out=6) is not None
 
     def scan_list(self):
         """角色编队页(角色选择页签)从头翻到尾, 读每张卡是谁、还剩几点疲劳、自己练到几级, 顺便看漂泊者现在的形态。
@@ -1171,7 +1243,7 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
     def read_fatigue(self, frame, card, k):
         """卡上「⚡1」的数字: 放大了读, 读不出再只留黄字读一次。都读不出 None。"""
         box = self.ref_box(fatigue_box(card.card_left / k, card.card_top / k))
-        for processor in (fatigue_ocr_image, fatigue_mask_image):
+        for processor in fatigue_readers(k):
             value = parse_fatigue(_join(self.ocr(*box, frame=frame, frame_processor=processor, name='matrix_fatigue')))
             if value is not None:
                 return value
@@ -1201,18 +1273,18 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
 
     def scroll_list_to_top(self):
         """角色列表回到顶: 点滚动条最上头(后台滚轮游戏不一定认, 见 formation.SCROLLBAR_X)。"""
-        bar = list_scrollbar(self.next_frame())
-        if bar is not None and bar[0] > SCROLLBAR_SPAN[0] + SCROLLBAR_END_SLACK:
-            self.click_ref(SCROLLBAR_X, SCROLLBAR_SPAN[0] + 1, after_sleep=LIST_SETTLE)
+        bar = list_scrollbar(self.next_frame(), span=self.list_span)
+        if bar is not None and bar[0] > self.list_span[0] + SCROLLBAR_END_SLACK:
+            self.click_ref(SCROLLBAR_X, self.list_span[0] + 1, after_sleep=LIST_SETTLE)
 
     def page_list_down(self, frame):
         """角色列表往下翻 0.6 屏: 点滑块下面的滚动条。到底了、看不到滚动条、点了没动返回 False。"""
-        bar = list_scrollbar(frame)
-        target = scrollbar_page_down(bar)
+        bar = list_scrollbar(frame, span=self.list_span)
+        target = scrollbar_page_down(bar, self.list_span)
         if target is None:
             return False
         self.click_ref(SCROLLBAR_X, target, after_sleep=LIST_SETTLE)
-        after = list_scrollbar(self.next_frame())
+        after = list_scrollbar(self.next_frame(), span=self.list_span)
         return after is not None and after[1] > bar[1] + 1
 
     def select_members(self, order, filled=3):
@@ -1256,31 +1328,31 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         self.scroll_list_to_top()
         for _ in range(LIST_MAX_PAGES + 6):
             frame = self.next_frame()
-            selected = selected_cards(frame)
+            selected = selected_cards(frame, self.list_layout)
             if selected:
                 if clicks >= 6:
                     return False
                 clicks += 1
                 column_x, top = selected[0]
                 self.click(*card_click_point(frame, column_x, top), after_sleep=0.8)
-                if len(selected_cards(self.next_frame())) < len(selected):
+                if len(selected_cards(self.next_frame(), self.list_layout)) < len(selected):
                     removed += 1
                 continue
             if removed >= expected or not self.page_list_down(frame):
                 break
         self.scroll_list_to_top()
-        return not selected_cards(self.next_frame())
+        return not selected_cards(self.next_frame(), self.list_layout)
 
     def find_card_scrolling(self, target, names):
         """角色列表里找 target(矩阵: 红「⚡0」算疲劳用光): 先看这屏, 没有就回到顶一页页往下翻。返回 (卡 或 None, 那帧)。"""
         frame = self.next_frame()
-        hit = find_card(frame, target, names, self.heads, insufficient=card_exhausted)
+        hit = find_card(frame, target, names, self.heads, insufficient=card_exhausted, layout=self.list_layout)
         if hit is not None:
             return hit, frame
         self.scroll_list_to_top()
         frame = self.next_frame()
         for _ in range(LIST_MAX_PAGES):
-            hit = find_card(frame, target, names, self.heads, insufficient=card_exhausted)
+            hit = find_card(frame, target, names, self.heads, insufficient=card_exhausted, layout=self.list_layout)
             if hit is not None:
                 return hit, frame
             if not self.page_list_down(frame):
@@ -1309,7 +1381,8 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         tried = 0
         for _ in range(LIST_MAX_PAGES):
             frame = self.next_frame()
-            for card in unknown_cards(frame, names, self.heads, element, insufficient=card_exhausted):
+            for card in unknown_cards(frame, names, self.heads, element, insufficient=card_exhausted,
+                                      layout=self.list_layout, target=target):
                 if tried >= PROBE_MAX:
                     return False
                 tried += 1
@@ -1427,8 +1500,12 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
     def pick_card(self, job, titles):
         """全自动分析、配队表里没单独选卡的队: 按伤害构成算这期每张卡让这队伤害乘多少(加上学到的修正), 挑最大的,
         有双模态的人先带模态对应的那张(matrix_model.prefer_mode_card);
-        这期的卡没读到说明就按主C的体系挑(matrix_model.card_for)。返回卡名, 挑不出 None(用默认第几个)。"""
+        这期的卡没读到说明就按主C的体系挑(matrix_model.card_for)。返回卡名, 挑不出 None(用默认第几个)。
+        按定位凑的、凑数的队固定选第一个, 也不换卡重打比(用户 12-30: 辅助能挂效应就选了加效应的卡, 主C吃不到)。"""
         entry = job.entry
+        if entry.kind in FILL_KINDS:
+            self.log_info('凑分的队, 增幅固定选第一个')
+            return 1
         members = tuple(job.order)
         modes = self.modes_in_use(job)
         cards = self.season.card_list(titles) if self.season is not None else []
@@ -1458,19 +1535,13 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         (点中); 点不上就往后顺延, 再点「确认」回编队页。要的那张就是这队已经装着的(右上角「已选择」)就不用点, 直接关掉。
         全自动分析、配队表里没单独选的: 按这队的伤害构成算每张卡的增伤倍数挑最大的(pick_card)。
         retry: 重打这个位置(setup_retry)。点了方块打不开增幅回路、方块里已经有卡就照用: 重打时装着的是这个位置上一次带的,
-        记它的卡名(12-18 实机: 心锁莉再打那局没打开, 记录里卡名空着, 比卡、估再打都对不上); 不是重打的不知道是哪张。"""
+        记它的卡名(12-18 实机: 心锁莉再打那局没打开, 记录里卡名空着, 比卡、估再打都对不上); 不是重打的不知道是哪张。
+        job.aid: 这队该用算力支援, 先去特殊回路献祭(use_aid), 用不上再照平常的选。"""
         previous, self.buff_title = self.buff_title, ''
         self.card_ranking = []
-        opened = False
-        for tries in range(BUFF_OPEN_TRIES):
-            if tries and self.read_page().kind != PAGE_TEAM:
-                break  # 不在编队页了: 别再点(方块那个位置在别的页上可能是别的东西)
-            self.click_ref((BUFF_SLOT_BOX[0] + BUFF_SLOT_BOX[2]) / 2, (BUFF_SLOT_BOX[1] + BUFF_SLOT_BOX[3]) / 2,
-                           after_sleep=1.2)
-            if self.wait_page(lambda page: page.kind == PAGE_BUFF, time_out=5) is not None:
-                opened = True
-                break
-        if not opened:
+        if retry and AID_TITLE in (previous, getattr(job, 'card', '')):
+            return self.keep_aid()
+        if not self.open_buffs():
             if buff_slot_filled(self.next_frame()):
                 self.buff_title = previous if retry else ''
                 wanted = getattr(job, 'card', '')
@@ -1479,6 +1550,13 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
                               + (f', 要换的「{wanted}」没换上' if wanted and wanted != self.buff_title else ''))
                 return True, ''
             return False, '打不开增幅回路'
+        if not retry and getattr(job, 'aid', False) and self.aid_groups:
+            used, reason = self.use_aid(getattr(job, 'aid_group', ()))
+            if used is None:
+                return False, reason
+            if used:
+                self.buff_title = AID_TITLE
+                return True, ''
         self.to_normal_buffs()
         titles = self.read_buff_titles()
         known = load_titles(self.sub)
@@ -1519,12 +1597,7 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         if chosen == equipped:
             self.send_key('esc', after_sleep=1.2)  # 这队本来就装着它: 关掉就行
         else:
-            buttons = self.ocr(*BUFF_CONFIRM_BOX, match=CONFIRM_TEXT, name='matrix_buff_confirm')
-            if buttons:
-                self.click_box(buttons[0], after_sleep=1.2)
-            elif self.read_page().kind == PAGE_BUFF:  # 认不出字: 确实还在增幅回路页才点位置(编队页那儿是「前往」)
-                tabbed = buff_tab(self.next_frame()) is not None
-                self.click_relative(*(BUFF_TABBED_CONFIRM_POINT if tabbed else BUFF_CONFIRM_POINT), after_sleep=1.2)
+            self.confirm_buff()
         if self.wait_page(lambda page: page.kind == PAGE_TEAM, time_out=6) is None:
             return False, '选了增幅回路没回到编队页'
         if not buff_slot_filled(self.next_frame()):
@@ -1535,10 +1608,210 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
                       + ('(这队本来就装着)' if chosen == equipped else ''))
         return True, ''
 
+    def open_buffs(self):
+        """编队页点右边的方块 → 增幅回路页。返回打开了没有。"""
+        for tries in range(BUFF_OPEN_TRIES):
+            if tries and self.read_page().kind != PAGE_TEAM:
+                break  # 不在编队页了: 别再点(方块那个位置在别的页上可能是别的东西)
+            self.click_ref((BUFF_SLOT_BOX[0] + BUFF_SLOT_BOX[2]) / 2, (BUFF_SLOT_BOX[1] + BUFF_SLOT_BOX[3]) / 2,
+                           after_sleep=1.2)
+            if self.wait_page(lambda page: page.kind == PAGE_BUFF, time_out=5) is not None:
+                return True
+        return False
+
+    def confirm_buff(self):
+        """通常回路点中一张卡以后点右下「确认」。"""
+        buttons = self.ocr(*BUFF_CONFIRM_BOX, match=CONFIRM_TEXT, name='matrix_buff_confirm')
+        if buttons:
+            self.click_box(buttons[0], after_sleep=1.2)
+        elif self.read_page().kind == PAGE_BUFF:  # 认不出字: 确实还在增幅回路页才点位置(编队页那儿是「前往」)
+            tabbed = buff_tab(self.next_frame()) is not None
+            self.click_relative(*(BUFF_TABBED_CONFIRM_POINT if tabbed else BUFF_CONFIRM_POINT), after_sleep=1.2)
+
     def to_normal_buffs(self):
-        """增幅回路页停在「特殊回路」(算力支援, 要另搭三个五星的全部疲劳, 不自动选)就切回「通常回路」。"""
+        """增幅回路页停在「特殊回路」(算力支援, 见 use_aid)就切回「通常回路」。"""
         if buff_tab(self.next_frame()) == BUFF_TAB_SPECIAL:
             self.click_relative(*BUFF_NORMAL_TAB_POINT, after_sleep=0.8)
+
+    # ---------------- 算力支援(特殊回路): 献祭三个限定五星 ----------------
+
+    def take_aid_plan(self):
+        """这次要献祭谁, 真打奇点扩张才用。全自动分析: 开打前弹窗里定的名单(gui/MatrixAidDialog 放在 aid_plan), 拿一次就
+        清掉; 按配队表: 配队表上选了的那几队的(table_aids)。"""
+        plan, self.aid_plan = self.aid_plan, ()
+        usable = self.sub == MATRIX_SINGULARITY and not self.config.get(self.CONFIG_REHEARSAL)
+        if self.auto or not usable:
+            self.table_aids = {}
+        groups = aid_groups(plan) if self.auto else [self.table_aids[number] for number in sorted(self.table_aids)]
+        self.aid_groups = [tuple(group) for group in groups] if usable else []
+        if self.aid_groups:
+            self.log_info('算力支援: 这几个人留着献祭, 不上场: ' + '; '.join(self.aid_names(group)
+                                                                 for group in self.aid_groups))
+
+    @staticmethod
+    def aid_names(group):
+        return '、'.join(member_zh(name) for name in group)
+
+    def drop_aid(self, reason, groups=None):
+        """不献祭了(groups 不给 = 剩下的全部): 留着的人放回去照常上场。"""
+        for group in list(self.aid_groups if groups is None else groups):
+            self.aid_groups.remove(group)
+            self.log_info(f'算力支援不用了({reason}), {self.aid_names(group)} 照常上场')
+
+    def settle_table_aids(self, number, index):
+        """按配队表: 打过的、这次打不到的队选的算力支援, 不用再留着人了。number = 现在第几队, index = 这次第几队。"""
+        remaining = self.remaining_teams(index)
+        for wanted in sorted(self.table_aids):
+            passed = wanted < number
+            if passed or (remaining is not None and wanted >= number + remaining):
+                group = self.table_aids.pop(wanted)
+                if group in self.aid_groups:
+                    self.drop_aid(f'第 {wanted} 队' + ('已经打过了' if passed else '这次打不到'), [group])
+
+    def with_table_aid(self, job):
+        """按配队表: 这队在配队表上选了算力支援就带上献祭的那组人(后面的队提前上了也带着); 这一队选了、可是那队上不了,
+        换了别的队就不用了。"""
+        own = self.table_aids.get(job.number)
+        if own in self.aid_groups and not job.manual:
+            self.drop_aid(f'配队表上的第 {job.number} 队上不了', [own])
+        for number, group in self.table_aids.items():
+            here = job.manual and number == job.number  # 手选的队是 pools 里的那份, 提前上的是 table 里的那份
+            if group in self.aid_groups and (here or self.table.get(number) is job.candidate):
+                return replace(job, aid=True, aid_group=group)
+        return job
+
+    def free_held_aid(self):
+        """读角色列表之前: 方块里还装着算力支援(选了没打就停了, 或者玩家自己选的)就先换成一张普通的卡。没开打就没扣次数和疲劳,
+        但那三个人在列表里灰着上不了场(12-30 实机), 不放出来会当成疲劳用光。这队带什么后面照常选。"""
+        if not aid_in_slot(self.next_frame()) or not self.open_buffs():
+            return
+        self.to_normal_buffs()
+        for position, x in enumerate(BUFF_CARD_XS, start=1):
+            self.click_relative(x, BUFF_CARD_Y, after_sleep=0.8)
+            if buff_pending(self.next_frame()) == position:
+                self.confirm_buff()
+                self.log_info('这个位置留着没打的算力支援, 先换成普通的增幅, 把那三个人放出来')
+                break
+        if self.wait_page(lambda page: page.kind == PAGE_TEAM, time_out=4) is None:
+            self.send_key('esc', after_sleep=1.2)
+
+    def check_aid(self):
+        """读完角色列表: 疲劳不满的人献祭不了, 有他的那组不用了(不换别人)。没读出来的人点选前再读一次(aid_not_full)。"""
+        boosts = self.season.boosts if self.season is not None else None
+        for group in list(self.aid_groups):
+            spent = [name for name in group if fatigue_spent(name, self.fatigue, boosts)]
+            if spent:
+                self.drop_aid(f'{self.aid_names(spent)}疲劳不满', [group])
+
+    def aid_not_full(self, name, card, frame):
+        """献祭的人疲劳必须是满的(用户 12-30 定的: 两点疲劳的奶位用掉一点也不行), 点选前照列表上他那张卡当场再读一次。
+        满的返回 ''; 没满、说不准满没满返回原因。"""
+        boosts = (self.season.boosts if self.season is not None else None) or {}
+        value = self.read_fatigue(frame, card, self.width / REF_WIDTH)
+        if value is None:
+            value = self.fatigue.get(name)
+        if value is None:
+            return f'{member_zh(name)}的疲劳没读出来, 不确定满没满'
+        if value < full_fatigue(name, boosts):
+            return f'{member_zh(name)}疲劳不满({value}/{full_fatigue(name, boosts)})'
+        if name not in boosts and card_boosted(frame, card.card_left, card.card_top):  # 强化可能多给疲劳
+            return f'{member_zh(name)}的共鸣者强化没读到, 不确定疲劳满没满'
+        return ''
+
+    def use_aid(self, group=()):
+        """在增幅回路页: 切到特殊回路, 选留着的那组人(group 没给就是下一组), 核对过再点「确认」。返回 (True, '') 用上了、已经回编队页;
+        (False, 原因) 没用成, 还在增幅回路页, 这组人放回去照常上场; (None, 原因) 不知道成没成, 停下让人看。"""
+        group = group or self.aid_groups[0]
+        self.list_layout, self.list_span = AID_LIST, AID_SCROLLBAR_SPAN
+        try:
+            reason = self.fill_aid(group)
+        finally:
+            self.list_layout, self.list_span = TOWER_LIST, SCROLLBAR_SPAN
+        if reason:
+            self.capture('aid_failed')
+            if self.read_page().kind == PAGE_LIST:
+                self.close_list(PAGE_BUFF)
+            self.drop_aid(reason, [group])
+            if self.read_page().kind != PAGE_BUFF:
+                return None, f'算力支援没用成({reason}), 退不回增幅回路页'
+            return False, reason
+        self.capture('aid_ready')
+        buttons = self.ocr(*AID_CONFIRM_BOX, match=CONFIRM_TEXT, name='matrix_aid_confirm')
+        if buttons:
+            self.click_box(buttons[0], after_sleep=1.5)
+        else:
+            self.click_relative(*AID_CONFIRM_POINT, after_sleep=1.5)
+        self.aid_groups.remove(group)  # 点了确认就当献祭了: 他们不再留着, 也不再上场
+        for name in group:
+            self.fatigue[name] = 0
+        page = self.wait_page(lambda page: page.kind in (PAGE_TEAM, PAGE_DIALOG), time_out=6)
+        if page is not None and page.kind == PAGE_DIALOG:  # 会不会弹确认框没见过: 弹了就确认(写着重置、清空的取消)
+            self.capture('aid_dialog')
+            page = self.wait_page(lambda page: page.kind == PAGE_TEAM, time_out=6) if self.handle_dialog(True) else None
+        if page is None:
+            self.capture('aid_unknown')
+            return None, '算力支援点了确认没回到编队页, 不知道成没成'
+        if not aid_in_slot(self.next_frame()):
+            self.capture('aid_unknown')
+            return None, '算力支援点了确认, 编队页上的增幅不是它'
+        self.log_info(f'算力支援用上了: 献祭 {self.aid_names(group)}')
+        return True, ''
+
+    def fill_aid(self, group):
+        """特殊回路页选上 group 这三个人(没点「确认」, 还没献祭)。成了返回 '', 不成返回原因。"""
+        if buff_tab(self.next_frame()) is None:
+            return '这期没有特殊回路'
+        self.click_relative(*BUFF_SPECIAL_TAB_POINT, after_sleep=0.8)
+        frame = self.next_frame()
+        if buff_tab(frame) != BUFF_TAB_SPECIAL:
+            return '切不到特殊回路'
+        left = AID_LEFT_TEXT.search(_join(self.ocr(*self.ref_box(AID_LEFT_REF), frame=frame,
+                                                   frame_processor=fatigue_ocr_image, name='matrix_aid_left')))
+        if left is not None and int(left[1]) <= 0:
+            return '次数用完了'
+        names = self.heads.all_names()
+        filled = sum(1 for member in read_team_circles(frame, names, self.heads, AID_CIRCLES) if member is not None)
+        self.click_ref(*AID_CIRCLES[0], after_sleep=1.2)
+        if self.wait_page(lambda page: page.kind == PAGE_LIST, time_out=5) is None:
+            return '打不开选人的列表'
+        if filled and not self.clear_selection(filled):  # 上次选了没确认的
+            return '拿不掉原来选的人'
+        for name in group:
+            hit, frame = self.find_card_scrolling(name, names)
+            if hit is None and self.probe_for(name, names):  # 新皮肤: 点出来是他, 卡面也记下了, 再找一次好读疲劳
+                hit, frame = self.find_card_scrolling(name, names)
+            if hit is None:
+                return f'列表里没找到{member_zh(name)}'
+            if hit.insufficient:
+                return f'{member_zh(name)}疲劳用光了'
+            reason = self.aid_not_full(name, hit, frame)
+            if reason:
+                return reason
+            if not hit.selected:
+                self.click(hit.x, hit.y, after_sleep=0.8)
+                after, _frame = self.find_card_scrolling(name, names)
+                if after is None or not after.selected:
+                    return f'{member_zh(name)}选不上'
+        if not self.confirm_list(PAGE_BUFF):
+            return '选完人没回到特殊回路'
+        frame = self.next_frame()
+        shown = read_team_circles(frame, names, self.heads, AID_CIRCLES)
+        known = [name for name in shown if name != UNKNOWN_MEMBER]
+        # 献祭了退不回来: 三个圆圈都要有人, 认得出的都得是这组的(列表里已经认过一遍, 认不出的圆圈放过)
+        if len(shown) != AID_MEMBERS or None in shown or len(set(known)) != len(known) or not set(known) <= set(group):
+            return '圆圈里是 ' + ' / '.join('空' if name is None else '?' if name == UNKNOWN_MEMBER else member_zh(name)
+                                         for name in shown)
+        if not buff_confirm_enabled(frame, AID_CONFIRM_REF):
+            return '「确认」点不了'
+        return ''
+
+    def keep_aid(self):
+        """重打用了算力支援的那个位置: 方块里还是它才打, 不点开(改带普通的就白献祭了)。"""
+        if not aid_in_slot(self.next_frame()):
+            return False, '算力支援没留在这个位置上'
+        self.buff_title = AID_TITLE
+        self.log_info('这个位置带着算力支援, 照用')
+        return True, ''
 
     def equipped_buff(self):
         """增幅回路页哪张卡右上角有「已选择」(这队已经装上的): 1~4; 都没有 None。"""
@@ -1597,12 +1870,13 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
 
     def fight_once(self, job):
         """从点了前往开始: 等进场 → 走到开战标记, 等 PRE_FIGHT_WAIT 秒再按 F(没有标记、计时已经在走就直接打) → 打 →
-        等结算页。打的时候有人倒了(12-15 用户要的): 场内 esc 菜单点「重新挑战」直接重开, 一队最多重开 RESTART_LIMIT 次,
-        重开满了再倒人就打完这一局; 菜单里没有「重新挑战」也打完这一局; 发现时已经打完了(出结算)不重开。
+        等结算页。打的时候有人倒了(12-15 用户要的): 场内 esc 菜单点「重新挑战」直接重开, 一队最多重开 RESTART_LIMIT 次
+        (凑分的队 FILL_RESTART_LIMIT 次), 重开满了再倒人就打完这一局; 菜单里没有「重新挑战」也打完这一局; 发现时已经打完了(出结算)不重开。
         返回 MatrixResult 或没打成的原因。"""
         self.result_skipped = None
         self.restarts = 0
         self.restart_off = False
+        self.restart_cap = FILL_RESTART_LIMIT if job.entry.kind in FILL_KINDS else RESTART_LIMIT
         arena = self.wait_arena()
         while True:
             failed = self.start_round(job, arena)
@@ -1913,10 +2187,11 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         return bool(self.died) and not self.restart_off and self.restarts < self.restart_limit()
 
     def restart_limit(self):
-        """这一局有人倒了最多重开几次: RESTART_LIMIT; 椰果轴凹分的那几局按凹的次数还剩几次(局里重开一次也算凹了一次),
+        """这一局有人倒了最多重开几次: restart_cap(凑分的队少重开); 椰果轴凹分的那几局按凹的次数还剩几次(局里重开一次也算凹了一次),
         用完了就打完这一局, 接着换轮椅轴保底。"""
         budget = getattr(self, 'coco_restarts', None)
-        return RESTART_LIMIT if budget is None else max(0, min(RESTART_LIMIT, budget))
+        cap = getattr(self, 'restart_cap', RESTART_LIMIT)
+        return cap if budget is None else max(0, min(cap, budget))
 
     def restart_fight(self, job):
         """场内 esc 出菜单点「重新挑战」, 弹确认框就确认(写着会清掉别的队记录的取消), 回到进场那一步(之后 wait_arena)。
@@ -1939,7 +2214,9 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         if not button:
             self.capture('unknown_pause_menu')
             return False
-        if self.on_result_page():  # 按 esc 时正好打完了: 这是结算页左下的「重新挑战」(重打这一队), 不点
+        # 按 esc 时正好打完了: 这是结算页左下的「重新挑战」(重打这一队), 不点。先看按钮在哪: 结算页刚出来时分数还没显示,
+        # 光看读不读得出分会漏(12-30 实机点了它, 干等进场、整个任务停了)
+        if (button[0].y + button[0].height / 2) / self.height >= RESULT_BUTTON_TOP or self.on_result_page():
             self.log_info('已经出结算页了, 不重开')
             return False
         self.capture(f'{job.number}_pause_menu')
@@ -1987,15 +2264,27 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
 
     def click_next_team(self):
         """结算页右下「下一队伍」→ 下一队的编队页。"""
-        buttons = self.wait_ocr(*RESULT_BUTTON_BOX, match=NEXT_TEXT, time_out=5, name='matrix_next')
-        if not buttons:
-            return False
-        self.click_box(buttons[0], after_sleep=2)
-        page = self.wait_page(lambda item: item.kind in (PAGE_TEAM, PAGE_DIALOG), time_out=10)
+        page = self.press_next_team((PAGE_TEAM, PAGE_DIALOG), after_sleep=2)
         if page is not None and page.kind == PAGE_DIALOG:
             self.handle_dialog(confirm=True)
             page = self.wait_page(lambda item: item.kind == PAGE_TEAM, time_out=8)
         return page is not None and page.kind == PAGE_TEAM
+
+    def press_next_team(self, kinds, after_sleep):
+        """点结算页的「下一队伍」, 等换到 kinds 里的一页; 没换页、按钮还在就是游戏没收到那一下, 再点(12-30 实机: 只点一次
+        没点上, 当成打满了停掉)。每次都重新认到按钮才点: 编队页同一个位置是「前往」。返回换到的页; 没有按钮、没换成 None。"""
+        for number in range(1, NEXT_TRIES + 1):
+            buttons = self.wait_ocr(*RESULT_BUTTON_BOX, match=NEXT_TEXT, time_out=5, name='matrix_next')
+            if not buttons:  # 第一次就没有: 打满了; 点过以后没有了: 正在换页, 再等等
+                return self.wait_page(lambda item: item.kind in kinds, time_out=10) if number > 1 else None
+            if number > 1:
+                self.log_info(f'「下一队伍」没点上, 再点一次(第 {number} 次)')
+            self.click_box(buttons[0], after_sleep=after_sleep)
+            page = self.wait_page(lambda item: item.kind in kinds, time_out=5)
+            if page is not None:
+                return page
+        self.log_info(f'「下一队伍」点了 {NEXT_TRIES} 次都没换页')
+        return None
 
     def leave_result(self):
         """停下时离开结算页: 点「下一队伍」停在下一队的编队页, 下次从这接着打; 没有下一队伍才点「返回」。
@@ -2020,23 +2309,40 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         """「成绩确认 是否覆盖奇点扩张队伍N的记录」框在就点取消(不知道是哪次重打的时候)。返回有没有这个框。"""
         return self.answer_overwrite(lambda info: False)[0]
 
+    def read_overwrite(self):
+        """覆盖框上的字; 没有这个框 None。"""
+        texts = self.ocr(*OVERWRITE_BOX, name='matrix_overwrite') or []
+        return texts if any(OVERWRITE_RE.search(item.name) for item in texts) else None
+
     def answer_overwrite(self, decide):
         """覆盖框在就读两边的队伍积分(matrix_run.parse_overwrite), decide(读到的) 为真点确认(留新记录), 不然点取消;
-        两样都进下一队的编队页。返回 (有没有这个框, 点了确认没有, 读到的 Overwrite)。"""
-        texts = self.ocr(*OVERWRITE_BOX, name='matrix_overwrite') or []
-        if not any(OVERWRITE_RE.search(item.name) for item in texts):
+        两样都进下一队的编队页。点完框还在就是游戏没收到, 再点同一个, 一共 BACK_TRIES 次。
+        返回 (有没有这个框, 点了确认没有, 读到的 Overwrite); 点了几次框都没关, 第二个是 None(哪边都还没定)。"""
+        texts = self.read_overwrite()
+        if texts is None:
             return False, False, None
         info = parse_overwrite(texts)
         keep = bool(decide(info))
         shown = '' if info.delta is None else f'({info.delta:+d})'
         self.log_info(f'成绩确认: 原记录 {info.old}, 新记录 {info.new}{shown} → '
                       + ('确认, 留新的' if keep else '取消, 留原来的'))
-        button = next((item for item in texts if (CONFIRM_TEXT if keep else CANCEL_TEXT).match(item.name)), None)
-        if button is not None:
-            self.click_box(button, after_sleep=2)
-        else:
-            self.click_relative(*(OVERWRITE_CONFIRM_POINT if keep else OVERWRITE_CANCEL_POINT), after_sleep=2)
-        return True, keep, info
+        name, match, point = (('确认', CONFIRM_TEXT, OVERWRITE_CONFIRM_POINT) if keep
+                              else ('取消', CANCEL_TEXT, OVERWRITE_CANCEL_POINT))
+        for number in range(1, BACK_TRIES + 1):
+            if number > 1:
+                self.log_info(f'成绩确认框的「{name}」没点上, 再点一次(第 {number} 次)')
+            button = next((item for item in texts if match.match(item.name)), None)
+            if button is not None:
+                self.click_box(button, after_sleep=2)
+            else:
+                self.click_relative(*point, after_sleep=2)
+            self.wait_page(lambda page: page.kind not in (PAGE_OVERWRITE, PAGE_UNKNOWN), time_out=BACK_WAIT)
+            texts = self.read_overwrite()
+            if texts is None:
+                return True, keep, info
+        self.capture('overwrite_failed')
+        self.log_info(f'成绩确认框的「{name}」点了 {BACK_TRIES} 次都没反应')
+        return True, None, info
 
     def leave_after_failure(self):
         """没打成: 还在场内就 esc 菜单里退出, 在结算页就点返回, 覆盖框点取消(留原记录)。"""
@@ -2114,19 +2420,26 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
     def expected_points(self, job, start, card=None):
         """出分模型估这队从 start 开打能得多少分(带 card 这张增幅回路; 没给按 job.card, 再没有按这队最好的那张);
         没有模型(没读到这期的怪、进度)返回 None。"""
+        return self.points_range(job, start, card)[0]
+
+    def points_range(self, job, start, card=None):
+        """-> (expected_points 估的分, 这队自己打得最差的两成在这里是多少分 matrix_model.low_points); 不知道的 None。"""
         if self.store is None or self.season is None or start is None:
-            return None
+            return None, None
         entry = job.entry
         members = tuple(job.order)
         try:
             profile = self.store.profile(members, self.roster, entry.rover_form, entry.play_modes, entry.kind,
                                          tuple(self.templates_for(members)), None, self.season.boosts,
-                                         self.season.card_list(), card or job.card or None, code=self.code_of(entry))
-            return simulate_fight(profile.strength, profile, start, self.season,
-                                  resist=bool(self.config.get(self.CONFIG_RESIST, True))).points
+                                         self.season.card_list(), card or job.card or None, code=self.code_of(entry),
+                                         season=self.season.key)
+            resist = bool(self.config.get(self.CONFIG_RESIST, True))
+            low = low_points(profile, start, self.season, resist, self.roster)
+            profile = raise_to_floor(profile, start, self.season, resist, self.roster)
+            return simulate_fight(profile.strength, profile, start, self.season, resist=resist).points, low
         except Exception as e:  # noqa: BLE001 估不了就当没有估分
             logger.warning(f'matrix model: expect {members} failed: {e}')
-            return None
+            return None, None
 
     def improve_slot(self, job, result, index=1):
         """刚打完一队、还在结算页: 打差了(比估分少得多, 或有人倒了)就在这个位置重打, 同一队打两次还不行换一队
@@ -2139,14 +2452,12 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
             return True
         slot = SlotRun(job, result, start, self.season.full_points(start.round), self.slot_info, self.total_before,
                        len(self.results) - 1, index)
-        slot.add(job, Attempt(frozenset(job.order), float(result.team_score),
-                              self.expected_points(job, start, self.buff_title), bool(self.fallen), self.restarts,
-                              self.buff_title, axis_id(job.entry)))
+        expected, low = self.points_range(job, start, self.buff_title)
+        slot.add(job, Attempt(frozenset(job.order), float(result.team_score), expected, bool(self.fallen), self.restarts,
+                              self.buff_title, axis_id(job.entry), low))
         slot.ranking, slot.card = list(self.card_ranking), self.buff_title
         if job.floor is not None:  # 先用椰果轴凹的: 保底的轴从这开打(带同一张卡)估多少分
-            slot.floor, slot.coco, slot.floor_word = job.floor, True, axis_word(job.floor.entry)
-            slot.floor_expected = self.expected_points(replace(job, candidate=job.floor, floor=None), start,
-                                                       self.buff_title)
+            slot.start_coco(job, self.floor_points(job, start), self.buff_title)
         moved = False  # 离开了第一次的结算页
         try:
             while True:
@@ -2163,16 +2474,23 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
                 if target is None:
                     break
                 self.log_info(self.retry_reason(slot, step, target, expected, gain))
+                swap_coco = False  # 换上来的队也先用椰果轴凹
+                if step == RETRY_SWAP:
+                    target, expected, swap_coco = self.swap_coco(target, expected, slot, extra)
                 if not self.back_to_slot(slot, from_result=not moved):
                     moved = moved or self.read_page().kind != PAGE_RESULT
+                    missed = f'{axis_word(target.entry)}保底' if step == RETRY_FLOOR else '重打'
+                    self.log_info(f'{slot.label}: 没回到这个位置的编队页(原因见上一条), {missed}没打成, '
+                                  f'留 {slot.best_score:.0f} 分')
                     break
                 moved = True
                 prepared = self.setup_retry(target, slot)
                 if prepared is None:
                     break
                 self.retrying = True
-                tries = sum(1 + attempt.restarts for attempt in slot.attempts)
-                self.coco_restarts = self.coco_limit() - tries - 1 if step == RETRY_COCO else None
+                low = self.points_range(prepared, slot.start, self.buff_title)[1]  # 开打前估: 打完这局就进记录了
+                tries = sum(1 + attempt.restarts for attempt in slot.coco_attempts) if step == RETRY_COCO else 0
+                self.coco_restarts = self.coco_limit() - tries - 1 if swap_coco or step == RETRY_COCO else None
                 outcome = self.fight_team(prepared)
                 self.retrying = False
                 if outcome is None:
@@ -2180,10 +2498,13 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
                 self.log_info(f'{slot.label} 第 {len(slot.attempts) + 1} 次 {prepared.team_label}: {outcome.summary()}'
                               + self.fight_notes())
                 slot.add(prepared, Attempt(frozenset(prepared.order), float(outcome.team_score or 0), expected,
-                                           bool(self.fallen), self.restarts, self.buff_title, axis_id(prepared.entry)))
+                                           bool(self.fallen), self.restarts, self.buff_title, axis_id(prepared.entry),
+                                           low))
+                if swap_coco:
+                    slot.start_coco(prepared, self.floor_points(prepared, slot.start), self.buff_title)
                 if self.settle_retry(prepared, outcome, slot) is None:
                     self.capture(f'{slot.number}_no_overwrite')
-                    self.log_info(f'{slot.label}: 没认出覆盖框, 不再重打')
+                    self.log_info(f'{slot.label}: 成绩确认框没认出来或者没点上, 不再重打')
                     break
         finally:
             self.retrying = False
@@ -2196,15 +2517,29 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         self.result_skipped = SKIPPED_NEXT
         return True
 
+    def floor_points(self, job, start):
+        """先用椰果轴凹的队 job: 保底的轴从 start 开打、带刚才那张卡估多少分。"""
+        return self.expected_points(replace(job, candidate=job.floor, floor=None), start, self.buff_title)
+
+    def swap_coco(self, job, expected, slot, extra):
+        """换上来的队有椰果轴也先用它凹(12-30 绯洛穗换上来直接打了轮椅轴, 用户要先凹): 这个位置还留得出一局凹、一局
+        保底才凹, 不然照旧直接打轮椅轴。-> (MatrixJob, 估分, 是不是换成椰果轴了)。"""
+        if extra - (len(slot.attempts) - 1) < 2:
+            return job, expected, False
+        coco = self.coco_job(job, slot.label)
+        if coco is job:
+            return job, expected, False
+        return coco, self.expected_points(coco, slot.start), True
+
     def coco_retry(self, slot, extra):
         """这个位置还在用椰果轴凹(slot.floor 是保底的轮椅轴): 再凹 RETRY_COCO / 换轮椅轴保底 RETRY_FLOOR(规矩见
         matrix_run.coco_step); 凹出来了、打满了不再凹, 返回 None。"""
         if slot.floor is None:
             return None
-        step = coco_step(slot.attempts, slot.floor_expected, self.coco_limit(), extra)
+        step = coco_step(slot.coco_attempts, slot.floor_expected, self.coco_limit(), extra - slot.coco_from)
         if step is None:
             slot.floor = None
-            best = max(attempt.score for attempt in slot.attempts)
+            best = max(attempt.score for attempt in slot.coco_attempts)
             if slot.floor_expected is not None and best >= slot.floor_expected:
                 self.log_info(f'{slot.label}: 椰果轴打出 {best:.0f}, 到了{slot.floor_word}估的 {slot.floor_expected:.0f}, '
                               '凹出来了, 不用保底')
@@ -2222,11 +2557,12 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
 
     def retry_reason(self, slot, step, target, expected, gain=None):
         if step == RETRY_FLOOR:
-            scores = '、'.join(f'{attempt.score:.0f}' for attempt in slot.attempts)
-            restarts = sum(attempt.restarts for attempt in slot.attempts)
+            attempts = slot.coco_attempts
+            scores = '、'.join(f'{attempt.score:.0f}' for attempt in attempts)
+            restarts = sum(attempt.restarts for attempt in attempts)
             if restarts:
                 scores += f'; 局里重开 {restarts} 次'
-            return (f'{slot.label}: 椰果轴凹了 {len(slot.attempts) + restarts} 次({scores}), 没到{slot.floor_word}估的 '
+            return (f'{slot.label}: 椰果轴凹了 {len(attempts) + restarts} 次({scores}), 没到{slot.floor_word}估的 '
                     f'{_points(slot.floor_expected)} → 换{axis_word(target.entry)}打一次保底')
         if step == RETRY_LUCK:
             return (f'{slot.label}: {target.team_label} 打得不差(记录 {slot.best_score:.0f}), '
@@ -2237,6 +2573,8 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
             said += f', 估 {last.expected:.0f}'
         if last.fallen:
             said += ', 有人倒了'
+        elif last.low is not None and step in (RETRY_SAME, RETRY_SWAP):
+            said += f', 平时最差两成也有 {last.low:.0f}'
         if step == RETRY_SAME:
             return said + ' → 打差了, 同一队重打'
         if step == RETRY_COCO:
@@ -2294,6 +2632,9 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         这个位置现在记录那队的疲劳先退回来算)。-> (MatrixJob, 估分); 挑不出、估的分比已有的高不了多少 (None, None)。"""
         if step == RETRY_SAME:
             job, expected = slot.jobs[-1], slot.attempts[-1].expected
+        elif slot.attempts[-1].card == AID_TITLE:
+            self.log_info(f'{slot.label}: 这个位置用了算力支援, 不换队, 不再打')
+            return None, None
         else:
             view = dict(self.fatigue)
             refund(view, slot.best_job.order)
@@ -2324,16 +2665,17 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
 
     def back_to_slot(self, slot, from_result):
         """回这个位置(最后打的那队)的编队页: 第一次打完还在结算页就点「返回」; 不然从下一队的编队页回主页点
-        「重新挑战」。核对队号和「当前队伍得分」(打过的位置不是 0)。"""
+        「重新挑战」。核对队号和「当前队伍得分」(打过的位置不是 0)。回不去返回 False, 卡在哪一步写进日志。"""
         if from_result:
-            if self.read_page().kind != PAGE_RESULT:
-                return False
-            buttons = self.ocr(*RESULT_BUTTON_BOX, match=RESULT_RETURN_TEXT, name='matrix_return')
-            if buttons:
-                self.click_box(buttons[0], after_sleep=2)
-            else:
-                self.click_relative(*RESULT_RETURN_POINT, after_sleep=2)
-            if self.wait_page(lambda page: page.kind == PAGE_TEAM, time_out=8) is None:
+            def result_return():
+                if self.read_page().kind != PAGE_RESULT:
+                    return None
+                buttons = self.ocr(*RESULT_BUTTON_BOX, match=RESULT_RETURN_TEXT, name='matrix_return')
+                if buttons:
+                    return lambda: self.click_box(buttons[0], after_sleep=2)
+                return lambda: self.click_relative(*RESULT_RETURN_POINT, after_sleep=2)
+
+            if self.press_until(slot, '结算页的「返回」', result_return, lambda: self.came_to(PAGE_TEAM)) is None:
                 return False
         elif not self.rechallenge(slot):
             return False
@@ -2351,36 +2693,78 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
             logger.warning(f'matrix retry: record shows {current}, tracked {slot.best_score:.0f}')
         return True
 
+    def came_to(self, kind):
+        """等换到 kind 这一页; 没换过去 None。"""
+        return self.wait_page(lambda page: page.kind == kind, time_out=BACK_WAIT)
+
+    def press_until(self, slot, name, find, done, missing=''):
+        """回打过的位置路上的一步。find() 看要点的 name 还在不在: 在就返回点它的函数, 不在(正在换页)返回 None, 这回只等;
+        done() 等点出来的结果。没等到、要点的还在, 就是游戏没收到那一下, 再点, 一共 BACK_TRIES 回(12-30 实机: 点叉那一刻
+        别的窗口闪到最前面, 只点一次就放弃, 绯洛穗的轮椅轴保底没打, 日志也没写)。
+        missing: 给了就是非点到不可, 没点过不看 done; 一直没认出要点的, 日志里照它写。
+        返回 done() 等到的; 一直没等到 None, 卡在哪一步写进日志。"""
+        clicks = 0
+        for _ in range(BACK_TRIES):
+            click = find()
+            if click is not None:
+                clicks += 1
+                if clicks > 1:
+                    self.log_info(f'{slot.label}: {name}没点上, 再点一次(第 {clicks} 次)')
+                click()
+            elif missing:
+                self.sleep(1)
+                continue
+            got = done()
+            if got:
+                return got
+        self.capture(f'{slot.number}_back_failed')
+        why = f'{name}点了 {clicks} 次都没反应' if clicks else missing or f'没找到{name}'
+        self.log_info(f'{slot.label}: 回不到这个位置, {why}')
+        return None
+
     def rechallenge(self, slot):
         """从下一队的编队页回主页, 选中最后打的那队(第 slot.number 队, 它下面没有打过的队), 点「重新挑战」,
-        提示框写着「重新挑战并保存…」(保存 = 覆盖框点确认才清记录)就确认, 进这个位置的编队页。"""
-        if self.read_page().kind == PAGE_TEAM:
-            self.click_ref(*CLOSE_REF, after_sleep=2)
-        if self.wait_page(lambda page: page.kind == PAGE_MAIN, time_out=8) is None:
-            return False
-        row = find_team_row(self.ocr(*MAIN_LIST_BOX, name='matrix_main_list') or [], slot.number,
-                            getattr(slot, 'best_score', None))
-        if row is None:
-            self.capture(f'{slot.number}_no_row')
-            self.log_info(f'{slot.label}: 主页列表里没认出这一行(或者它下面还有打过的队), 不重打')
-            return False
-        self.click_relative(MAIN_ROW_CLICK_X, (row.y + row.height / 2) / self.height, after_sleep=1.2)
-        button = self.wait_ocr(*MAIN_BUTTON_BOX, match=RECHALLENGE_TEXT, time_out=4, name='matrix_rechallenge')
-        if not button:
-            return False
-        self.click_box(button[0], after_sleep=1.5)
-        if not self.wait_ocr(*DIALOG_BOX, match=RECHALLENGE_RE, time_out=4, name='matrix_rechallenge_prompt'):
-            if self.read_page().kind == PAGE_DIALOG:
+        提示框写着「重新挑战并保存…」(保存 = 覆盖框点确认才清记录)就确认, 进这个位置的编队页。每一步都看着页面点, 没点上再点。"""
+        def close():
+            if self.read_page().kind != PAGE_TEAM:
+                return None
+            return lambda: self.click_ref(*CLOSE_REF, after_sleep=2)
+
+        def pick_row():
+            row = find_team_row(self.ocr(*MAIN_LIST_BOX, name='matrix_main_list') or [], slot.number,
+                                getattr(slot, 'best_score', None))
+            if row is None:
+                return None
+            return lambda: self.click_relative(MAIN_ROW_CLICK_X, (row.y + row.height / 2) / self.height, after_sleep=1.2)
+
+        def rechallenge_button():
+            if self.read_page().kind == PAGE_DIALOG:  # 弹的不是「重新挑战并保存…」: 取消(框里写的什么 handle_dialog 会记)
                 self.handle_dialog(confirm=False)
+                return None
+            buttons = self.ocr(*MAIN_BUTTON_BOX, match=RECHALLENGE_TEXT, name='matrix_rechallenge')
+            return (lambda: self.click_box(buttons[0], after_sleep=1.5)) if buttons else None
+
+        def confirm():
+            texts = self.ocr(*DIALOG_BOX, name='matrix_dialog') or []
+            if not any(RECHALLENGE_RE.search(item.name) for item in texts):
+                return None
+            button = next((item for item in texts if CONFIRM_TEXT.match(item.name)), None)
+            if button is not None:
+                return lambda: self.click_box(button, after_sleep=2)
+            return lambda: self.click_relative(*RECHALLENGE_CONFIRM_POINT, after_sleep=2)
+
+        if self.press_until(slot, '编队页右上角的叉', close, lambda: self.came_to(PAGE_MAIN)) is None:
             return False
-        texts = self.ocr(*DIALOG_BOX, name='matrix_dialog') or []
-        confirm = next((item for item in texts if CONFIRM_TEXT.match(item.name)), None)
+        # 没点到这一行就不往下走: 主页右下就算有「重新挑战」, 也是选着的别的队的
+        if self.press_until(slot, '主页列表里这一行', pick_row, lambda: self.wait_ocr(
+                *MAIN_BUTTON_BOX, match=RECHALLENGE_TEXT, time_out=4, name='matrix_rechallenge'),
+                missing='主页列表里没认出这一行(或者它下面还有打过的队)') is None:
+            return False
+        if self.press_until(slot, '主页的「重新挑战」', rechallenge_button, lambda: self.wait_ocr(
+                *DIALOG_BOX, match=RECHALLENGE_RE, time_out=4, name='matrix_rechallenge_prompt')) is None:
+            return False
         self.log_info(f'{slot.label}: 主页点「重新挑战」(要在覆盖框点确认才换记录, 它后面没有记录)')
-        if confirm is not None:
-            self.click_box(confirm, after_sleep=2)
-        else:
-            self.click_relative(*RECHALLENGE_CONFIRM_POINT, after_sleep=2)
-        return self.wait_page(lambda page: page.kind == PAGE_TEAM, time_out=10) is not None
+        return self.press_until(slot, '重新挑战提示框的「确认」', confirm, lambda: self.came_to(PAGE_TEAM)) is not None
 
     def setup_retry(self, job, slot):
         """在这个位置的编队页上编 job 这队(圆圈已经是这队就不动)、切模态、选增幅。返回 job; 编不上 None(已记日志)。"""
@@ -2413,15 +2797,21 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         return job
 
     def settle_retry(self, job, result, slot):
-        """重打完: 点「下一队伍」弹覆盖框, 新的分高点确认(留新的)、不然取消, 都进下一队的编队页; 记学习、改疲劳。
-        返回 True(留了新的) / False(留原来的); 没认出覆盖框 None。"""
+        """重打完: 点「下一队伍」弹覆盖框, 留分高的(settle_overwrite)。
+        返回 True(留了新的) / False(留原来的); 没认出覆盖框、点了没反应 None(离开这个位置时再定, 见 leave_slot)。"""
+        slot.unsettled = job, result
         if self.result_skipped != SKIPPED_POPUP:
-            buttons = self.wait_ocr(*RESULT_BUTTON_BOX, match=NEXT_TEXT, time_out=5, name='matrix_next')
-            if not buttons:
+            if self.press_next_team((PAGE_OVERWRITE,), after_sleep=1.5) is None:
                 return None
-            self.click_box(buttons[0], after_sleep=1.5)
-            if self.wait_page(lambda page: page.kind == PAGE_OVERWRITE, time_out=10) is None:
-                return None
+        return self.settle_overwrite(slot)
+
+    def settle_overwrite(self, slot):
+        """覆盖框: 刚重打完的那次(slot.unsettled)分高点确认(留新的)、不然取消, 都进下一队的编队页; 框关了才记学习、改疲劳。
+        没有等着定的那次就取消。返回同 settle_retry。"""
+        if slot.unsettled is None:
+            self.cancel_overwrite()
+            return None
+        job, result = slot.unsettled
         best, new = slot.best_score, result.team_score
 
         def decide(info):
@@ -2436,8 +2826,9 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
             return better
 
         shown, keep, info = self.answer_overwrite(decide)
-        if not shown:
+        if not shown or keep is None:
             return None
+        slot.unsettled = None
         if result.team_score is None and info.new is not None:  # 结算页没读到这局的分: 用覆盖框里新记录的
             result = replace(result, team_score=info.new)
             slot.attempts[-1] = replace(slot.attempts[-1], score=float(info.new))
@@ -2472,12 +2863,11 @@ class MatrixTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         """重打完(或半路不打了): 走到下一队(没打过的)的编队页。走不到返回 False。"""
         for _ in range(5):
             page = self.read_page()
-            if page.kind == PAGE_OVERWRITE:
-                self.cancel_overwrite()
+            if page.kind == PAGE_RESULT and self.click_next_team():
                 continue
-            if page.kind == PAGE_RESULT:
-                if not self.click_next_team():
-                    self.cancel_overwrite()
+            if page.kind in (PAGE_RESULT, PAGE_OVERWRITE):
+                if self.settle_overwrite(slot):  # 前面没点上的那次分高: 留它, 结果表那行跟着换
+                    self.note_slot(slot)
                 continue
             if page.kind == PAGE_TEAM:
                 info = self.read_team_info()

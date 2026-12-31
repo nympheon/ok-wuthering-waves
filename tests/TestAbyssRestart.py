@@ -254,7 +254,8 @@ class TestAbyssRestart(unittest.TestCase):
     def test_switch_still_times_out_when_party_hud_never_returns(self):
         task, current, target = self.switch_task()
         task.in_team = Mock(return_value=(False, -1, 0))
-        with patch('src.task.BaseCombatTask.time', SimpleNamespace(time=Mock(side_effect=[100, 106]))):
+        # Start, HUD check and first keypress each read the clock.
+        with patch('src.task.BaseCombatTask.time', SimpleNamespace(time=Mock(side_effect=[100, 106, 106]))):
             with self.assertRaisesRegex(RuntimeError, 'switch timed out'):
                 task.switch_next_char(current, free_intro=True)
         current.switch_out.assert_not_called()

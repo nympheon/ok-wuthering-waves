@@ -180,6 +180,7 @@ class RoverElectricTest(unittest.TestCase):
 
     def test_dim_opening_r_uses_real_helper_retry_instead_of_skipping(self):
         rover, clock = self.make_rover(), _Clock()
+        rover.task.log_state.return_value = None
         rover.click_liberation = Rover.click_liberation.__get__(rover)
         rover.task.use_liberation = True
         rover.task.in_liberation = False

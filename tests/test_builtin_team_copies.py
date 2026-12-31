@@ -172,11 +172,26 @@ class StaleCopyTest(TempTeamCase):
         self.assertEqual(self.marks(), ['builtin'] * 3)
 
     def test_builtin_mode_variant_folder(self):
-        # 内置模式时收进存档库的那份(TeamVariants.stash_current 整个目录复制), 打本覆盖从它加载也跑现在的内置类
+        # 常规加载仍使用内置代码，只有打本明确选择的快照会读取导入轴。
         variant = Path(self.temp.name) / 'custom_team_variants' / loader.get_team_key(TEAM) / 'stashed'
         shutil.copytree(self.folder, variant)
         for name in TEAM:
             self.assertIs(loader.load_team_char_class(CLASSES[name], TEAM, str(variant)), CLASSES[name])
+
+    def test_endgame_selects_saved_import_without_switching_live_mode(self):
+        from src.coco.endgame import axis_catalog, team_code
+        [axis] = axis_catalog.local_entries()
+        self.assertFalse(axis.is_live)
+        self.assertEqual(team_code.code_status(axis), team_code.CODE_VARIANT)
+        snapshot = team_code.prepare_team_code([axis])[axis.team_key]
+        self.assertEqual(snapshot.tag, team_code.code_tag(axis))
+        self.assertEqual([snapshot.classes[name].MARK for name in TEAM], ['imported'] * 3)
+        self.assertEqual(self.marks(), ['builtin'] * 3)
+        self.assertEqual(loader.get_team_code_mode(TEAM), BUILTIN)
+
+    def test_incomplete_import_never_overrides_the_team(self):
+        (self.folder / ('Lily' + loader.TEAM_IMPORT_SUFFIX)).unlink()
+        self.assertIsNone(loader.saved_axis_sources(TEAM, self.folder))
 
 
 class HandEditedTest(TempTeamCase):
@@ -192,6 +207,12 @@ class HandEditedTest(TempTeamCase):
         self.assertEqual(loader.drifted_team_members(TEAM), ['Lily'])
         self.assertEqual(self.marks(), ['builtin', 'edited', 'builtin'])
         self.assertTrue(loader.team_runs_custom_code(TEAM))
+        from src.coco.endgame import axis_catalog, team_code
+        [axis] = axis_catalog.local_entries()
+        self.assertTrue(axis.is_live)
+        snapshot = team_code.prepare_team_code([axis])[axis.team_key]
+        self.assertEqual(snapshot.classes['Lily'].MARK, 'edited')
+        self.assertIs(snapshot.classes['Hsin'], CLASSES['Hsin'])
 
     def test_switch_all_skips_it(self):
         summary = loader.switch_all_teams_code_mode(IMPORT)

@@ -74,3 +74,10 @@ msgid ""
 "Move past the obstacle toward the objective. Control will resume "
 "automatically."
 msgstr "主線尋路卡住，請手動繞過障礙並靠近目標。脫困後將自動接管。"
+
+#: src/task/DailyTask.py
+msgid "Could not detect Simplified Chinese from the game window title. Check the game language and restart the game. Farming Tacet Suppression instead."
+msgstr "未能從遊戲視窗標題辨識出簡體中文。請確認遊戲語言已設為簡體中文，並重新啟動遊戲。這次改刷無音區。"
+
+msgid "Cultivation Target was not loaded. Farming Tacet Suppression instead."
+msgstr "培養目標任務未載入，這次改刷無音區。"

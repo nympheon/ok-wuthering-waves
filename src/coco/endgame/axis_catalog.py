@@ -24,7 +24,7 @@ from src.char.BaseChar import Elements
 from src.char.CharFactory import char_dict
 from src.char.CustomCharLoader import (
     TEAM_MANIFEST_FILE, get_custom_team_folder, get_custom_team_root, get_team_key, list_custom_teams, normalize_team,
-    local_workshop_id, team_code_sources, team_runs_custom_code,
+    local_workshop_id, saved_axis_sources, team_code_sources, team_runs_custom_code,
 )
 from src.char.WorkshopSource import COCO, WWLIBRARY, workshop_title
 from src.coco.endgame.characters import (
@@ -600,7 +600,8 @@ def local_entries():
         package_id = ''
         if origin == WWLIBRARY:
             try:
-                package_id = local_workshop_id(manifest, team_code_sources(team, folder))
+                sources = team_code_sources(team, folder, as_axis=not location.get('is_live'))
+                package_id = local_workshop_id(manifest, sources)
             except (OSError, ValueError) as error:
                 logger.warning(f'endgame: cannot identify saved version of {team}: {error}')
                 return
@@ -613,12 +614,14 @@ def local_entries():
         live = get_custom_team_folder(team)
         try:
             custom = team_runs_custom_code(team)
+            # 切在内置的: 里面导入的轴照样能挑(打的时候读导入代码), 只是不算生效中
+            listed = custom or saved_axis_sources(team, live) is not None
         except Exception as e:  # noqa: BLE001 读不了就当自定义代码, 交给配队去提示
             logger.warning(f'endgame: compare {team} with built in failed: {e}')
-            custom = True
-        if custom:
+            custom = listed = True
+        if listed:
             manifest = _read_json(live / TEAM_MANIFEST_FILE)
-            add_local(team, live, manifest, is_live=True)
+            add_local(team, live, manifest, is_live=custom)
     for root in _variant_roots():
         try:
             team = normalize_team(root.name.split('__'))

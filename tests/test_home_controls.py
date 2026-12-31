@@ -35,6 +35,7 @@ class HomeControlsTest(unittest.TestCase):
         self.enterContext(patch.object(home.og, 'executor', executor))
         self.enterContext(patch.object(home.og, 'my_app', SimpleNamespace(key_bar=None)))
         self.enterContext(patch.object(home, 'load_settings', return_value={}))
+        self.enterContext(patch('src.coco.gui.MatrixAidDialog.load_settings', return_value={}))
         self.enterContext(patch.object(home, 'load_last_runs', return_value={}))
         self.enterContext(patch.object(home, 'get_ocr_backend_status', return_value={'ready': False}))
         self.tab = home.HomeTab()

@@ -14,6 +14,7 @@ from ok.ui.qt.kit.inputs import ComboBox
 from ok.ui.qt.kit.labels import Label
 from ok.ui.qt.kit.popover import Popover
 from ok.ui.qt.kit.theme import rgba, theme
+from src.coco.gui.TableRowDrag import CARD_GAP, GRIP_WIDTH, paint_card
 from src.coco.gui.compact import FlowLayout
 from src.coco.gui.portraits import HEAD_SIZE, TEAM_HEAD_GAP, dimmed, head_pixmap, team_icon
 from src.coco.endgame.axis_catalog import (
@@ -23,6 +24,7 @@ from src.coco.endgame.characters import ROVER, member_zh, short_names, zh_name
 from src.coco.endgame.planner import NATIVE_PICK, team_value
 from src.coco.endgame.team_code import CODE_LIVE, CODE_VARIANT, code_status, code_status_label
 
+SLOT_COLUMN = 0
 MEMBER_ICON_SIZE = 20
 ISSUE_ICON_SIZE = 16
 CHECK_GAP = 16
@@ -269,13 +271,40 @@ def special_icon(name, ratio=1.0):
 CELL_WIDGET_INSET = 4  # 配队表里下拉离格子左右边
 
 
+CARD_CELL_QSS = '''
+QTableWidget[cards="true"] QComboBox { background: transparent; border-color: transparent; }
+QTableWidget[cards="true"] QComboBox:hover, QTableWidget[cards="true"] QComboBox:on {
+    background: rgba(128, 128, 128, 0.20); }
+'''
+
+
 class CellWidgetDelegate(QStyledItemDelegate):
     """配队表放下拉的格子(setCellWidget): 下拉占满格子宽, 左右各留 CELL_WIDGET_INSET, 列宽按下拉要的宽算。
-    默认的会照表格 item 左右各 12px 的 padding 把下拉挤窄, 按内容定列宽时又不算这 24px, 队名就截掉了。"""
+    默认的会照表格 item 左右各 12px 的 padding 把下拉挤窄, 按内容定列宽时又不算这 24px, 队名就截掉了。
+    drag.cards 时(矩阵)每行先画一张卡片, 能拖的第一格左边让出把手。"""
+
+    drag = None  # TableRowDrag
+
+    def _carded(self):
+        return self.drag is not None and self.drag.cards
+
+    def _gripped(self, index):
+        return self._carded() and index.column() == SLOT_COLUMN and self.drag.rows_for(index.row()) is not None
+
+    def paint(self, painter, option, index):
+        if self._carded():
+            grip = self._gripped(index)
+            paint_card(painter, self.parent(), index.row(), option.rect, index.row() == self.drag.hover, grip)
+            if grip:
+                option = QStyleOptionViewItem(option)
+                option.rect = option.rect.adjusted(GRIP_WIDTH, 0, 0, 0)
+        super().paint(painter, option, index)
 
     def updateEditorGeometry(self, editor, option, index):
         super().updateEditorGeometry(editor, option, index)
         top, height = editor.geometry().top(), editor.geometry().height()
+        if self._carded():
+            top, height = option.rect.top() + CARD_GAP // 2 + 2, option.rect.height() - CARD_GAP - 4
         editor.setGeometry(option.rect.left() + CELL_WIDGET_INSET, top,
                            max(0, option.rect.width() - 2 * CELL_WIDGET_INSET), height)
 
@@ -286,7 +315,17 @@ class CellWidgetDelegate(QStyledItemDelegate):
         if widget is not None:
             widget.ensurePolished()  # 套上页面的样式(字号)再量
             size.setWidth(max(size.width(), widget.sizeHint().width() + 2 * CELL_WIDGET_INSET))
+            if self._carded():
+                size.setHeight(widget.sizeHint().height() + CARD_GAP + 4)
+        if self._gripped(index):
+            size.setWidth(size.width() + GRIP_WIDTH)
         return size
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        if index.column() == SLOT_COLUMN:  # 图标放字后面, 有没有图标的行字都对齐
+            option.decorationPosition = QStyleOptionViewItem.Position.Right
+            option.decorationSize = QSize(ISSUE_ICON_SIZE, ISSUE_ICON_SIZE)
 
 
 class PickDelegate(QStyledItemDelegate):
@@ -795,7 +834,7 @@ class TeamPicker(Popover):
             button.setIconSize(QSize(TEAM_HEAD, TEAM_HEAD))
             button.setText(member_zh(name, form))
             tip = self.unit_tip(unit) if self.unit_tip is not None else member_zh(name, form)
-            button.setToolTip(tip + (f'\n{where}在用' if where else ''))
+            button.setToolTip(tip + (f'\n{where}' if where else ''))
             button.clicked.connect(lambda _checked=False, unit=unit: self.toggle(unit))
             self.heads_layout.addWidget(button)
             self.tiles[unit] = button

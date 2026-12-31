@@ -202,7 +202,7 @@ class EndgameRuns:
         layout.addLayout(limit_row)
         checks = FlowLayout(spacing=CHECK_GAP)
         self.matrix_resist_check = QCheckBox('避开怪抗的属性')
-        self.matrix_resist_check.setToolTip('怪抗某个属性时, 先上主C不是这个属性的队')
+        self.matrix_resist_check.setToolTip('怪抗某个属性时, 先上主C不是这个属性的队。按配队表打奇点扩张时只影响临时补选的队伍')
         self.matrix_resist_check.toggled.connect(
             lambda value: self._set_matrix_option(MatrixTask.CONFIG_RESIST, bool(value)))
         checks.addWidget(self.matrix_resist_check)
@@ -354,7 +354,9 @@ class EndgameRuns:
             else:
                 self._flush_roster_save()
                 self._save_matrix_templates()  # 打了字没按回车也算
-                start_task(task, self)
+                from src.coco.gui.MatrixAidDialog import ask_matrix_aid
+                if ask_matrix_aid(task, self):
+                    start_task(task, self)
         except Exception as e:  # noqa: BLE001 显示给用户
             logger.error(f'自动打本: 自动矩阵按钮出错 {e}')
             show_toast(self.window(), str(e), title='出错了', tone='danger')

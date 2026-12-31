@@ -1,4 +1,4 @@
-"""EchoDesk adaptations for the Qt hooks in ok-script 3.0.37."""
+"""EchoDesk adaptations for the Qt hooks in ok-script 3.0.38."""
 from PySide6.QtWidgets import QApplication
 import shiboken6
 

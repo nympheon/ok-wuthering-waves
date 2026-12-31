@@ -9,6 +9,8 @@
   奇点扩张尽量多出队(用户 12-09 要的): 先在有轴的队、内置标准队里挑不超疲劳、总分最高的几队(auto_teams),
   剩下的人按定位凑(主C+副C+辅助), 一套凑不齐了(多半是辅助不够)三个一队凑数, 勾了的人基本都上
   (实打时按编队页读到的疲劳当场照这样挑, 见 matrix_run)。
+  全自动分析(PlanOptions.keep_ready)先保住现成的队(标准队里有轴的, Candidate.ready): 先比能上几支, 再比分; 轴的类型
+  (轮椅、普通、进阶)不算进去, 不然长露船(普通轴)为了几十分被拆开凑数(用户 12-30: 有现成的队一般比凑的强)。
   奇点扩张挑出来的队按出场顺序排(matrix_order, 用户 12-11 要的): 主C 命座低的先上垫分, 高命座的放后面, 分更高;
   稳态协议强的先上(强队一队就能全通, 不用垫分)。
   两个子模式都能加队、删队(PlanOptions.matrix_teams 定队数, 高链队一队就能打通稳态)。
@@ -142,6 +144,7 @@ WASTES_MAJORITY = 0.5
 PACK_POOL = 60
 PACK_BUDGET = 4000
 COUNT_WEIGHT = 1e6  # 先比能出几队, 再比分(比几十队的总分都大)
+READY_WEIGHT = 1e5  # 全自动分析排奇点扩张: 先比能上几支现成的队(Candidate.ready), 再比分; 比队数轻
 ROLE_ORDER = (CharType.MAIN_DPS, CharType.SUB_DPS, CharType.HEALER)
 # 凑数一轮轮给每队挑一个人: 第一轮先挑主C(没了挑副C, 再没了挑辅助), 第二轮先挑副C, 第三轮先挑辅助
 FILL_ROUNDS = (
@@ -163,6 +166,7 @@ class PlanOptions:
     teams: dict = field(default_factory=dict)  # 用户挑的人 {slot_id(位置): team_value(三个人)}; 轴照 manual 或这队自动用的那份
     matrix_teams: dict = field(default_factory=dict)  # 矩阵每个子模式排几队 {子模式: 队数}; 没有 = 稳态 3 队, 奇点能凑几队凑几队
     matrix_stable: bool = True  # 排不排稳态协议(会复写, 页面上默认不打, 见 settings.OPTIONS_DEFAULT)
+    matrix_aids: dict = field(default_factory=dict)  # 奇点扩张用算力支援的队 {slot_id: 献祭的三个人}; 只算指定了队的位置
     wastes_levels: tuple = WASTES_DEFAULT_LEVELS  # 海墟排哪几层(层号, 无尽湍渊是 WASTES_ENDLESS)
     wastes_tokens: dict = field(default_factory=dict)  # 海墟每格带哪个信物 {slot_id: 全名}; 没有 = 自动挑
     wastes_gold: tuple = ()  # 本期金色信物从左到右 ((游戏里的名字, 说明), …)(打本时读到的 / 内置的); 没有 = 不知道
@@ -173,6 +177,7 @@ class PlanOptions:
     wastes_uses: dict = field(default_factory=dict)  # 这期金色、紫色信物还剩几次 {全名: 次数}(打本时在信物一览读到的); 没读到的按 2 次
     # 全自动分析: 深塔怪的抗性、主C命座、疲劳一起算, 要打的层放在一起排(tower_model); 海墟照同样的规矩挑队(wastes_model)
     tower_auto: bool = False
+    keep_ready: bool = False  # 全自动分析: 奇点扩张先保住现成的队(见 READY_WEIGHT)
     rover_form: Elements | None = None  # 漂泊者现在是哪个形态(打本时在角色列表上读到的): 要别的形态的队不排
     tower_effects: dict = field(default_factory=dict)  # 深塔每层的怪和深境干扰 {slot_id: tower_run.FloorEffect}(打本时读到的)
 
@@ -194,6 +199,11 @@ class Candidate:
     @property
     def usable(self):
         return not self.excluded
+
+    @property
+    def ready(self):
+        """现成的队: 标准队, 而且有写好的轴(不是只有内置代码)。"""
+        return self.standard and self.entry.runs_custom_code
 
     @property
     def members(self):
@@ -731,6 +741,7 @@ class ModePlan:
     candidates: list = field(default_factory=list)  # 能用的队, 每队一份, 分高的在前
     excluded: list = field(default_factory=list)  # 不能用的轴和原因
     choices: list = field(default_factory=list)  # 所有能用的轴(分高的在前), 给用户自己挑
+    aids: dict = field(default_factory=dict)  # 奇点扩张哪几队用算力支援 {位置键: 献祭的三个人}
 
     @property
     def label(self):
@@ -953,13 +964,22 @@ def _spend(candidate, left, amount=1):
         left[name] = left.get(name, 0) - amount
 
 
-def best_packing(candidates, capacity, cap=None, count_first=False, offset=0.0, budget=PACK_BUDGET):
+def _ready_value(candidate):
+    """先保住现成的队时一支队算多少分(PlanOptions.keep_ready): 现成的加 READY_WEIGHT, 有轴的不分类型都按轮椅轴算。"""
+    value = candidate.score + (READY_WEIGHT if candidate.ready else 0.0)
+    if candidate.entry.runs_custom_code:
+        value += KIND_SCORES[KIND_WHEELCHAIR] - KIND_SCORES.get(candidate.entry.kind, 0)
+    return value
+
+
+def best_packing(candidates, capacity, cap=None, count_first=False, offset=0.0, budget=PACK_BUDGET, worth=None):
     """挑互不重人的几队, 总分最高。capacity = {类名: 还能上几次}; cap = 最多几队; count_first = 先比队数再比分;
-    offset = 每队先减掉这么多分(减完不剩的不挑, 留给后面按定位凑)。分支定界, 最多试 budget 步, 超了用试过的里
+    offset = 每队先减掉这么多分(减完不剩的不挑, 留给后面按定位凑); worth(候选) = 一队算多少分(没给就是它的评分)。分支定界, 最多试 budget 步, 超了用试过的里
     最好的(第一条路就是一队队挑最强的)。返回挑中的队(分高的在前)。"""
     left = {name: value for name, value in capacity.items() if value > 0}
     bonus = COUNT_WEIGHT if count_first else 0.0
-    items = [(bonus + candidate.score - offset, candidate) for candidate in candidates]
+    items = [(bonus + (candidate.score if worth is None else worth(candidate)) - offset, candidate)
+             for candidate in candidates]
     items = [item for item in items if item[0] > 0 and _fits(item[1], left)]
     items.sort(key=lambda item: (item[0], _rank_key(item[1])), reverse=True)
     limit = len(items) if cap is None else min(cap, len(items))
@@ -1061,14 +1081,15 @@ def fill_teams(capacity, roster, mode, options=None, count=None, rover_form=None
 def auto_teams(candidates, capacity, count=None, roster=None, mode=MODE_MATRIX, options=None, rover_form=None):
     """自动排的几队(分高的在前), capacity = {类名: 还能上几次}。
     count = None: 尽量多出队(矩阵奇点): 先在有轴的队、内置标准队里挑互不重人、总分最高的(比按定位凑强多少算多少),
-    再一队队按定位凑, 还剩的人凑数。count = 几队(稳态、海墟、加删过队的): 在分最高的 PACK_POOL 支里挑出得了这么多队、
+    再一队队按定位凑, 还剩的人凑数; options.keep_ready 时先比能上几支现成的队(_ready_value)。count = 几队(稳态、海墟、加删过队的): 在分最高的 PACK_POOL 支里挑出得了这么多队、
     总分最高的, 不够再往后补、再凑数。按定位凑、凑数都只在开了「没有现成的队时按定位凑」时用。"""
     options = options or PlanOptions()
     left = {name: value for name, value in capacity.items() if value > 0}
     fill = options.allow_generic and roster is not None
     if count is None:
         specials = [candidate for candidate in candidates if candidate.entry.kind != KIND_GENERIC]
-        teams = best_packing(specials, left, count_first=not fill, offset=KIND_SCORES[KIND_GENERIC] if fill else 0.0)
+        teams = best_packing(specials, left, count_first=not fill, offset=KIND_SCORES[KIND_GENERIC] if fill else 0.0,
+                             worth=_ready_value if options.keep_ready else None)
         rest = [candidate for candidate in candidates if candidate.entry.kind == KIND_GENERIC]
     else:  # 能凑数的话队数凑得满, 只比分; 不能凑的先比能出几队
         teams = best_packing(candidates[:PACK_POOL], left, cap=count, count_first=not fill)
@@ -1172,11 +1193,22 @@ def _plan_matrix_stable(plan, manual, candidates, natives, stable_teams, notes=N
             plan.add_empty(slot, key, '; '.join(issues.get(key, ()) + (reason,)))
 
 
+def _offered_issue(candidate, offered, number):
+    """这队里有要献祭的人: offered = {类名: 给第几队用算力支援}。"""
+    clash = [name for name in candidate.order or candidate.members if name in offered]
+    if not clash:
+        return ()
+    names = '、'.join(member_zh(name, candidate.entry.rover_form) for name in clash)
+    to = offered[clash[0]]
+    return (f'{names}要给' + ('自己这队' if to == number else f'第 {to} 队') + '献祭',)
+
+
 def _plan_matrix_singularity(plan, manual, candidates, natives, notes=None, count=None, roster=None, options=None):
     """奇点扩张: 每人排一次(奶位两次, characters.MATRIX_TWO_STAMINA), 尽量多出队(auto_teams),
     按出场顺序(matrix_order: 命座低的先上)放进没指定的位置;
     指定了的位置照放, 选了「原代码」的位置先在内置代码的队里挑。
-    count = 用户定的队数(加过、删过队): 正好排这么多队(挑分最高的这么多队), 凑不出的位置空着; None = 能出几队出几队。"""
+    count = 用户定的队数(加过、删过队): 正好排这么多队(挑分最高的这么多队), 凑不出的位置空着; None = 能出几队出几队。
+    指定了队的位置选了算力支援(options.matrix_aids): 献祭的人不拿来自动排, 别的指定的队用了他们就标出来。"""
     prefix = slot_id((MODE_MATRIX, MATRIX_SINGULARITY, ''))
     wanted = sorted(int(slot[len(prefix):]) for slot in manual
                     if slot.startswith(prefix) and slot[len(prefix):].isdigit())
@@ -1184,7 +1216,13 @@ def _plan_matrix_singularity(plan, manual, candidates, natives, notes=None, coun
         wanted = [index for index in wanted if index <= count]
     keys = [_matrix_slot(MATRIX_SINGULARITY, index)[1] for index in wanted]
     fixed, native_keys, issues, used = _matrix_manual(manual, keys, notes)
+    aids = options.matrix_aids if options is not None else {}
+    plan.aids = {key: tuple(aids[slot_id(key)]) for key in fixed if slot_id(key) in aids}
+    offered = {name: key[2] for key, names in plan.aids.items() for name in names}
+    for key, candidate in fixed.items():
+        issues[key] = issues.get(key, ()) + _offered_issue(candidate, offered, key[2])
     left = _matrix_left(roster, (candidates, natives), used)
+    left = {name: value for name, value in left.items() if name not in offered}
     native_teams = {}
     for key in sorted(native_keys, key=lambda key: key[2]):
         candidate = _first_fitting(natives, left)

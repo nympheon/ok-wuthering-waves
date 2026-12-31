@@ -156,6 +156,8 @@ class TowerTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
     CONFIG_ONLY = '只打这些层'
     CONFIG_SHOTS = '存过程截图'
 
+    game_to_front = True
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = 'Auto Tower'
@@ -847,7 +849,8 @@ class TowerTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         tried = 0
         for _ in range(LIST_MAX_PAGES):
             frame = self.next_frame()
-            for card in unknown_cards(frame, names, self.heads, element, self.card_check, self.list_layout):
+            for card in unknown_cards(frame, names, self.heads, element, self.card_check, self.list_layout,
+                                      target=target):
                 if tried >= PROBE_MAX:
                     return False
                 tried += 1

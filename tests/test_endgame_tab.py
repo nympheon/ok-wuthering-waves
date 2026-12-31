@@ -6,6 +6,7 @@
 import os
 import sys
 import tempfile
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -82,14 +83,35 @@ class EndgameTabTest(unittest.TestCase):
         with (
             mock.patch.object(home, 'refresh'),
             mock.patch.object(home, '_task', side_effect={'MatrixTask': task}.get),
+            mock.patch('src.coco.gui.MatrixAidDialog.ask_matrix_aid', return_value=True) as ask,
             mock.patch('src.coco.gui.HomeTab.start_task') as start,
             mock.patch('src.coco.gui.HomeTab.og.main_window', window),
         ):
             home.task_rows[MODE_MATRIX].button.click()
             home.task_rows[MODE_MATRIX].settings.click()
         start.assert_called_once_with(task, home)
+        ask.assert_called_once_with(task, home)
         endgame.show_mode.assert_called_once_with(MODE_MATRIX)
         window.switch_to.assert_called_once_with(endgame)
+
+    def test_cancel_matrix_aid_prevents_start_on_both_pages(self):
+        from src.coco.gui.HomeTab import HomeTab
+        home, tab = HomeTab(), self.make_tab()
+        self.addCleanup(home.deleteLater)
+        task = mock.Mock(enabled=False, paused=False)
+        with (
+            mock.patch.object(home, '_task', return_value=task),
+            mock.patch.object(tab, '_matrix_task', return_value=task),
+            mock.patch.object(tab, '_save_matrix_templates'),
+            mock.patch('src.coco.gui.MatrixAidDialog.ask_matrix_aid', return_value=False) as ask,
+            mock.patch('src.coco.gui.HomeTab.start_task') as home_start,
+            mock.patch('ok.ui.qt.tasks.tasks_page.start_task') as tab_start,
+        ):
+            home._toggle_task('MatrixTask')
+            tab._toggle_matrix()
+        self.assertEqual(ask.call_args_list, [mock.call(task, home), mock.call(task, tab)])
+        home_start.assert_not_called()
+        tab_start.assert_not_called()
 
     def test_settings_can_start_key_bar_while_home_is_hidden(self):
         from src.coco.gui.HomeTab import HomeTab, KEY_BAR_SHOW
@@ -483,7 +505,7 @@ class EndgameTabTest(unittest.TestCase):
 
         combo = cell(MATRIX_SINGULARITY)
         self.assertEqual([combo.itemText(index) for index in range(combo.count())],
-                         ['默认', '1 通用强化', '2 异常效应强化', '3 基础伤害强化', '4 谐度破坏强化'])
+                         ['默认', '1 通用强化', '2 异常效应强化', '3 基础伤害强化', '4 谐度破坏强化', '算力支援…'])
         self.assertEqual(combo.currentIndex(), 0)
         combo.setCurrentIndex(4)
         key = team_key(MATRIX_SINGULARITY, ('Aemeath', 'Linnai', 'Mornye'))
@@ -494,6 +516,7 @@ class EndgameTabTest(unittest.TestCase):
         # 稳态协议另存; 没读过它的卡名: 只写第几个, 存位置
         stable = cell(MATRIX_STABLE)
         self.assertEqual((stable.currentIndex(), stable.itemText(1)), (0, '第 1 个'))
+        self.assertEqual(stable.count(), 5)  # 算力支援只有奇点扩张有
         stable.setCurrentIndex(2)
         self.assertEqual(tab.options['matrix_buffs'][team_key(MATRIX_STABLE, ('Aemeath', 'Linnai', 'Mornye'))], 2)
         # 换期了存的卡名这期没有: 标出来(打的时候用默认); 改回默认就删掉
@@ -503,6 +526,209 @@ class EndgameTabTest(unittest.TestCase):
         self.assertEqual(combo.currentText(), '旧的强化(这期没有)')
         combo.setCurrentIndex(0)
         self.assertEqual(tab.options['matrix_buffs'], {})
+
+    def matrix_tab(self, teams, *extra):
+        """矩阵页签, 只排奇点扩张, 只有这几支内置队; extra = 另外勾上的人。"""
+        tab = self.make_tab()
+        self.use(tab, *(name for team in teams for name in team), *extra)
+        tab.catalog = [native(*team) for team in teams]
+        tab.mode_tabs.set_current(MODE_MATRIX)
+        tab.generic_check.setChecked(False)
+        return tab
+
+    @staticmethod
+    def members_in(tab):
+        return [row.entry.members if isinstance(row, TeamPick) else None for row in tab.plan.rows]
+
+    def test_matrix_aid_per_team(self):
+        """「增幅」选算力支援: 弹窗挑三个人, 存在这个位置上, 这队记成手选, 献祭的人不再排进别的队、选人面板标出来;
+        取消退回原来那项; 每期两次; 改选普通的卡、交回自动、删队、全部改回自动都跟着清; 全自动分析没有这一项。"""
+        from src.coco.gui import EndgameTab as page
+        teams = [('Hsin', 'Lily', 'Suoming'), ('Aemeath', 'Linnai', 'Mornye'), ('Lucy', 'Rebecca', 'Verina')]
+        tab = self.matrix_tab(teams, 'Roccia', 'Xiangliyao', 'Phoebe', 'Brant', 'Zani')
+        last = next(index for index, row in enumerate(tab.plan.rows) if 'Rebecca' in row.entry.members)
+        self.assertEqual(len(tab.plan.rows), 3)
+        asked = []
+
+        def choose(row, names):
+            """点第 row 行「增幅」的算力支援, 弹窗里挑 names(空 = 取消)。"""
+            def ask(_plan, item):
+                asked.append(item.key[2])
+                return tuple(names)
+            combo = tab.plan_table.cellWidget(row, page.BUFF_COLUMN)
+            index = combo.findData(page.AID_CHOICE)
+            with mock.patch.object(tab, '_ask_aid', ask):
+                combo.setCurrentIndex(index)
+                combo.activated.emit(index)
+                self.app.processEvents()
+            return tab.plan_table.cellWidget(row, page.BUFF_COLUMN)
+
+        first = 0 if last else 1
+        slot = f'matrix|singularity|{first + 1}'
+        group = ('Roccia', 'Xiangliyao', 'Rebecca')
+        combo = choose(first, ())
+        self.assertEqual((combo.currentText(), tab.options['matrix_aids']), ('默认', {}))
+        combo = choose(first, group)
+        self.assertEqual((combo.currentText(), tab.options['matrix_aids']), ('算力支援', {slot: list(group)}))
+        self.assertIn('献祭洛可可、相里要、丽贝卡', combo.toolTip())
+        self.assertIn(slot, tab.options['manual_teams'])
+        self.assertEqual([names for names in self.members_in(tab) if names and 'Rebecca' in names], [])
+        self.assertIn('给第', tab._used_elsewhere(tab.plan, tab.plan.rows[first].key)['Roccia'])
+        choose(first, ('Roccia', 'Xiangliyao', 'Phoebe'))  # 再点一次换人
+        self.assertEqual((asked, tab.options['matrix_aids']),
+                         ([first + 1] * 3, {slot: ['Roccia', 'Xiangliyao', 'Phoebe']}))
+        # 改选普通的卡: 不献祭了, 队还是手选的
+        tab.plan_table.cellWidget(first, page.BUFF_COLUMN).setCurrentIndex(2)
+        self.app.processEvents()
+        self.assertEqual((tab.options['matrix_aids'], list(tab.options['matrix_buffs'].values())), ({}, [2]))
+        self.assertEqual(tab.plan_table.cellWidget(first, page.BUFF_COLUMN).currentText(), '第 2 个')
+        # 交回自动、全部改回自动
+        for clear in (lambda: tab._on_team_chosen(tab.plan.rows[first].key, ''), tab._clear_manual):
+            choose(first, group)
+            self.assertTrue(tab.options['matrix_aids'])
+            clear()
+            self.app.processEvents()
+            self.assertEqual((tab.options['matrix_aids'], tab.options['manual_teams']), ({}, {}))
+        # 两次用完了: 第三队不弹窗
+        choose(0, ('Roccia', 'Xiangliyao', 'Phoebe'))
+        choose(1, ('Brant', 'Zani', 'Camellya'))
+        with mock.patch.object(page, 'show_toast') as toast:
+            self.assertEqual(tab._ask_aid(tab.plan, tab.plan.rows[2]), ())
+        self.assertIn('第 1、2 队已经选了', toast.call_args.args[1])
+        # 删掉第 1 队: 第 2 队的往前挪
+        tab._on_team_removed(tab.plan.rows[0].key)
+        self.app.processEvents()
+        self.assertEqual(tab.options['matrix_aids'], {'matrix|singularity|1': ['Brant', 'Zani', 'Camellya']})
+        tab.style_combo.setCurrentIndex(1)
+        self.assertEqual(tab.plan.aids, {})
+        self.assertEqual(tab.plan_table.cellWidget(0, page.BUFF_COLUMN).findData(page.AID_CHOICE), -1)
+        self.assertTrue(tab.options['matrix_aids'])  # 换回来还在
+
+    def test_matrix_aid_clash(self):
+        """手选的队里有要献祭的人: 提示里标出来。"""
+        teams = [('Hsin', 'Lily', 'Suoming'), ('Lucy', 'Rebecca', 'Verina')]
+        tab = self.matrix_tab(teams, 'Roccia', 'Xiangliyao')
+        tab.options['manual_teams'] = {f'matrix|singularity|{index}': team_value(team)
+                                       for index, team in enumerate(teams, start=1)}
+        tab.options['matrix_aids'] = {'matrix|singularity|1': ['Roccia', 'Xiangliyao', 'Rebecca']}
+        tab._replan()
+        self.assertEqual(tab.plan.rows[0].issues, ())
+        self.assertEqual(tab.plan.rows[1].issues, ('丽贝卡要给第 1 队献祭',))
+
+    def test_matrix_drag_rows(self):
+        """按住一行拖到别的位置: 人、轴、算力支援跟着走, 中间的顺着挪, 别的行不变; 只在同一个子模式里;
+        能拖的行画成卡片, 鼠标移上去整行亮; 下拉短按照常弹开; 全自动分析、别的玩法不能拖。"""
+        from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        from src.coco.gui.EndgameTab import AXIS_COLUMN, BUFF_COLUMN, SLOT_COLUMN, TEAM_COLUMN
+        teams = [('Hsin', 'Lily', 'Suoming'), ('Aemeath', 'Linnai', 'Mornye'), ('Lucy', 'Rebecca', 'Verina'),
+                 ('Camellya', 'Sanhua', 'Baizhi')]
+        tab = self.matrix_tab(teams, 'Roccia', 'Xiangliyao', 'Phoebe')
+        tab.resize(1500, 900)
+        with mock.patch.object(tab, '_load_catalog'):  # 显示时会去读这台机器上的轴目录
+            tab.show()
+        self.addCleanup(tab.hide)
+        self.app.processEvents()
+        table = tab.plan_table
+        self.assertIn('拖动', table.item(0, SLOT_COLUMN).toolTip())
+
+        def send(widget, kind, position, buttons=Qt.MouseButton.LeftButton):
+            button = Qt.MouseButton.NoButton if kind == QEvent.Type.MouseMove else Qt.MouseButton.LeftButton
+            self.app.sendEvent(widget, QMouseEvent(kind, QPointF(widget.mapFromGlobal(position)), QPointF(position),
+                                                   button, buttons, Qt.KeyboardModifier.NoModifier))
+
+        def center(row):
+            y = table.rowViewportPosition(row) + table.rowHeight(row) // 2
+            return table.viewport().mapToGlobal(QPoint(30, y))
+
+        def settle():
+            until = time.time() + 5
+            while tab.row_drag.dragging and time.time() < until:  # 卡片滑到位才换数据
+                self.app.processEvents()
+                time.sleep(0.002)
+            self.assertFalse(tab.row_drag.dragging)
+
+        def drag(source, target, widget=None, release=True):
+            widget = widget or table.viewport()
+            send(widget, QEvent.Type.MouseButtonPress, center(source))
+            tab.row_drag._begin()  # 按够时间了
+            send(widget, QEvent.Type.MouseMove, center(target))
+            if release:
+                send(widget, QEvent.Type.MouseButtonRelease, center(target), Qt.MouseButton.NoButton)
+                settle()
+
+        self.assertTrue(tab.row_drag.cards)
+        send(table.viewport(), QEvent.Type.MouseMove, center(1), Qt.MouseButton.NoButton)
+        self.assertEqual((tab.row_drag.hover, table.viewport().cursor().shape()), (1, Qt.CursorShape.OpenHandCursor))
+        self.app.sendEvent(table.viewport(), QEvent(QEvent.Type.Leave))
+        self.assertEqual(tab.row_drag.hover, -1)
+        before = self.members_in(tab)
+        self.assertEqual(len(before), 4)
+        tab.options['manual_teams'] = {'matrix|singularity|1': team_value(before[0])}
+        tab.options['manual_picks'] = {'matrix|singularity|1': NATIVE_PICK}
+        tab.options['matrix_aids'] = {'matrix|singularity|1': ['Roccia', 'Xiangliyao', 'Phoebe']}
+        tab._replan()
+        self.assertEqual(self.members_in(tab), before)
+        drag(0, 2, table.cellWidget(0, TEAM_COLUMN))  # 按在下拉上拖
+        self.assertFalse(tab.team_picker.isVisible())
+        self.assertEqual(self.members_in(tab), [before[1], before[2], before[0], before[3]])
+        self.assertEqual(tab.options['manual_picks'], {'matrix|singularity|3': NATIVE_PICK})
+        self.assertEqual(tab.options['matrix_aids'], {'matrix|singularity|3': ['Roccia', 'Xiangliyao', 'Phoebe']})
+        self.assertEqual(set(tab.options['manual_teams']), {f'matrix|singularity|{number}' for number in (1, 2, 3)})
+        drag(3, 0)  # 按在格子上往上拖
+        self.assertEqual(self.members_in(tab), [before[3], before[1], before[2], before[0]])
+        self.assertEqual(list(tab.options['matrix_aids']), ['matrix|singularity|4'])
+        # Esc 不挪了; 表重建也收掉
+        stored = dict(tab.options['manual_teams'])
+        drag(0, 3, release=False)
+        self.assertTrue(tab.row_drag.dragging)
+        from PySide6.QtGui import QKeyEvent
+        self.app.sendEvent(table.viewport(), QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape,
+                                                       Qt.KeyboardModifier.NoModifier))
+        self.assertFalse(tab.row_drag.dragging)
+        send(table.viewport(), QEvent.Type.MouseButtonRelease, center(3), Qt.MouseButton.NoButton)
+        self.app.processEvents()
+        self.assertEqual(tab.options['manual_teams'], stored)
+        drag(0, 3, release=False)
+        page, bar = tab.viewport(), tab.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 0)
+        bar.setValue(0)
+        tab.row_drag.last = page.mapToGlobal(QPoint(30, page.height() - 5))  # 停在页面下边: 接着滚
+        tab.row_drag._scroll()
+        self.assertGreater(bar.value(), 0)
+        tab._replan()
+        self.assertFalse(tab.row_drag.dragging)
+        self.app.processEvents()  # 新格子摆到位
+        # 短按: 照常打开选人、选轴面板; 按得慢一点已经拎起来了、没挪就松开的也算
+        for column, panel in ((TEAM_COLUMN, tab.team_picker), (AXIS_COLUMN, tab.axis_picker)):
+            widget = table.cellWidget(1, column)
+            point = widget.mapToGlobal(widget.rect().center())
+            send(widget, QEvent.Type.MouseButtonPress, point)
+            if column == AXIS_COLUMN:
+                tab.row_drag._begin()
+            self.assertFalse(panel.isVisible())
+            send(widget, QEvent.Type.MouseButtonRelease, point, Qt.MouseButton.NoButton)
+            self.assertTrue(panel.isVisible())
+            panel.close_popover()
+        combo = table.cellWidget(1, BUFF_COLUMN)
+        point = combo.mapToGlobal(combo.rect().center())
+        send(combo, QEvent.Type.MouseButtonPress, point)
+        send(combo, QEvent.Type.MouseButtonRelease, point, Qt.MouseButton.NoButton)
+        self.assertTrue(combo.view().isVisible())
+        combo.hidePopup()
+        # 稳态和奇点各排各的
+        tab.stable_check.setChecked(True)
+        self.app.processEvents()
+        self.assertEqual((tab._drag_rows(0), tab._drag_rows(3)), ((0, 2), (3, 6)))
+        order = self.members_in(tab)
+        drag(3, 0)  # 奇点第 1 队拖到稳态那边: 停在奇点最前面, 没动
+        self.assertEqual(self.members_in(tab), order)
+        # 全自动分析、深塔不能拖
+        tab.style_combo.setCurrentIndex(1)
+        self.assertIsNone(tab._drag_rows(0))
+        self.assertNotIn('拖动', table.item(0, SLOT_COLUMN).toolTip())
+        tab.mode_tabs.set_current(MODE_TOWER)
+        self.assertEqual((tab._drag_rows(0), tab.row_drag.cards), (None, False))
 
     def test_pick_team_per_slot(self):
         """「队伍」那格点开挑人: 先选上这格现在的三个人; 点「现成的队」一行整队换上, 或点头像挑三个「确定」;
@@ -847,10 +1073,10 @@ class EndgameTabTest(unittest.TestCase):
         def row(index, *members):
             return SimpleNamespace(key=(MODE_MATRIX, MATRIX_SINGULARITY, index), slot=f'第 {index} 队',
                                    entry=SimpleNamespace(members=members))
-        plan = SimpleNamespace(picks=[row(1, 'Hsin', 'Lily', 'Suoming'), row(2, 'Hiyuki', 'Lily', 'Lucilla')])
+        plan = SimpleNamespace(picks=[row(1, 'Hsin', 'Lily', 'Suoming'), row(2, 'Hiyuki', 'Lily', 'Lucilla')], aids={})
         self.assertEqual(EndgameTab._used_elsewhere(None, plan, (MODE_MATRIX, MATRIX_SINGULARITY, 3)),
-                         {'Hsin': '第 1 队', 'Suoming': '第 1 队', 'Lily': '第 1 队', 'Hiyuki': '第 2 队',
-                          'Lucilla': '第 2 队'})
+                         {'Hsin': '第 1 队在用', 'Suoming': '第 1 队在用', 'Lily': '第 1 队在用', 'Hiyuki': '第 2 队在用',
+                          'Lucilla': '第 2 队在用'})
         self.assertNotIn('Lily', EndgameTab._used_elsewhere(None, plan, (MODE_MATRIX, MATRIX_SINGULARITY, 2)))
 
     def test_matrix_stable_is_optional(self):

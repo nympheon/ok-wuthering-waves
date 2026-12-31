@@ -13,6 +13,18 @@ from src import cloud_input
 PAGE = '<html><body style="cursor:crosshair"><video></video></body></html>'
 
 
+class BrowserStartupTest(unittest.IsolatedAsyncioTestCase):
+    async def test_framework_page_dispatches_main_frame_load(self):
+        from ok.device.browser_cdp import Page
+        page = Page(None, SimpleNamespace(id='test'), {})
+        page._main_frame = SimpleNamespace(id='main')
+        events = []
+        page.on('load', events.append)
+        for frame in ('child', 'main'):
+            page._on_lifecycle({'name': 'load', 'frameId': frame, 'loaderId': 'initial'})
+        self.assertEqual(events, [page])
+
+
 @unittest.skipUnless(importlib.util.find_spec('playwright'), 'Playwright unavailable')
 class CloudCursorPageLifecycleTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):

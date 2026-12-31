@@ -15,6 +15,11 @@ from src.coco.endgame.damage_profile import (
     effect_damage, member_share,
 )
 
+# 「特殊回路」的算力支援(12-30 实机, S3 起): 献祭三个没消耗过疲劳的限定五星, 「敌人受到伤害最终提升45%」, 哪队带都一样;
+# 每期用两次。不在四张卡里(不进 Season.cards), 学习记录里带的卡写这个名字, 按这个倍数折算
+AID_TITLE = '算力支援'
+AID_GAIN = 1.45
+
 # ---- 条件 ----
 ALWAYS = ''
 APPLY_ANOMALY = '附加异常'  # 角色附加(某种/随便哪种)异常效应时

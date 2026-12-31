@@ -45,6 +45,7 @@ OPTIONS_DEFAULT = {
     'matrix_teams': {},  # 矩阵加过、删过队的子模式排几队 {子模式: 队数}; 没有 = 稳态 3 队、奇点能凑几队凑几队
     'matrix_stable': False,  # 打不打稳态协议: 稳态是低难度的、会复写, 默认不打(不排稳态的队, 自动矩阵只打奇点)
     'matrix_buffs': {},  # 矩阵每队选哪张增幅回路 {matrix_buffs.team_key: 卡名或位置}
+    'matrix_aids': {},  # 奇点扩张哪几队用算力支援、献祭谁 {位置 slot_id: [类名 ×3]}(按配队表打才看)
     'wastes_levels': list(WASTES_DEFAULT_LEVELS),  # 海墟排哪几层 [1~11, 'endless']
     'wastes_tokens': {},  # 海墟每格带哪个信物 {位置 slot_id: 信物全名}; 没有 = 自动挑
 }
@@ -135,6 +136,16 @@ def manual_teams(options):
             if isinstance(slot, str) and parse_team_value(team) is not None}
 
 
+def matrix_aids(options):
+    """配队表上用算力支援的队 {位置: 献祭的三个人}(不像样的不要); 返回新的字典, 改完整个赋回选项才会存盘。"""
+    raw = options.get('matrix_aids')
+    if not isinstance(raw, dict):
+        return {}
+    return {slot: tuple(names) for slot, names in raw.items()
+            if isinstance(slot, str) and isinstance(names, (list, tuple)) and len(names) == 3
+            and all(isinstance(name, str) and name for name in names) and len(set(names)) == 3}
+
+
 def matrix_stable(options):
     """打不打稳态协议(没存过、存坏了的照默认: 不打)。"""
     value = options.get('matrix_stable')
@@ -192,11 +203,12 @@ def with_mode_style(options, mode, style):
 
 def for_style(plan_options, auto):
     """按打法改排配队的选项(PlanOptions): 全自动分析不看配队表上手改的(挑的人、指定的轴、矩阵加删的队、
-    海墟挑的信物), 都交给程序挑, 深塔按怪的抗性、主C命座、疲劳排, 海墟照同样的规矩挑(tower_auto); 按配队表不看深塔的
-    怪和干扰(原来的排法, 悬停照样能看)。"""
+    算力支援、海墟挑的信物), 都交给程序挑, 深塔按怪的抗性、主C命座、疲劳排, 海墟照同样的规矩挑(tower_auto), 矩阵先保住现成的队
+    (keep_ready); 按配队表不看深塔的怪和干扰(原来的排法, 悬停照样能看)。"""
     if auto:
-        return replace(plan_options, manual={}, teams={}, matrix_teams={}, wastes_tokens={}, tower_auto=True)
-    return replace(plan_options, tower_auto=False, tower_effects={})
+        return replace(plan_options, manual={}, teams={}, matrix_teams={}, matrix_aids={}, wastes_tokens={},
+                       tower_auto=True, keep_ready=True)
+    return replace(plan_options, tower_auto=False, keep_ready=False, tower_effects={})
 
 
 def wastes_token_picks(options):
@@ -238,6 +250,7 @@ def plan_options(options, mode, wastes_gold=None, wastes_resist=None, tower_effe
                        teams=manual_teams(options),
                        matrix_teams=matrix_team_counts(options.get('matrix_teams')),
                        matrix_stable=matrix_stable(options),
+                       matrix_aids=matrix_aids(options),
                        wastes_levels=wastes_level_picks(options),
                        wastes_tokens=wastes_token_picks(options),
                        wastes_gold=tuple(wastes_gold or ()),

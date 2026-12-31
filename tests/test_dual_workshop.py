@@ -2,6 +2,8 @@
 
 import io
 import json
+import os
+import stat
 import unittest
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -183,6 +185,36 @@ class SourceTest(WorkshopCase):
 class ActivationTest(WorkshopCase):
     def all_versions(self):
         return variants.list_team_variants(TEAM, include_pending=True)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows directory attributes')
+    def test_readonly_folders_can_switch_repeatedly(self):
+        variants.import_active_team_variant(self.package(self.primary, 'A'))
+        variants.store_team_variant(self.package(self.primary, 'B'))
+        live = loader.get_custom_team_folder(TEAM)
+        [(saved, _)] = self.all_versions()
+        for folder in (live, variants.get_variant_folder(TEAM, saved)):
+            folder.chmod(stat.S_IREAD)
+        try:
+            for expected in ('B', 'A', 'B'):
+                [(saved, _)] = self.all_versions()
+                variants.activate_team_variant(TEAM, saved)
+                self.assertIn(f"value = '{expected}'", loader.read_team_char_code(TEAM, 'Hsin'))
+        finally:
+            live.chmod(stat.S_IWRITE)
+            for key, _ in self.all_versions():
+                variants.get_variant_folder(TEAM, key).chmod(stat.S_IWRITE)
+
+    def test_secondary_identity_tracks_the_selected_import_in_builtin_mode(self):
+        variants.import_active_team_variant(self.package(self.secondary, 'B'))
+        [before] = catalog.local_entries()
+        loader.switch_team_code_mode(TEAM, loader.TEAM_CODE_MODE_BUILTIN)
+        [axis] = catalog.local_entries()
+        self.assertFalse(axis.is_live)
+        self.assertEqual(axis.local_workshop_id, before.local_workshop_id)
+        self.assertTrue(team_code.code_tag(axis))
+        (Path(axis.local_folder) / 'Hsin.import.py').write_text('class Hsin: pass', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            team_code.prepare_team_code([axis])
 
     def test_first_activation_stashing_and_return_preserve_exact_package(self):
         a = self.package(self.primary, 'A')

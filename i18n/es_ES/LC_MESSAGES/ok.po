@@ -88,3 +88,10 @@ msgid ""
 msgstr ""
 "Rodea el obstáculo y acércate al objetivo. El control automático se "
 "reanudará."
+
+#: src/task/DailyTask.py
+msgid "Could not detect Simplified Chinese from the game window title. Check the game language and restart the game. Farming Tacet Suppression instead."
+msgstr "No se detectó chino simplificado en el título de la ventana del juego. Comprueba el idioma del juego y reinícialo. Esta vez se usará Supresión Tácita."
+
+msgid "Cultivation Target was not loaded. Farming Tacet Suppression instead."
+msgstr "No se cargó la tarea Objetivo de mejora. Esta vez se usará Supresión Tácita."

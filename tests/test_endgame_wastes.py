@@ -13,6 +13,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock
+from types import SimpleNamespace
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -592,6 +594,28 @@ class LevelJobTest(unittest.TestCase):
         jobs, notes = run.level_jobs(plan)
         self.assertEqual(jobs, [])
         self.assertTrue(notes and all('上下半没都排上队' in note for note in notes))
+
+
+class ProbeUnknownCardsTest(unittest.TestCase):
+    def test_tells_who_it_wants(self):
+        """挨个点认不出的卡找人: 告诉 unknown_cards 找的是谁(像他的卡不跳过), 点开是他就留着。"""
+        from src.coco.endgame.WastesTask import WastesTask
+        card = SimpleNamespace(x=592.0, y=368.0, card_left=508.0, card_top=268.0)
+        asked, probed = [], []
+        task = SimpleNamespace(
+            width=2560, heads=None, list_layout=None, card_check=None, other_team=(), target_element=lambda *args: None,
+            log_info=lambda message: None, scroll_list_to_top=lambda: None, next_frame=lambda: None,
+            page_list_down=lambda frame: False,
+            probe_card=lambda frame, found, slot, current, target, names: probed.append((found, slot, target)) or 'hit')
+
+        def unknown(*args, target=None):
+            asked.append(target)
+            return [card]
+
+        with mock.patch.multiple('src.coco.endgame.WastesTask', unknown_cards=unknown, selected_cards=lambda *args: [],
+                                 list_cards=lambda *args: [], merge_cards=lambda *args: []):
+            self.assertTrue(WastesTask.probe_unknown_cards(task, 'Lupa', ('Mornye', 'Linnai', None), []))
+        self.assertEqual((asked, probed), (['Lupa'], [(card, 2, 'Lupa')]))
 
 
 if __name__ == '__main__':

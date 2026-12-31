@@ -589,6 +589,10 @@ class HomeTab(CustomTab):
             if task_active(task):
                 stop_task(task)
             else:
+                if name == "MatrixTask":
+                    from src.coco.gui.MatrixAidDialog import ask_matrix_aid
+                    if not ask_matrix_aid(task, self):
+                        return
                 start_task(task, self)
             self.refresh()
 

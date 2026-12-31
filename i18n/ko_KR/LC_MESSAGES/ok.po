@@ -75,3 +75,10 @@ msgid ""
 "Move past the obstacle toward the objective. Control will resume "
 "automatically."
 msgstr "장애물을 피해 목표에 가까이 가면 자동 조작을 재개합니다."
+
+#: src/task/DailyTask.py
+msgid "Could not detect Simplified Chinese from the game window title. Check the game language and restart the game. Farming Tacet Suppression instead."
+msgstr "게임 창 제목에서 중국어 간체를 감지하지 못했습니다. 게임 언어를 확인하고 게임을 다시 시작하세요. 이번에는 대신 무음 구역을 파밍합니다."
+
+msgid "Cultivation Target was not loaded. Farming Tacet Suppression instead."
+msgstr "육성 목표 작업을 불러오지 못했습니다. 이번에는 대신 무음 구역을 파밍합니다."

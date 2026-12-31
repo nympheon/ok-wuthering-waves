@@ -494,6 +494,31 @@ class DisjointTest(unittest.TestCase):
         self.assertCountEqual(planner.best_packing([a, b, c], everyone, count_first=True), [b, c])
         self.assertEqual(planner.best_packing([b, c], everyone, offset=60), [])  # 减完不剩分的不挑
 
+    def test_ready_teams_kept(self):
+        """全自动分析(keep_ready): 先比能上几支现成的队(标准队而且有轴), 再比分; 轴的类型不算。按配队表照旧只比分。"""
+        def team(names, score, kind=KIND_WHEELCHAIR, standard=True):
+            made = self.fake(names, score)
+            made.entry.kind, made.standard = kind, standard
+            if kind == KIND_NATIVE:
+                made.entry.source = SOURCE_NATIVE
+            return made
+        fire = team(('Brant', 'Changli', 'Lupa'), 3089, KIND_NORMAL)  # 长露船: 普通轴
+        dragon = team(('Changli', 'Jinhsi', 'Verina'), 3116)  # 龙凤维: 轮椅轴
+        flower = team(('Camellya', 'Sanhua', 'Verina'), 3077, KIND_NORMAL)
+        anna = team(('Anna', 'Lupa', 'Mornye'), 3400, KIND_NATIVE)  # 标准队, 只有内置代码
+        teams = [anna, dragon, fire, flower]
+        everyone = self.people(*teams)
+        for keep, expected in ((False, [anna, dragon]), (True, [fire, flower])):
+            options = replace(NO_GENERIC, keep_ready=keep)
+            self.assertCountEqual(planner.auto_teams(teams, everyone, options=options), expected)
+        self.assertEqual([made.ready for made in teams], [False, True, True, True])
+        self.assertFalse(team(('Brant', 'Changli', 'Lupa'), 89, standard=False).ready)  # 下位替代队不算
+        # 现成的一样多: 不因为一支是轮椅轴就选它
+        fire.score = 3090
+        for keep, expected in ((False, [dragon]), (True, [fire])):
+            options = replace(NO_GENERIC, keep_ready=keep)
+            self.assertEqual(planner.auto_teams([dragon, fire], everyone, options=options), expected)
+
     def test_people_who_can_go_twice(self):
         a = self.fake(('a1', 'a2', 'a3'), 100)
         b = self.fake(('a1', 'b2', 'b3'), 90)
@@ -998,6 +1023,26 @@ class ManualPickTest(unittest.TestCase):
         single = members_of(plan.rows[3:])
         self.assertEqual(len(single), len(set(single)))
 
+    def test_matrix_aid_group_stays_out(self):
+        """奇点扩张指定的队用算力支援: 献祭的人不排进别的队, 别的指定的队用了他们就标出来; 没指定队的位置存的不算;
+        稳态协议照常用他们。"""
+        entries = [axis(HSIN), axis(AEMEATH), axis(HIYUKI), axis(LUCY)]
+        slots = {'matrix|singularity|2': axis_id(axis(HSIN))}
+        options = replace(self.pick(slots), matrix_aids={'matrix|singularity|2': AEMEATH, 'matrix|singularity|3': LUCY})
+        plan = plan_matrix(entries, roster_of(*ALL_OWNED), options)
+        key = (MODE_MATRIX, planner.MATRIX_SINGULARITY, 2)
+        self.assertEqual(plan.aids, {key: AEMEATH})
+        single = [pick for pick in plan.picks if pick.key[1] == planner.MATRIX_SINGULARITY]
+        self.assertTrue(set(AEMEATH).isdisjoint(members_of(single)))
+        self.assertTrue(set(LUCY) <= set(members_of(single)))
+        usual = plan_matrix(entries, roster_of(*ALL_OWNED), self.pick(slots))
+        self.assertEqual(members_of(plan.rows[:3]), members_of(usual.rows[:3]))
+        self.assertEqual(next(pick for pick in single if pick.key == key).issues, ())
+        plan = plan_matrix(entries, roster_of(*ALL_OWNED), replace(
+            options, manual={**slots, 'matrix|singularity|1': axis_id(axis(AEMEATH))}))
+        first = next(pick for pick in plan.picks if pick.key == (MODE_MATRIX, planner.MATRIX_SINGULARITY, 1))
+        self.assertTrue(first.issues[0].endswith('要给第 2 队献祭'), first.issues)
+
     def test_wastes_pick(self):
         entries = [native(HSIN), native(AEMEATH), native(LUCY)]
         roster = roster_of(*HSIN, *AEMEATH, *LUCY)
@@ -1416,6 +1461,30 @@ class SamePackageTitlesTest(unittest.TestCase):
         plan = planner.ModePlan(MODE_MATRIX, rows=[mock.Mock(entry=entry) for entry in (two, zero, two)])
         with mock.patch.object(planner.ModePlan, 'picks', property(lambda self: self.rows)):
             self.assertEqual(plan.entries_in_use(), [two, zero])
+
+
+
+class AemeathCocoAxisTest(unittest.TestCase):
+    """爱琳莫有两份 5R2: 2.0.0 写着「1链及以上爱弥斯限定」, 1.1.0「0链爱适用」。12-30 实机 6 链的拿了 1.1.0 先凹
+    (2.0.0 说明里没写椰果, 当成了普通轴), 只打出一万; 用户定 1 链以上优先用 2.0.0。校正表用随程序带的那份。"""
+
+    def test_version_follows_the_chain(self):
+        from src.coco.endgame.axis_catalog import workshop_entries
+        from src.coco.endgame.matrix_run import coco_of
+        titles = {'1.1.0': '爱琳莫5R2椰果轴 （0链爱适用）', '2.0.0': '爱琳莫5R2（1链及以上爱弥斯限定）',
+                  '3.2.0': '爱琳莫进阶轮椅轴优化版'}
+        entries = workshop_entries([
+            {'members': ['Aemeath', 'Lynae', 'Mornye'], 'name': 'Aemeath_Lynae_Mornye', 'author': '楽山',
+             'version': version, 'description': f'{title}\n位置：一号位莫宁 二号位琳奈 三号位爱弥斯',
+             'filename': f'Aemeath_Lynae_Mornye_楽山_{version}.zip'} for version, title in titles.items()])
+        self.assertEqual(len(entries), 3)
+        for chain, wanted in ((6, '2.0.0'), (1, '2.0.0'), (0, '1.1.0')):
+            with self.subTest(chain=chain):
+                pools = planner.candidate_pools(entries, roster_of(*AEMEATH, chains={'Aemeath': chain}), MODE_MATRIX,
+                                                PlanOptions(allow_generic=False, allow_advanced=True))
+                [best] = pools.ranked
+                self.assertEqual(best.entry.version, '3.2.0')  # 保底的还是轮椅轴
+                self.assertEqual(coco_of(pools, best).entry.version, wanted)
 
 
 if __name__ == '__main__':

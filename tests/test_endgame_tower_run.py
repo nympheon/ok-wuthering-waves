@@ -864,6 +864,7 @@ class FakeFormation:
         self.clicks = []
         self.learned = []
         self.elements = []
+        self.targets = []
         self.heads = SimpleNamespace(learn=self.learn, all_names=lambda: ['Hsin', 'Lily', 'Suoming', 'Verina'],
                                      has=lambda name: True)
 
@@ -901,8 +902,9 @@ class FakeFormation:
         elif None in self.team:
             self.team[self.team.index(None)] = who
 
-    def unknown(self, frame, names, library, element=None, insufficient=None, layout=None):
+    def unknown(self, frame, names, library, element=None, insufficient=None, layout=None, target=None):
         self.elements.append(element)
+        self.targets.append(target)
         return [Recognized('?', 0.5, x=left + 90, y=top + 90, card_left=left, card_top=top)
                 for left, top, _who in self.pages[frame]]
 
@@ -1044,6 +1046,7 @@ class ProbeUnknownCardsTest(unittest.TestCase):
         self.assertEqual(game.clicks, [(0, 142), (0, 142), (0, 354)])  # 维里奈点进来又拿掉
         self.assertEqual(game.learned, [('Verina', '0:142'), ('Hsin', '0:354')])
         self.assertEqual(game.elements, [char_info('Hsin').element])
+        self.assertEqual(game.targets, ['Hsin'])  # 告诉 unknown_cards 在找谁: 像他的卡不跳过
 
     def test_skips_dead_cards_and_pages_down(self):
         game = FakeFormation([[(142, 522, None), (354, 522, 'Lily')], [(566, 776, 'Hsin')]],

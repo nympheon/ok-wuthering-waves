@@ -95,7 +95,8 @@ def code_tag(entry):
         return ''
     try:
         folder = TEAM_CODE_OVERRIDE_BUILTIN if status == CODE_BUILTIN else entry.local_folder
-        sources, _ = selected_team_sources(entry.members, folder, entry.local_workshop_id)
+        sources, _ = selected_team_sources(entry.members, folder, entry.local_workshop_id,
+                                           as_axis=status == CODE_VARIANT)
         return team_code_tag(sources)
     except Exception as e:  # noqa: BLE001 算不出来就当不知道
         logger.warning(f'endgame: code tag of {entry.team_key} failed: {e}')

@@ -34,6 +34,9 @@ git ls-remote --exit-code https://github.com/wk321425/coco-ww.git refs/heads/mai
 
 ### 检查基线
 
+- 2026-12-31，官方 `002ad5447616458a5a7274367df271b8ecd605a1`（v4.0.4）功能同步。[云鸣潮启动](https://github.com/ok-oldking/ok-wuthering-waves/commit/002ad54)升级 ok-script 3.0.38，[连续两次走不到宝箱](https://github.com/ok-oldking/ok-wuthering-waves/commit/eff5336)触发原有退本重试，[日常培养提示](https://github.com/ok-oldking/ok-wuthering-waves/commit/115882b)区分简中识别失败和任务未加载，五种语言更新对应提示。沿用 EchoDesk 源码发布、依赖覆盖、完整版 OpenVINO 2026.5.1 和 CPU 动态 OCR。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/da015fa...002ad54)
+- 2026-12-31，已审阅 coco `66dee3da82aab8b89148727aba631134bb7cdec7`（v4.0.16），移植选定的第 1～8 项。第 9 项[只读存档切换](https://github.com/wk321425/coco-ww/commit/41015d0)沿用本地目录换名和失败回滚，补 Windows 只读目录反复切换测试。本轮只做离线验证。[coco 增量](https://github.com/wk321425/coco-ww/compare/3a0f01e...66dee3d)
+
 - 2026-12-30，官方 `da015fa8507c8709c63881c4ca69fd4116876bd3`（v4.0.3）功能同步。接入[自动主线与人工接管](https://github.com/ok-oldking/ok-wuthering-waves/commit/a591a2c)，主线仅离线验证。简中界面不变，其他四种语言仅收录主线增量。[4C 头像持久化](https://github.com/ok-oldking/ok-wuthering-waves/commit/92c82c8)和[强化截图保护](https://github.com/ok-oldking/ok-wuthering-waves/commit/f497d49)沿用本地实现并补回归。升级 ok-script 3.0.37，保留 dependency-overrides.txt、完整版 OpenVINO 2026.5.1 和 CPU 动态 OCR。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/d038f29...da015fa)
 - 2026-12-30，已审阅并移植 coco `3a0f01e9f50c9f0b495589316b4f040299e8c945`（v4.0.15）全部功能增量。包含实景光标、标点编辑、矩阵 S3、场内防误重开、刷 4C 重开和 Qt 退出清理。沿用 EchoDesk 源码版本。[coco 增量](https://github.com/wk321425/coco-ww/compare/a87973b...3a0f01e)
 
@@ -60,6 +63,10 @@ git ls-remote --exit-code https://github.com/wk321425/coco-ww.git refs/heads/mai
 - 2026-12-11，coco `a78d9860b05edee3b39e64cc750b802cc2ab22d3`（v2.0.1）已移植。包含自动深塔、终焉矩阵、冥歌海墟、角色库、首页入口、标准队及命座排序、矩阵疲劳和工坊上传教程。MCP 端口冲突修复由 `ok-script 3.0.26` 提供。[coco 增量](https://github.com/wk321425/coco-ww/compare/ceec915...a78d986)
 
 ### EchoDesk 中的 coco 功能
+
+- 矩阵奇点扩张支持[全自动算力支援](https://github.com/wk321425/coco-ww/commit/0277176)和[配队表指定支援与整行拖动](https://github.com/wk321425/coco-ww/commit/66dee3d)。每期最多两组，每组三名限定五星，消耗所选角色全部疲劳。全自动启动时由玩家确认，手动在增幅列选择。拖动仅限按配队表打的同一子模式，队员、轴和支援一起移动。
+- 自动打本增加 46 张实拍卡面和[头像匹配、1080p 疲劳识别](https://github.com/wk321425/coco-ww/commit/e38d1cf)。矩阵[过滤异常低分、动态估分与重打](https://github.com/wk321425/coco-ww/commit/222920b)，适配[六链绯洛穗估分下限](https://github.com/wk321425/coco-ww/commit/6520298)、[绯洛穗进阶轴](https://github.com/wk321425/coco-ww/commit/9de37d9)及[爱琳莫选轴、按表出战和操作重试](https://github.com/wk321425/coco-ww/commit/4d120e3)。仅宿主机本地深塔、矩阵、海墟启动时尝试切前台，失败时提示并继续。
+- [打本指定导入轴](https://github.com/wk321425/coco-ww/commit/0277176)由 EchoDesk 的候选目录、代码指纹和开战快照共同处理。日常选内置且未手改时，打本可单独选完整的导入副本。保留手改优先、工坊激活限制和版本校验，任务结束不改日常模式。
 
 - [实景导航和路线编辑](https://github.com/wk321425/coco-ww/commit/3209afd)支持 Alt+J 实地标点、5 秒内再按撤回、拖动修正和路线导入导出。画面光标[仍在测试，默认关闭](https://github.com/wk321425/coco-ww/commit/2adade4)。仅在前台游戏定位时由地图子进程读取相对鼠标位移，不引回手动录制。高度数据为 `assets/map_overlay/heights.npz`。精简 OpenCV 缺少 video 模块，`look.py` 使用局部窗口重采样实现稀疏金字塔光流。
 - [矩阵 S3](https://github.com/wk321425/coco-ww/commit/5f45417)更新圆头像、角色列表强化、通常与特殊回路及词条。三个自动打本共用画幅检查与[场内防误重开](https://github.com/wk321425/coco-ww/commit/2816399)。[刷 4C](https://github.com/wk321425/coco-ww/commit/1b61c5c)为无归的谬误区分副本与大世界，保留无铭探索者主动靠近和芬莱克专用拾取。`src/gui/qt_compat.py` 补充分辨率提示与[退出前清理三个事件过滤器](https://github.com/wk321425/coco-ww/commit/5272045)。
