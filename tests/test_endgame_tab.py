@@ -326,37 +326,19 @@ class EndgameTabTest(unittest.TestCase):
         tab._sync_matrix_options()
         self.assertEqual((tab.matrix_level_box.value(), tab.matrix_low_combo.currentText()), (90, LOW_TEMPLATE))
 
-    def test_matrix_retry_option(self):
-        """自动矩阵「每队最多重打几次」「估计多拿多少分也重打」「椰果轴凹几次」: 存在矩阵任务的设置里,
-        没设过是 4 次、1000 分、2 次。"""
-        from types import SimpleNamespace
-        from src.coco.endgame.MatrixTask import MatrixTask
-        tab = self.make_tab()
-        task = SimpleNamespace(config={MatrixTask.CONFIG_RETRY: 2, MatrixTask.CONFIG_LUCK: 3000,
-                                       MatrixTask.CONFIG_COCO: 3}, info={})
-        tab._task_of = lambda cls: task if cls is MatrixTask else None
-        tab._sync_matrix_options()
-        boxes = (tab.matrix_retry_box, tab.matrix_luck_box, tab.matrix_coco_box)
-        self.assertEqual(tuple(box.value() for box in boxes), (2, 3000, 3))
-        for box in boxes:
-            box.setValue(0)
-        self.assertEqual(tuple(task.config[key] for key in (MatrixTask.CONFIG_RETRY, MatrixTask.CONFIG_LUCK,
-                                                             MatrixTask.CONFIG_COCO)), (0, 0, 0))
-        task.config = {}
-        tab._sync_matrix_options()
-        self.assertEqual(tuple(box.value() for box in boxes), (4, 1000, 2))
-
     def test_style_per_mode(self):
         """打法每个本各选各的: 全自动分析的配队表不看手选(手选的留着, 换回按配队表又用上), 点格子不开选人面板,
-        「全部改回自动」、矩阵加队藏起来; 自动打那张卡的说明跟着换, 全自动分析的矩阵才有「打差了重打」。"""
+        「全部改回自动」、矩阵加队藏起来; 自动打那张卡的说明跟着换; 全自动分析的矩阵不看增幅、
+        避开怪抗(12-31 用户: 都按自己的推理来)。"""
         from src.coco.endgame.settings import STYLE_AUTO, STYLE_PLAN, mode_style, style_from_label, style_label
-        from src.coco.gui.EndgameTab import RUN_CAPTIONS, TEAM_COLUMN
+        from src.coco.gui.EndgameTab import BUFF_COLUMN, RUN_CAPTIONS, TEAM_COLUMN
         teams = [('Hsin', 'Lily', 'Suoming'), ('Aemeath', 'Linnai', 'Mornye'), ('Lucy', 'Rebecca', 'Verina')]
         tab = self.make_tab()
         self.use(tab, *(name for team in teams for name in team))
         tab.catalog = [native(*team) for team in teams]
+        self.enterContext(mock.patch.multiple('src.coco.endgame.planner', generic_entries=lambda _roster: [],
+                                              fill_teams=lambda *_args, **_kwargs: []))  # 只排这三支现成的队
         tab.mode_tabs.set_current(MODE_MATRIX)
-        tab.generic_check.setChecked(False)
 
         def row_of(key):
             return next(row for row in tab.plan.rows if row.key == key)
@@ -373,7 +355,13 @@ class EndgameTabTest(unittest.TestCase):
 
         self.assertIn('(手选)', slot_text())
         self.assertEqual(tab.style_combo.currentText(), STYLE_PLAN)
-        self.assertTrue(all(widget.isHidden() for widget in tab.matrix_retry_widgets))
+        self.assertFalse(any(widget.isHidden() for widget in tab.matrix_plan_widgets))
+        tab.options['matrix_buffs'] = {team_key(MATRIX_SINGULARITY, first.entry.members): 2}
+
+        def buff_cell():
+            return tab.plan_table.cellWidget(tab.plan.rows.index(row_of(first.key)), BUFF_COLUMN)
+
+        self.assertTrue(buff_cell().isEnabled())
         self.assertEqual(tab.matrix_caption.text(), RUN_CAPTIONS[MODE_MATRIX][STYLE_PLAN])
         # 下拉里全自动分析标着「测试」, 存盘的还是原来的值
         self.assertIn('测试', style_label(STYLE_AUTO))
@@ -385,8 +373,11 @@ class EndgameTabTest(unittest.TestCase):
         self.assertNotIn('(手选)', slot_text())
         self.assertEqual(tab.options['manual_teams'], {slot: team_value(other)})  # 手选的留着
         self.assertTrue(tab.auto_button.isHidden())
+        self.assertTrue(tab.advanced_check.isHidden() and tab.generic_check.isHidden())  # 这两个开关全自动不看
         self.assertTrue(tab.add_team_buttons[MATRIX_SINGULARITY].isHidden())
-        self.assertFalse(any(widget.isHidden() for widget in tab.matrix_retry_widgets))
+        self.assertTrue(all(widget.isHidden() for widget in tab.matrix_plan_widgets))
+        self.assertEqual((buff_cell().currentText(), buff_cell().isEnabled()), ('自动', False))  # 手选的增幅也不看
+        self.assertEqual(list(tab.options['matrix_buffs'].values()), [2])  # 留着, 换回按配队表又用上
         self.assertEqual(tab.matrix_caption.text(), RUN_CAPTIONS[MODE_MATRIX][STYLE_AUTO])
         with mock.patch('src.coco.gui.EndgameTab.show_toast') as toast, \
                 mock.patch.object(tab.team_picker, 'open_for') as opened:
@@ -397,6 +388,7 @@ class EndgameTabTest(unittest.TestCase):
         tab.mode_tabs.set_current(MODE_TOWER)
         self.assertEqual(tab.style_combo.currentText(), STYLE_PLAN)
         self.assertFalse(tab.auto_button.isHidden())
+        self.assertFalse(tab.advanced_check.isHidden() or tab.generic_check.isHidden())
         self.assertEqual(tab.tower_caption.text(), RUN_CAPTIONS[MODE_TOWER][STYLE_PLAN])
         # 矩阵换回按配队表: 手选的又用上
         tab.mode_tabs.set_current(MODE_MATRIX)
@@ -478,7 +470,8 @@ class EndgameTabTest(unittest.TestCase):
         tags = {table.cellWidget(row, AXIS_COLUMN).tag() for row, item in enumerate(tab.plan.rows)
                 if isinstance(item, TeamPick) and item.entry.runs_custom_code}
         self.assertEqual(tags, {'轮椅 · 要下载'})
-        tab.show()
+        with mock.patch.object(tab, '_sync_workshop'):  # 显示时会联网拉工坊索引
+            tab.show()
         self.app.processEvents()
         self.assertFalse(table.isColumnHidden(SUGGEST_COLUMN))
         self.assertEqual(table.verticalScrollBar().maximum(), 0)
@@ -615,6 +608,29 @@ class EndgameTabTest(unittest.TestCase):
         self.assertEqual(tab.plan.rows[0].issues, ())
         self.assertEqual(tab.plan.rows[1].issues, ('丽贝卡要给第 1 队献祭',))
 
+    def test_follow_the_workshop(self):
+        """打开这页在后台拉工坊索引: 内容变了就重读目录; 没变、正在拉、正在自动打的时候不动。"""
+        tab = self.matrix_tab([('Hsin', 'Lily', 'Suoming')])
+        stamp, works, running = [('旧', ())], [], []
+        tab.catalog_stamp, tab.catalog_loading, tab.busy = ('旧', ()), False, False
+        with mock.patch.object(tab, '_load_catalog') as load, \
+                mock.patch.object(tab, '_run_in_background', lambda work, done: works.append((work, done))), \
+                mock.patch.object(tab, '_matrix_task', lambda: 'matrix'), \
+                mock.patch('ok.ui.qt.tasks.tasks_page.task_active', lambda task: task in running), \
+                mock.patch('src.coco.gui.EndgameTab.catalog_stamp', lambda: stamp[0]):
+            tab._sync_workshop()
+            tab._sync_workshop()  # 还没拉完
+            self.assertEqual(len(works), 1)
+            works[0][1](None, None)
+            load.assert_not_called()
+            tab._sync_workshop()
+            stamp[0] = ('新', ())
+            works[1][1](None, None)
+            load.assert_called_once()
+            running.append('matrix')
+            tab._sync_workshop()
+            self.assertEqual(len(works), 2)
+
     def test_matrix_drag_rows(self):
         """按住一行拖到别的位置: 人、轴、算力支援跟着走, 中间的顺着挪, 别的行不变; 只在同一个子模式里;
         能拖的行画成卡片, 鼠标移上去整行亮; 下拉短按照常弹开; 全自动分析、别的玩法不能拖。"""
@@ -625,7 +641,7 @@ class EndgameTabTest(unittest.TestCase):
                  ('Camellya', 'Sanhua', 'Baizhi')]
         tab = self.matrix_tab(teams, 'Roccia', 'Xiangliyao', 'Phoebe')
         tab.resize(1500, 900)
-        with mock.patch.object(tab, '_load_catalog'):  # 显示时会去读这台机器上的轴目录
+        with mock.patch.object(tab, '_load_catalog'), mock.patch.object(tab, '_sync_workshop'):  # 显示时会读这台机器上的轴目录、联网
             tab.show()
         self.addCleanup(tab.hide)
         self.app.processEvents()

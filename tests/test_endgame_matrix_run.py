@@ -24,7 +24,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ok import TaskDisabledException  # noqa: E402
 from src.char.BaseChar import Elements, SwitchPriority  # noqa: E402
 from src.coco.endgame.axis_catalog import (  # noqa: E402
-    KIND_ADVANCED, KIND_FILL, KIND_GENERIC, KIND_NATIVE, KIND_WHEELCHAIR, MODE_MATRIX, SOURCE_WORKSHOP, AxisEntry,
+    KIND_ADVANCED, KIND_FILL, KIND_GENERIC, KIND_NATIVE, KIND_NORMAL, KIND_WHEELCHAIR, MODE_MATRIX,
+    SOURCE_WORKSHOP, AxisEntry,
 )
 from src.coco.endgame.characters import ROVER  # noqa: E402
 from src.coco.endgame.matrix_buffs import (  # noqa: E402
@@ -33,8 +34,9 @@ from src.coco.endgame.matrix_buffs import (  # noqa: E402
 from src.coco.endgame.matrix_run import (  # noqa: E402
     LOW_SKIP, LOW_TEMPLATE, PAGE_BOOSTS, PAGE_BUFF, PAGE_DIALOG, PAGE_HUB, PAGE_LIST, PAGE_MAIN, PAGE_MATRIX,
     PAGE_OVERWRITE, PAGE_PERIODIC, PAGE_RESULT, PAGE_TEAM, PAGE_UNKNOWN, PAGE_WORLD, RETRY_COCO, RETRY_FLOOR,
-    RETRY_SAME, RETRY_SWAP, Attempt, MatrixJob, MatrixResult, Overwrite, Page, TeamInfo, any_team_left, can_field,
-    check_team_score, choose_team, coco_of, coco_step, fill_result, find_team_row, next_try, parse_current_score,
+    RETRY_MIDDLE, RETRY_SAME, RETRY_SWAP, Attempt, MatrixJob, MatrixResult, Overwrite, Page, TeamInfo, any_team_left, can_field,
+    check_team_score, choose_team, coco_of, coco_step, fill_result, find_team_row, middle_of, next_try,
+    parse_current_score,
     parse_members, parse_overwrite, parse_page, parse_result, parse_team_info, parse_total_score, portrait_x, refund,
     retry_gain, settle_unseen, skipped_low, spend, template_members, total_settled, underperformed, worth_trying,
 )
@@ -91,6 +93,7 @@ def coco(*members, score=60.0, rover_form=None, char_modes=None, name='椰果'):
 
 FIRE = team('Changli', 'Mortefi', 'Verina', score=90)  # 主C热熔
 FIRE_COCO = coco('Changli', 'Mortefi', 'Verina')  # 同一队的椰果轴
+FIRE_MIDDLE = replace(FIRE, entry=replace(FIRE.entry, kind=KIND_NORMAL, style='advanced', name='进阶'))  # 同一队的进阶轴
 ICE = team('Carlotta', 'Zhezhi', 'ShoreKeeper', score=80)  # 主C冷凝
 ICE_COCO = coco('Carlotta', 'Zhezhi', 'ShoreKeeper')
 ELEC = team('Calcharo', 'Yinlin', 'Baizhi', score=70)  # 主C导电
@@ -541,8 +544,8 @@ class BuffTest(unittest.TestCase):
         changli = MatrixJob(MATRIX_SINGULARITY, 1, team('Changli', 'Lupa', 'Brant'))
         self.assertEqual(self.run_buff(None, {1, 2, 3, 4}, titles=self.TITLES, job=changli, auto=True, default=4)[1],
                          [x4, '确认'])
-        # 配队表里单独选了的照选的; 按配队表打(不是全自动分析)不按体系选, 用默认第几个
-        self.assertEqual(self.run_buff('谐度破坏强化', {1, 2, 3, 4}, titles=self.TITLES, job=hsin, auto=True)[1],
+        # 按配队表打(不是全自动分析)不按体系选: 配队表里单独选了的照选的, 没选的用默认第几个
+        self.assertEqual(self.run_buff('谐度破坏强化', {1, 2, 3, 4}, titles=self.TITLES, job=hsin)[1],
                          [x4, '确认'])
         self.assertEqual(self.run_buff(None, {1, 2, 3, 4}, titles=self.TITLES, job=hsin, default=2)[1], [x2, '确认'])
 
@@ -583,8 +586,6 @@ class BuffTest(unittest.TestCase):
         self.assertEqual(self.run_buff(None, {1, 2, 3, 4}, titles=self.TITLES, job=replace(hsin, card='基础伤害强化'),
                                        auto=True, cards=self.S18, last='基础伤害强化')[1], [x3, '确认'])
         self.assertIn('这次照样带「基础伤害强化」', self.logs)
-        self.assertEqual(self.run_buff('谐度破坏强化', {1, 2, 3, 4}, titles=self.TITLES, job=hsin, auto=True,
-                                       cards=self.S18)[1], [x4, '确认'])
         # 这期的卡没存说明: 照主C体系
         self.assertEqual(self.run_buff(None, {1, 2, 3, 4}, titles=self.TITLES, job=hsin, auto=True, cards={})[1],
                          [x3, '确认'])
@@ -653,11 +654,23 @@ class BuffTest(unittest.TestCase):
 
     def test_buff_choice_follows_the_team(self):
         settings = {'matrix_buffs': {team_key(MATRIX_SINGULARITY, FIRE.members): '通用强化'}}
-        task = SimpleNamespace(settings=settings, sub=MATRIX_SINGULARITY)
+        task = SimpleNamespace(settings=settings, sub=MATRIX_SINGULARITY, auto=False)
         self.assertEqual(MatrixTask.buff_choice(task, MatrixJob(MATRIX_SINGULARITY, 15, FIRE)), '通用强化')
         self.assertIsNone(MatrixTask.buff_choice(task, MatrixJob(MATRIX_SINGULARITY, 15, ICE)))
         task.sub = MATRIX_STABLE  # 稳态协议另存
         self.assertIsNone(MatrixTask.buff_choice(task, MatrixJob(MATRIX_STABLE, 1, FIRE)))
+
+    def test_auto_ignores_the_page(self):
+        """12-31 用户: 全自动分析不看页面上的设置, 都按自己的推理来: 手选的增幅、默认第几个、避不避怪抗。"""
+        task = SimpleNamespace(settings={'matrix_buffs': {team_key(MATRIX_SINGULARITY, FIRE.members): '通用强化'}},
+                               sub=MATRIX_SINGULARITY, CONFIG_BUFF=MatrixTask.CONFIG_BUFF,
+                               CONFIG_RESIST=MatrixTask.CONFIG_RESIST,
+                               config={MatrixTask.CONFIG_BUFF: 3, MatrixTask.CONFIG_RESIST: False})
+        for auto, choice, position, resist in ((False, '通用强化', 3, False), (True, None, 1, True)):
+            task.auto = auto
+            self.assertEqual(MatrixTask.buff_choice(task, MatrixJob(MATRIX_SINGULARITY, 15, FIRE)), choice)
+            self.assertEqual(MatrixTask.buff_position(task), position)
+            self.assertEqual(MatrixTask.avoid_resisted(task), resist)
 
 
 def model_task(auto, rehearsal=False, sub=MATRIX_SINGULARITY):
@@ -667,13 +680,14 @@ def model_task(auto, rehearsal=False, sub=MATRIX_SINGULARITY):
     store = SimpleNamespace(add=lambda record: reads.append(('add', record)), save=lambda: None)
     task = SimpleNamespace(
         sub=sub, auto=auto, store=store, season=None, pending=None, start_progress=None, fixed_lineups=[ICE],
-        config={MatrixTask.CONFIG_RETRY: 4, MatrixTask.CONFIG_REHEARSAL: rehearsal, MatrixTask.CONFIG_RESIST: True},
-        CONFIG_RETRY=MatrixTask.CONFIG_RETRY, CONFIG_REHEARSAL=MatrixTask.CONFIG_REHEARSAL,
+        config={MatrixTask.CONFIG_REHEARSAL: rehearsal, MatrixTask.CONFIG_RESIST: True},
+        CONFIG_REHEARSAL=MatrixTask.CONFIG_REHEARSAL,
         CONFIG_RESIST=MatrixTask.CONFIG_RESIST, log_info=lambda message: reads.append(('log', message)),
         read_season=lambda: reads.append('season') or season,
         read_progress=lambda info: reads.append('progress') or Progress(2, 1, 0.5), templates_for=lambda members: (),
         code_of=lambda entry: '')
-    return bind(task, 'reads_model', 'retry_limit', 'check_progress', 'finish_pending', 'flush_pending'), reads
+    return bind(task, 'reads_model', 'retry_limit', 'check_progress', 'finish_pending', 'flush_pending',
+                'avoid_resisted'), reads
 
 
 def steps_of(reads):
@@ -817,7 +831,7 @@ class SetupTeamTest(unittest.TestCase):
         task = SimpleNamespace(
             sub=MATRIX_SINGULARITY, auto=False, pools=pools(), fatigue={}, banned=set(), rover_form=None, scanned=True,
             planned={}, aid_groups=[], config=level_config(low=low, **{MatrixTask.CONFIG_RESIST: True}),
-            CONFIG_RESIST=MatrixTask.CONFIG_RESIST, name='自动矩阵', levels=dict(levels or {}), chosen=(),
+            avoid_resisted=lambda: True, name='自动矩阵', levels=dict(levels or {}), chosen=(),
             **LEVEL_ATTRS,
             read_page=lambda: Page(PAGE_TEAM), info_set=lambda *args: None,
             log_info=lambda message: calls.append(('log', message)),
@@ -2274,6 +2288,24 @@ class CocoRuleTest(unittest.TestCase):
         self.assertEqual(coco_step(self.tries(99999), None, 2, 4), RETRY_COCO)  # 估不出轮椅轴的分: 当没到
         self.assertIsNone(coco_step([], 10000, 2, 4))
 
+    def test_middle_step(self):
+        """12-31 用户: 椰果轴凹两次没到 → 进阶轴 → 还没到 → 轮椅轴。"""
+        self.assertEqual(coco_step(self.tries(7000), 10000, 2, 4, True), RETRY_COCO)
+        self.assertEqual(coco_step(self.tries(7000, 8000), 10000, 2, 4, True), RETRY_MIDDLE)
+        once, twice = self.tries(7000, 8000, 9000), self.tries(7000, 8000, 9000, 9100)  # 后面 1 / 2 次是进阶轴
+        self.assertEqual(coco_step(once, 10000, 2, 4, False, once[2:]), RETRY_COCO)  # 进阶轴也打两次
+        self.assertEqual(coco_step(twice, 10000, 2, 4, False, twice[2:]), RETRY_FLOOR)
+        self.assertEqual(coco_step(once, 10000, 2, 3, False, once[2:]), RETRY_FLOOR)  # 只剩一局: 留给保底
+        self.assertIsNone(coco_step(self.tries(7000, 8000, 10500), 10000, 2, 4, False, self.tries(10500)))  # 进阶轴打到了
+        self.assertEqual(coco_step(self.tries(7000, 8000), 10000, 2, 2, True), RETRY_FLOOR)  # 只剩一局: 留给保底
+
+    def test_middle_of(self):
+        mixed = Pools(ranked=[FIRE, ICE], natives=[], manual={}, middle=[FIRE_MIDDLE])
+        self.assertIs(middle_of(mixed, FIRE), FIRE_MIDDLE)
+        self.assertIsNone(middle_of(mixed, ICE))
+        self.assertIsNone(middle_of(mixed, FIRE_MIDDLE))  # 这队最稳的就是进阶轴: 它自己保底
+        self.assertIsNone(middle_of(pools(), FIRE))
+
     def test_coco_of(self):
         mixed = Pools(ranked=[FIRE, ICE], natives=[], manual={},
                       advanced=[FIRE_COCO, coco('Carlotta', 'Zhezhi', 'ShoreKeeper')])
@@ -2298,9 +2330,7 @@ class CocoRuleTest(unittest.TestCase):
         logs = []
         task = SimpleNamespace(sub=MATRIX_SINGULARITY, auto=True, log_info=logs.append,
                                pools=Pools(ranked=[FIRE, ICE], natives=[], manual={}, advanced=[FIRE_COCO]),
-                               config={MatrixTask.CONFIG_RETRY: 4, MatrixTask.CONFIG_COCO: 2,
-                                       MatrixTask.CONFIG_TARGET: 0, **config},
-                               CONFIG_RETRY=MatrixTask.CONFIG_RETRY, CONFIG_COCO=MatrixTask.CONFIG_COCO,
+                               config={MatrixTask.CONFIG_TARGET: 0, **config},
                                CONFIG_TARGET=MatrixTask.CONFIG_TARGET)
         return bind(task, 'coco_job', 'coco_limit', 'retry_limit', 'target_score'), logs
 
@@ -2316,10 +2346,25 @@ class CocoRuleTest(unittest.TestCase):
         manual = MatrixJob(MATRIX_SINGULARITY, 5, FIRE, manual=True)
         self.assertIs(task.coco_job(manual, ''), manual)
 
+    def test_coco_job_with_middle(self):
+        task, logs = self.make_task()
+        task.pools.middle = [FIRE_MIDDLE]
+        job = task.coco_job(MatrixJob(MATRIX_SINGULARITY, 5, FIRE), '第 5 队')
+        self.assertEqual([job.candidate, job.middle, job.floor], [FIRE_COCO, FIRE_MIDDLE, FIRE])
+        task.pools.advanced = []  # 没有椰果轴: 从进阶轴开始
+        job = task.coco_job(MatrixJob(MATRIX_SINGULARITY, 5, FIRE), '第 5 队')
+        self.assertEqual([job.candidate, job.middle, job.floor], [FIRE_MIDDLE, None, FIRE])
+        self.assertEqual(logs, ['第 5 队: 有椰果轴, 先用它凹(最多 2 次), 没到轮椅轴的估分换进阶轴打(最多 2 次), 还没到再用轮椅轴打一次保底',
+                                '第 5 队: 有进阶轴, 先用它打(最多 2 次), 没到轮椅轴的估分再用轮椅轴打一次保底'])
+        task.pools.advanced = [FIRE_COCO]  # 这队没有轮椅轴, 挑到的就是进阶轴: 椰果凹不出来用它保底
+        job = task.coco_job(MatrixJob(MATRIX_SINGULARITY, 5, FIRE_MIDDLE), '')
+        self.assertEqual([job.candidate, job.middle, job.floor], [FIRE_COCO, None, FIRE_MIDDLE])
+
     def test_coco_job_off(self):
-        """不凹: 设成 0、不重打(凹不出来没局保底)、「到多少分停」、按配队表打。"""
-        for config, auto in (({MatrixTask.CONFIG_COCO: 0}, True), ({MatrixTask.CONFIG_RETRY: 0}, True),
-                             ({MatrixTask.CONFIG_TARGET: 58000}, True), ({}, False)):
+        """不凹: 「到多少分停」、按配队表打。以前存着的次数(页面上去掉了)全自动不看。"""
+        task, _logs = self.make_task(**{'椰果轴凹几次': 0, '打差了重打几次': 0})
+        self.assertIs(task.coco_job(MatrixJob(MATRIX_SINGULARITY, 5, FIRE), '').candidate, FIRE_COCO)
+        for config, auto in (({MatrixTask.CONFIG_TARGET: 58000}, True), ({}, False)):
             task, logs = self.make_task(**config)
             task.auto = auto
             job = MatrixJob(MATRIX_SINGULARITY, 5, FIRE)
@@ -2337,7 +2382,7 @@ class ExpectedPointsTest(unittest.TestCase):
             record = FightRecord(season.key, members, Progress(2, 2, 0.75), 13713, chain=chain,
                                  chains={'Hiyuki': chain}, time=time.time())
             task = SimpleNamespace(store=MatrixStore([season], [record] * 8), season=season, roster=roster, config={},
-                                   CONFIG_RESIST='x', templates_for=lambda order: (), code_of=lambda entry: None)
+                                   avoid_resisted=lambda: True, templates_for=lambda order: (), code_of=lambda entry: None)
             for candidate in (coco(*members), team(*members)):
                 job = SimpleNamespace(entry=candidate.entry, order=members, card='')
                 points, low = MatrixTask.points_range(task, job, Progress(2, 2, 0.75))
@@ -2350,8 +2395,8 @@ class ImproveSlotTest(unittest.TestCase):
 
     def make(self, first, outcomes, expected=10000.0, limit=4, back=True, swap=None, fallen=False, restarts=0,
              ranking=(), card='', tried=(), luck=0, spread=0.2, coco=0, estimates=None, swap_coco=False, pages=None,
-             low=None):
-        """ranking: 第一次选卡时按伤害构成排的 [(卡名, 倍数)]; card: 第一次带的; tried: 学习记录里这队这期带过的卡;
+             low=None, middle=''):
+        """middle: 'after' = 椰果轴后面还有进阶轴; 'first' = 没有椰果轴, 第一次用进阶轴打。ranking: 第一次选卡时按伤害构成排的 [(卡名, 倍数)]; card: 第一次带的; tried: 学习记录里这队这期带过的卡;
         luck: 打得不差再打一局至少要估多拿多少分(0 = 不这么打); spread: 学到的这队同一个位置重打的浮动;
         coco: 椰果轴凹几次(> 0 时第一次用 A 队的椰果轴打, 轮椅轴保底); estimates: 按轴的类型估分 {类型: 分}, 别的按 expected;
         swap_coco: 第一次用 A 队的轮椅轴打, 换上来的 B 队才有椰果轴; pages: 走真的 back_to_slot, 页面用这个 RetryPages。"""
@@ -2360,6 +2405,9 @@ class ImproveSlotTest(unittest.TestCase):
         outcomes = iter(outcomes)
         first_job = MatrixJob(MATRIX_SINGULARITY, 5, FIRE_COCO, floor=FIRE) if coco and not swap_coco \
             else MatrixJob(MATRIX_SINGULARITY, 5, FIRE)
+        if middle:
+            first_job = replace(first_job, middle=FIRE_MIDDLE) if middle == 'after' \
+                else replace(first_job, candidate=FIRE_MIDDLE)
         jobs = {'A': first_job, 'B': MatrixJob(MATRIX_SINGULARITY, 5, ICE)}
 
         def target(step, slot):
@@ -2413,7 +2461,7 @@ class ImproveSlotTest(unittest.TestCase):
             note_slot=lambda slot: calls.append(('定', slot.best_score, len(slot.attempts))),
             leave_slot=lambda slot: calls.append('去下一队') or True)
         bind(task, 'retry_reason', 'fight_notes', 'card_retry', 'luck_retry', 'coco_retry', 'coco_target',
-             'coco_job', 'swap_coco', 'floor_points')
+             'coco_job', 'swap_coco', 'floor_points', 'hard_tries', 'slot_retries')
         if pages is not None:
             pages.at, pages.score = 'result', first
             pages.attach(task)
@@ -2581,6 +2629,46 @@ class ImproveSlotTest(unittest.TestCase):
         self.assertEqual(self.axes, [KIND_WHEELCHAIR])
         self.assertTrue(any('椰果轴凹了 2 次(7000; 局里重开 1 次)' in line for line in self.logs))
 
+    def test_coco_middle_floor(self):
+        """椰果凹满 2 次 → 进阶轴 2 次 → 轮椅轴保底; 换的几局都带凹的时候那张卡。"""
+        ok, calls, _ = self.make(7000, [8000, 9000, 9100, 9500], coco=2, estimates=self.WHEEL, card='通用强化', middle='after')
+        self.assertEqual(self.axes, [KIND_ADVANCED, KIND_NORMAL, KIND_NORMAL, KIND_WHEELCHAIR])
+        self.assertEqual(self.budgets, [0, 1, 0, None])  # 进阶轴局里倒人重开也算一次; 轮椅轴那局照常重开
+        self.assertEqual([call for call in calls if call[0] == '编'][1:], [('编', FIRE_LABEL, '通用强化')] * 3)
+        self.assertEqual(calls[-2:], [('定', 9500, 5), '去下一队'])
+        self.assertTrue(any('进阶轴再打一次' in line for line in self.logs), self.logs)
+        self.assertTrue(any('椰果轴凹了 2 次(7000、8000), 没到轮椅轴估的 10000 → 换进阶轴打' in line
+                            and '保底' not in line for line in self.logs), self.logs)
+        self.assertTrue(any('椰果轴凹了 2 次(7000、8000), 进阶轴打了 2 次(9000、9100), 没到轮椅轴估的 10000 → 换轮椅轴打一次保底' in line
+                            for line in self.logs), self.logs)
+
+    def test_middle_hits(self):
+        """进阶轴打到了轮椅轴的估分: 不用保底。"""
+        ok, calls, _ = self.make(7000, [8000, 10500], coco=2, estimates=self.WHEEL, middle='after')
+        self.assertEqual(self.axes, [KIND_ADVANCED, KIND_NORMAL])
+        self.assertTrue(any('进阶轴打出 10500' in line and '不用保底' in line for line in self.logs), self.logs)
+
+    def test_middle_first(self):
+        """没有椰果轴: 进阶轴打两次(次数不跟椰果轴的设置走), 没到就轮椅轴保底。"""
+        ok, calls, _ = self.make(7000, [8000, 9500], coco=5, estimates=self.WHEEL, middle='first')
+        self.assertEqual(self.axes, [KIND_NORMAL, KIND_WHEELCHAIR])
+        self.assertTrue(any('进阶轴打了 2 次(7000、8000), 没到轮椅轴估的 10000 → 换轮椅轴打一次保底' in line for line in self.logs))
+        ok, calls, _ = self.make(10500, [], coco=2, estimates=self.WHEEL, middle='first')
+        self.assertEqual(self.axes, [])
+
+    def test_middle_tries_count_apart(self):
+        """三级都有的队进阶轴那几次另算: 椰果 2、进阶 2、轮椅 1 都打差了, 轮椅轴还能补一次, 再不行换队。"""
+        ok, calls, _ = self.make(3000, [3100, 3200, 3300, 3400, 3500, 11000], coco=2, estimates=self.WHEEL, swap='B',
+                                 middle='after')
+        self.assertEqual(self.axes, [KIND_ADVANCED, KIND_NORMAL, KIND_NORMAL] + [KIND_WHEELCHAIR] * 3)  # B 队也是轮椅轴
+        self.assertEqual(calls[-2:], [('定', 11000, 7), '去下一队'])
+
+    def test_middle_not_played_not_counted(self):
+        """椰果轴一次就凹出来了: 进阶轴没打, 再打一局(多拿分)还是最多 limit 次。"""
+        ok, calls, _ = self.make(12000, [12100, 12200], coco=2, expected=12000.0, estimates=self.WHEEL, limit=2,
+                                 luck=1, middle='after')
+        self.assertEqual(self.axes, [KIND_ADVANCED] * 2)
+
     def test_coco_keeps_a_floor_try(self):
         """只能多打 1 次: 不再凹, 留给轮椅轴保底。"""
         ok, calls, _ = self.make(7000, [9000], coco=3, limit=1, estimates=self.WHEEL)
@@ -2677,7 +2765,7 @@ class RetryStepsTest(unittest.TestCase):
         task = SimpleNamespace(fatigue={'Changli': 0, 'Mortefi': 0, 'Verina': 1, 'Carlotta': 1}, roster=None,
                                excluded=lambda: {'Lucy'}, season=object(), store=object(), config={}, fixed_lineups=[],
                                sub=MATRIX_SINGULARITY,
-                               CONFIG_RESIST=MatrixTask.CONFIG_RESIST, templates_for=lambda members: set(), pools=None,
+                               avoid_resisted=lambda: True, templates_for=lambda members: set(), pools=None,
                                rover_form=None, remaining_teams=lambda index: None, log_info=lambda message: None,
                                expected_points=lambda job, start: 12000.0, code_of=lambda entry: '')
         slot = self.slot()

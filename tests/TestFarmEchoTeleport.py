@@ -252,18 +252,20 @@ class TestFarmEchoTeleport(unittest.TestCase):
         task = make_task(nightmare_cfg)
         self.assertEqual(task._boss_profile(), 'Nightmare: Hecate')
 
-    def test_non_16_9_portrait_falls_back_to_coco_boss_book(self):
+    def test_non_16_9_portrait_uses_scaled_boss_picker(self):
         sample = boss_picker.catalog(boss_picker.FIELD)[11][1]
         task = make_task({'Teleport to Boss': 'Boss Challenge', '_field_portrait': 11})
         task._portrait_target = (boss_picker.FIELD, 11, '芬莱克', sample)
         task._wait_book_destination = Mock(return_value=False)
-        ultrawide = np.zeros((1080, 2560, 3), dtype=np.uint8)  # 21:9 ultrawide
-        with patch.object(StaticGameLangFarm, 'frame', new_callable=PropertyMock, return_value=ultrawide), \
-                patch.object(boss_book, 'open_category') as open_category, \
-                patch.object(boss_book, 'click_boss', return_value='芬莱克') as click_boss:
+        button = Box(1800, 500, 45, 60, name='boss_proceed')
+        with patch.object(StaticGameLangFarm, 'width', new_callable=PropertyMock, return_value=1920), \
+                patch.object(StaticGameLangFarm, 'height', new_callable=PropertyMock, return_value=1200), \
+                patch.object(boss_picker.BossRows, 'select', return_value=button) as select:
             self.assertFalse(task.teleport_to_configured_boss())
-        open_category.assert_called_once_with(task, 'qiangdi')
-        click_boss.assert_called_once_with(task, 'qiangdi', '芬莱克', 11)
+        select.assert_called_once_with(task, boss_picker.FIELD, '芬莱克', sample)
+        task.open_boss_book.assert_not_called()
+        task.click.assert_any_call(460, 529, name='qiangdi', after_sleep=2)
+        task.click.assert_any_call(button, after_sleep=.8)
         task.wait_click_travel.assert_called_once_with()
 
     def test_portrait_selection_persists_across_config_reloads_and_migrates_legacy_disk_json(self):

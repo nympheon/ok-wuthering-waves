@@ -37,6 +37,7 @@ from src.coco.endgame.last_runs import save_last_run
 from src.coco.endgame.planner import WASTES_HALVES, WASTES_LABELS, WASTES_LOWER, WASTES_UPPER, plan_wastes
 from src.coco.endgame.roster import load_roster
 from src.coco.endgame.settings import load_settings, mode_style, plan_options, style_label
+from src.coco.endgame.workshop_sync import follow_workshop
 from src.coco.endgame.team_code import (
     ensure_local_copy, note_program_f_press, prepare_team_code, put_opener_on_field, use_team_code,
 )
@@ -206,6 +207,7 @@ class WastesTask(StartCheck, FallenWatch, WWOneTimeTask, BaseCombatTask):
         self.check_screen()
         self.info_set(self.name, '准备配队')
         try:
+            follow_workshop(self)  # 先跟上工坊的更新(新轴、改过的定位)再配队
             jobs = self.prepare_jobs()
             if not jobs:
                 self.log_info('没有要打的层', notify=True)

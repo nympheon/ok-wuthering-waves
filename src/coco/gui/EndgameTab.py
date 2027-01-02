@@ -30,7 +30,7 @@ from src.coco.gui.portraits import (
 )
 from src.coco.thread_priority import set_background_thread_priority
 from src.coco.endgame.axis_catalog import (
-    KIND_ADVANCED, KIND_FILL, KIND_GENERIC, KIND_LABELS, KIND_NORMAL, KIND_WHEELCHAIR,
+    KIND_ADVANCED, KIND_FILL, KIND_GENERIC, KIND_LABELS, KIND_NORMAL, KIND_WASTES_UPPER, KIND_WHEELCHAIR,
     KIND_NATIVE, MODE_MATRIX, MODE_TOWER, MODE_WASTES, build_catalog, catalog_stamp, refresh_workshop_codes,
 )
 from src.coco.endgame.characters import (
@@ -56,6 +56,7 @@ from src.coco.endgame.matrix_aid import AID_USES
 from src.coco.endgame.matrix_buffs import BUFF_COUNT, load_titles, stored_choices, team_key, with_choice
 from src.coco.endgame.matrix_cards import AID_GAIN, AID_TITLE
 from src.coco.endgame.tower_run import load_effects
+from src.coco.endgame.workshop_sync import sync_workshop
 from src.coco.endgame.wastes_run import load_features, load_monsters, load_resist
 from src.coco.endgame.wastes_tokens import (
     AUTO as TOKEN_AUTO, GOLD as TOKEN_GOLD, catalog as token_catalog, find_token, load_gold, pick_label,
@@ -115,6 +116,7 @@ class EndgameTab(EndgameRuns, CustomTab):
         self._has_workshop_cache = False
         self.catalog_loading = False
         self._catalog_pending = False
+        self.syncing = False  # 正在后台跟工坊的更新(_sync_workshop)
         self.busy = False
         self.plan = None
         self.tiles = {}
@@ -913,7 +915,7 @@ class EndgameTab(EndgameRuns, CustomTab):
         self._refresh_run_header()
 
     def _update_style_view(self):
-        """跟着打法: 全自动分析不看手选, 藏起「全部改回自动」和矩阵加队; 自动打那张卡的说明、矩阵重打次数跟着换。"""
+        """跟着打法: 全自动分析不看手选, 藏起「全部改回自动」、两个开关、矩阵加队、矩阵的增幅默认和避开怪抗; 自动打那张卡的说明跟着换。"""
         mode = self._current_mode()
         auto = is_auto(self.options, mode)
         stable = matrix_stable(self.options)
@@ -921,11 +923,13 @@ class EndgameTab(EndgameRuns, CustomTab):
             button.setVisible(mode == MODE_MATRIX and not auto and (stable or sub != MATRIX_STABLE))
         self.auto_button.setVisible(not auto)
         self.auto_notice.setVisible(auto)
+        for check in (self.advanced_check, self.generic_check):  # 全自动分析不看这两个开关(settings.for_style)
+            check.setVisible(not auto)
         for card_mode, label in ((MODE_TOWER, self.tower_caption), (MODE_MATRIX, self.matrix_caption),
                                  (MODE_WASTES, self.wastes_caption)):
             label.setText(RUN_CAPTIONS[card_mode][mode_style(self.options, card_mode)])
-        for widget in self.matrix_retry_widgets:
-            widget.setVisible(is_auto(self.options, MODE_MATRIX))
+        for widget in self.matrix_plan_widgets:
+            widget.setVisible(not is_auto(self.options, MODE_MATRIX))
 
     def _on_style_changed(self, label):
         """打法改的是当前这个本的; 配队表跟着重排(全自动分析不看手选, 深塔按怪的抗性排)。label 是下拉里显示的名字。"""
@@ -961,6 +965,7 @@ class EndgameTab(EndgameRuns, CustomTab):
     def showEvent(self, event):
         super().showEvent(event)
         self._load_catalog()
+        self._sync_workshop()
         self._sync_tower_options()
         self._sync_matrix_options()
         self._sync_wastes_options()
@@ -1022,8 +1027,28 @@ class EndgameTab(EndgameRuns, CustomTab):
             self.catalog_stamp, self.catalog = result
             self._has_workshop_cache = self.catalog_stamp[0] is not None
             self._replan()
+            self._reload_if_changed()
 
         self._run_in_background(work, done)
+
+    def _reload_if_changed(self):
+        """工坊索引缓存的内容变了就重读目录(正在读、正在下载的等它完, 完了会再来看)。"""
+        if not self.catalog_loading and not self.busy and self.catalog_stamp != catalog_stamp():
+            self._load_catalog()
+
+    def _sync_workshop(self):
+        """打开这页时在后台跟上工坊的更新, 不用玩家点刷新(几分钟内拉过的不拉); 连不上照用上次的。正在自动打的时候不拉。"""
+        from ok.ui.qt.tasks.tasks_page import task_active
+        if self.syncing or any(task is not None and task_active(task)
+                               for task in (self._tower_task(), self._matrix_task(), self._wastes_task())):
+            return
+        self.syncing = True
+
+        def done(_result, _error):
+            self.syncing = False
+            self._reload_if_changed()
+
+        self._run_in_background(sync_workshop, done)
 
     def _set_status(self, text):
         """配队表上面那行: 只在读目录、拉索引、下载、出错、还没拉过工坊索引时有字, 平时藏起来。"""
@@ -1393,7 +1418,8 @@ class EndgameTab(EndgameRuns, CustomTab):
         if entry.runs_custom_code:
             byline = ' '.join(part for part in (entry.author, entry.version) if part)
             title = f'{entry.title}  ({byline})' if byline else entry.title
-            newer = ('这个包有更新的版本, 自动排不挑它',) if candidate.superseded else ()
+            why = '只给海墟上半手选, 自动排不挑它' if entry.kind == KIND_WASTES_UPPER else '这个包有更新的版本, 自动排不挑它'
+            newer = (why,) if candidate.superseded else ()
             detail = '  ·  '.join((f'{team}  {chains}',) + candidate.warnings + newer)
             tag = f'{kind_text(entry)} · {code_status_label(entry)}'
         else:
@@ -1406,7 +1432,8 @@ class EndgameTab(EndgameRuns, CustomTab):
         words += list(entry.members)
         return PickChoice(value=axis_id(entry), title=title, detail=detail, tag=tag, tip=self._choice_tip(candidate),
                           order=candidate.order, rover_form=form, team=(entry.team_key, form),
-                          units=frozenset(member_unit(name, form) for name in entry.members), kind=entry.kind,
+                          units=frozenset(member_unit(name, form) for name in entry.members),
+                          kind=entry.style or entry.kind,
                           local=code_status(entry) in (CODE_LIVE, CODE_VARIANT), search=' '.join(words).casefold())
 
     def _choice_tip(self, candidate):
@@ -1443,6 +1470,12 @@ class EndgameTab(EndgameRuns, CustomTab):
         卡名是自动矩阵在增幅回路页读到的, 还没读过就只写第几个; 选的时候知道卡名就存卡名, 换期以后对不上的打的时候用默认。
         奇点扩张按配队表打的最后多一项算力支援(按位置存, 选了弹窗挑献祭谁); 用不上时(疲劳不满、次数没了)照上面选的卡。"""
         sub = item.key[1]
+        if is_auto(self.options, MODE_MATRIX):  # 全自动分析: 增幅也交给程序挑, 手选的留着, 换回按配队表又用上
+            combo = ComboBox()
+            combo.addItem('自动', None)
+            combo.setToolTip('打的时候按这队的模态和伤害构成挑')
+            combo.setEnabled(False)
+            return combo
         if sub not in self._buff_titles:
             self._buff_titles[sub] = load_titles(sub)
         titles = self._buff_titles[sub]
@@ -1462,8 +1495,8 @@ class EndgameTab(EndgameRuns, CustomTab):
                 index = combo.count() - 1
         else:
             index = 0
-        tip = '这队选哪张增幅回路; 默认: 全自动分析按模态和伤害构成挑, 按配队表用「自动矩阵」里设的第几个'
-        if sub == MATRIX_SINGULARITY and not is_auto(self.options, MODE_MATRIX):
+        tip = '这队选哪张增幅回路; 默认: 用「自动矩阵」里设的第几个'
+        if sub == MATRIX_SINGULARITY:
             offered = self.plan.aids.get(item.key) if self.plan is not None else None
             combo.setIconSize(QSize(AID_HEAD * 3 + TEAM_HEAD_GAP * 2, AID_HEAD))
             if offered:

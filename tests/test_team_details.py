@@ -18,7 +18,7 @@ from ok.util.config import Config  # noqa: E402
 from src.char import CustomCharLoader as loader  # noqa: E402
 from src.char.BaseChar import Elements  # noqa: E402
 from src.char.TeamDetails import (  # noqa: E402
-    DetailsError, bump_version, card_html, clean_details, compose_description, guess_rover_form,
+    STYLE_TEXT, DetailsError, bump_version, card_html, clean_details, compose_description, guess_rover_form,
     load_export_drafts, parse_legacy_description, read_details, save_export_draft,
 )
 from src.coco.endgame import axis_catalog  # noqa: E402
@@ -30,6 +30,7 @@ zh = gettext.translation('ok', localedir=Path(__file__).resolve().parents[1] / '
 def raw_details(**changes):
     raw = {
         'scenes': ['tower', 'matrix'],
+        'style': 'wheelchair',
         'any_slot': False,
         'members': [
             {'char': 'Danjin', 'chain': 6, 'weapon': 'other', 'weapon_name': '血誓盟约', 'refine': 5, 'er': 125},
@@ -58,6 +59,17 @@ class CleanDetailsTest(unittest.TestCase):
     def test_general_scene_stands_alone(self):
         details = clean_details(raw_details(scenes=['matrix', 'general']), TEAM)
         self.assertEqual(details['scenes'], ['general'])
+
+    def test_style_is_optional_when_reading_but_needed_to_export(self):
+        # 旧包没有定位, 以后多出来的新定位旧版不认识: 都照样读得出来, 只是没有定位
+        for value in (None, 'something new'):
+            with self.subTest(value):
+                raw = raw_details(style=value)
+                self.assertIsNone(read_details({'details': raw}, TEAM)['style'])
+                with self.assertRaises(DetailsError) as caught:
+                    clean_details(raw, TEAM, need_style=True)
+                self.assertEqual(caught.exception.field, 'style')
+        self.assertEqual(clean_details(raw_details(), TEAM, need_style=True)['style'], 'wheelchair')
 
     def test_rejects_missing_pieces(self):
         cases = {
@@ -96,6 +108,7 @@ class ComposeTest(unittest.TestCase):
         self.assertEqual(text.splitlines(), [
             '丹瑾暗主守岸人 4R 轮椅轴',
             '场景：矩阵/深塔',
+            '定位：轮椅',
             '样本：60丹瑾 61暗主 00守岸人',
             '位置：1号位丹瑾 2号位暗主 3号位守岸人',
             '共效：丹瑾125 守岸人200',
@@ -103,6 +116,29 @@ class ComposeTest(unittest.TestCase):
             '实测：矩阵 6 万分',
             '提醒：守岸人共效要够',
         ])
+
+    def test_style_shows_in_text_and_card(self):
+        for style, word in (('coco', '椰果'), ('advanced', '进阶'), ('wheelchair', '轮椅'), ('wastes_upper', '海墟上半')):
+            with self.subTest(style):
+                details = clean_details(raw_details(style=style), TEAM)
+                text = compose_description(details, zh)
+                self.assertIn(f'定位：{word}', text.splitlines())
+                self.assertIn(f'定位：{word}', card_html(details, zh))
+                self.assertEqual(parse_legacy_description(text, TEAM)['style'], style)
+        without = clean_details(raw_details(style=None), TEAM)
+        self.assertNotIn('定位', compose_description(without, zh))
+        self.assertNotIn('定位', card_html(without, zh))
+
+    def test_every_language_has_the_style_words_without_colliding_with_easy(self):
+        i18n_dir = Path(__file__).resolve().parents[1] / 'i18n'
+        for locale in ('zh_CN', 'zh_TW', 'ja_JP', 'ko_KR', 'es_ES'):
+            tr = gettext.translation('ok', localedir=i18n_dir, languages=[locale]).gettext
+            for key in ('Rotation type', 'All rotation types', 'Rotation type: {value}', 'Pick a rotation type',
+                        *STYLE_TEXT.values()):
+                with self.subTest(locale=locale, key=key):
+                    self.assertNotEqual(tr(key), key)
+        self.assertEqual(zh('Easy'), '简单')
+        self.assertEqual(zh(STYLE_TEXT['wheelchair']), '轮椅')
 
     def test_any_order_and_no_er(self):
         raw = raw_details(any_slot=True)
@@ -370,6 +406,44 @@ class ExportDialogTest(unittest.TestCase):
         dialog.scene_buttons['wastes'].setChecked(True)
         self.assertFalse(dialog.scene_buttons['general'].isChecked())
         self.assertEqual(dialog._checked_details()['scenes'], ['wastes'])
+
+    def test_style_is_single_choice_and_required(self):
+        dialog = self.dialog(raw_details(style=None))
+        self.assertIsNone(dialog._checked_details())
+        dialog.style_buttons['coco'].setChecked(True)
+        dialog.style_buttons['wastes_upper'].setChecked(True)
+        self.assertFalse(dialog.style_buttons['coco'].isChecked())
+        self.assertEqual(dialog._checked_details()['style'], 'wastes_upper')
+
+    def test_workshop_browser_filters_and_shows_style(self):
+        from src.gui.CharacterCodeTab import WorkshopDialog
+        base = {'members': TEAM, 'team': ', '.join(TEAM), 'description': 'x', 'author': 'a', 'version': '1.0.0',
+                'source': 'coco'}
+        codes = [
+            {**base, 'filename': 'a.zip', 'title': 'Wheel', 'details': raw_details()},
+            {**base, 'filename': 'b.zip', 'title': 'Untagged', 'details': raw_details(style=None)},
+            {**base, 'filename': 'c.zip', 'title': 'Plain'},
+            {**base, 'filename': 'd.zip', 'title': 'TaggedCoco', 'style': 'coco'},
+            {**base, 'filename': 'e.zip', 'title': 'DetailsWins', 'style': 'coco', 'details': raw_details()},
+        ]
+        dialog = WorkshopDialog(codes, parent=self.window)
+        self.addCleanup(dialog.deleteLater)
+        # 定位筛选: 椰果只留 d.zip(e.zip 作者填了 wheel 优先)
+        dialog.style_filter_combo.setCurrentIndex(dialog.style_filter_combo.findData('coco'))
+        self.assertEqual([c['filename'] for c in dialog.filtered_codes], ['d.zip'])
+        # 未标注只留 b.zip / c.zip
+        dialog.style_filter_combo.setCurrentIndex(dialog.style_filter_combo.findData('untagged'))
+        self.assertEqual([c['filename'] for c in dialog.filtered_codes], ['b.zip', 'c.zip'])
+        # 全部定位: 右侧详情和悬停提示包含定位, 单元格主体文字保持简洁
+        dialog.style_filter_combo.setCurrentIndex(0)
+        self.assertEqual(len(dialog.filtered_codes), 5)
+        first_pos = next(iter(dialog._cells))
+        dialog.table.setCurrentCell(*first_pos)
+        self.assertIn(dialog.tr(STYLE_TEXT['wheelchair']), dialog.detail_text.toPlainText())
+        item = dialog.table.item(*first_pos)
+        self.assertEqual(item.text(), 'Wheel')
+        self.assertIn(dialog.tr('Rotation type: {value}').format(value=dialog.tr(STYLE_TEXT['wheelchair'])),
+                      item.toolTip())
 
     def test_four_star_has_no_signature(self):
         dialog = self.dialog(raw_details())

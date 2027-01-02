@@ -123,17 +123,31 @@ class GardenTask(WWOneTimeTask, BaseWWTask):
     def _garden_status(cls, texts, *, guide=False):
         """Only a confirmed score can authorize a run or restart. This says nothing about claimed rewards."""
         boxes = list(texts or ())
-        if guide and boxes and all(hasattr(box, 'height') for box in boxes):
-            # At 1440p/4K the guide crop also resolves tiny decorative cipher text below 游历值
-            # and the sparkle star above the score. Drop sub-label noise while keeping real text.
-            max_height = max(box.height for box in boxes)
-            boxes = [
-                box for box in boxes
-                if box.height >= max_height * 0.38
-                or cls.GARDEN_LABEL.search(str(getattr(box, 'name', box)))
-                or cls.GARDEN_CAP.search(str(getattr(box, 'name', box)))
-            ]
         parts = [str(getattr(box, 'name', box)).strip().replace('／', '/') for box in boxes]
+        if guide and len(boxes) in (3, 4) and all(hasattr(b, 'x') for b in boxes):
+            # At 4K a tiny sparkle star above the score can be resolved as a leading single-glyph box.
+            star, score, label = boxes[0], boxes[1], boxes[2]
+            if (re.fullmatch(r'[0-9]{1,4}', parts[1]) and cls.GARDEN_LABEL.fullmatch(parts[2])
+                    and score.y + score.height <= label.y and min(score.confidence, label.confidence) >= 0.9
+                    and star.y + star.height < score.y
+                    and 0 < star.height <= score.height * 0.38 and 0 < star.width <= score.width * 0.5
+                    and len(parts[0]) == 1 and '/' not in parts[0]
+                    and not cls.GARDEN_LABEL.search(parts[0]) and not cls.GARDEN_CAP.search(parts[0])):
+                boxes, parts = boxes[1:], parts[1:]
+        # Tiny decorative print can be recognized just under the guide's points label.
+        # Keep full-size, overlapping or competing readings subject to the usual checks.
+        if (guide and len(boxes) == 3 and all(hasattr(b, 'x') for b in boxes)
+                and re.fullmatch(r'[0-9]{1,4}', parts[0]) and cls.GARDEN_LABEL.fullmatch(parts[1])):
+            score, label, extra = boxes
+            gap = extra.y - (label.y + label.height)
+            if (score.y + score.height <= label.y and min(score.confidence, label.confidence) >= 0.9
+                    and extra.confidence < 0.7 and 0 < extra.height <= label.height / 3
+                    and 0 <= gap <= label.height / 4
+                    and extra.width >= label.width / 2
+                    and label.x <= extra.x < extra.x + extra.width <= label.x + label.width
+                    and '/' not in parts[2] and not cls.GARDEN_LABEL.search(parts[2])
+                    and not cls.GARDEN_CAP.search(parts[2]) and not re.fullmatch(r'[0-9]{2,}', re.sub(r'[ .,]', '', parts[2]))):
+                boxes, parts = boxes[:2], parts[:2]
         # OCR may split the fraction at the slash. Never join numbers across rows.
         for i in range(1, len(parts)):
             split = parts[i - 1].endswith('/') or parts[i].startswith('/')

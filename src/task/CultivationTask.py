@@ -702,7 +702,7 @@ class CultivationTask(DomainTask):
             text = compact_text(label.name)
             cy = label.center()[1]
             y_anchor = label.y
-            if text.endswith('无音区') and len(text) > 3:
+            if re.fullmatch(r'.+无音区I?', text):
                 kind = 'tacet'
             elif text.endswith('聚落') and len(text) > 2 and not text.startswith('产出'):
                 kind = 'nightmare'  # OCR may read 梦魇 as 梦魔, so match the suffix only
@@ -720,7 +720,7 @@ class CultivationTask(DomainTask):
                     continue
                 next_box = min(continuations, key=lambda b: b.y - label.y)
                 merged = text + compact_text(next_box.name)
-                if merged.endswith('无音区'):
+                if re.fullmatch(r'.+无音区I?', merged):
                     kind = 'tacet'
                 elif merged.endswith('聚落') and not merged.startswith('产出'):
                     kind = 'nightmare'

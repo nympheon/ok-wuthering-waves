@@ -34,6 +34,9 @@ git ls-remote --exit-code https://github.com/wk321425/coco-ww.git refs/heads/mai
 
 ### 检查基线
 
+- 2027-01-02，官方 `0e4f9b7d636327953be3598b0bee27ebc245b5c9`（v4.0.8）功能同步。升级 `ok-script 3.0.40`，新增 `3840x2160` 窗口缩放、每日任务下手动启动的一次性活动任务[方块对决](https://github.com/ok-oldking/ok-wuthering-waves/commit/a12c9ba)与五种语言翻译、[刷 4C 列表滚动与图鉴缩放](https://github.com/ok-oldking/ok-wuthering-waves/commit/30490c5)（保留 EchoDesk 周常真名与特殊梦魇）、[聚落残余进度续刷](https://github.com/ok-oldking/ok-wuthering-waves/commit/33bd766)、[窄屏 Boss 血条顶边定位](https://github.com/ok-oldking/ok-wuthering-waves/commit/2916e79)、[奖励弹窗有界 ESC 重试](https://github.com/ok-oldking/ok-wuthering-waves/commit/f151529)、[自动战斗角色短暂识别缺失重试](https://github.com/ok-oldking/ok-wuthering-waves/commit/e421640)（与 `CURRENT_CHAR_MISSING` 重置协同）、[周常乐园微字过滤](https://github.com/ok-oldking/ok-wuthering-waves/commit/b051149)（保留 4K 闪光星标保护）、无音区后缀 `I?` 及 Windows 管理员 [MCP 启动器](https://github.com/ok-oldking/ok-wuthering-waves/commit/fd518af)（`launch_mcp.py` 适配 `echodesk`）。跳过 Apple Silicon macOS 模块与打包、官方发布日志、`patches/pr1977/` 与审核技能删除；继续沿用源码发布、`dependency-overrides.txt`、完整版 OpenVINO 2026.5.1 与 CPU 动态 OCR。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/002ad54...0e4f9b7)
+- 2027-01-02，已审阅并移植 coco `e16f60fd30b5ecaf102fd02c3a3b5fb2c5d32a09`（v4.0.18 后）全部选定增量：导出与工坊「定位」四选一、自动打本全自动简化与矩阵三档重打、工坊索引自动同步（保留现有纯 HTTPS 请求，不引入 jsDelivr 镜像）及角色代码页 44px 双行头像卡片与搜索排序（保留本地未激活存档项）。本轮只做离线验证。[coco 增量](https://github.com/wk321425/coco-ww/compare/66dee3d...e16f60f)
+
 - 2026-12-31，官方 `002ad5447616458a5a7274367df271b8ecd605a1`（v4.0.4）功能同步。[云鸣潮启动](https://github.com/ok-oldking/ok-wuthering-waves/commit/002ad54)升级 ok-script 3.0.38，[连续两次走不到宝箱](https://github.com/ok-oldking/ok-wuthering-waves/commit/eff5336)触发原有退本重试，[日常培养提示](https://github.com/ok-oldking/ok-wuthering-waves/commit/115882b)区分简中识别失败和任务未加载，五种语言更新对应提示。沿用 EchoDesk 源码发布、依赖覆盖、完整版 OpenVINO 2026.5.1 和 CPU 动态 OCR。[官方增量](https://github.com/ok-oldking/ok-wuthering-waves/compare/da015fa...002ad54)
 - 2026-12-31，已审阅 coco `66dee3da82aab8b89148727aba631134bb7cdec7`（v4.0.16），移植选定的第 1～8 项。第 9 项[只读存档切换](https://github.com/wk321425/coco-ww/commit/41015d0)沿用本地目录换名和失败回滚，补 Windows 只读目录反复切换测试。本轮只做离线验证。[coco 增量](https://github.com/wk321425/coco-ww/compare/3a0f01e...66dee3d)
 
@@ -63,6 +66,11 @@ git ls-remote --exit-code https://github.com/wk321425/coco-ww.git refs/heads/mai
 - 2026-12-11，coco `a78d9860b05edee3b39e64cc750b802cc2ab22d3`（v2.0.1）已移植。包含自动深塔、终焉矩阵、冥歌海墟、角色库、首页入口、标准队及命座排序、矩阵疲劳和工坊上传教程。MCP 端口冲突修复由 `ok-script 3.0.26` 提供。[coco 增量](https://github.com/wk321425/coco-ww/compare/ceec915...a78d986)
 
 ### EchoDesk 中的 coco 功能
+
+- 队伍导出与双源工坊支持[「定位」四选一](https://github.com/wk321425/coco-ww/commit/8923a93)（椰果/进阶/轮椅/海墟上半；英文键用 `Simple` 避开方块对决 `Easy` 翻译冲突，序列化值仍为 `wheelchair`）。双源工坊顶部新增定位筛选下拉并在右侧详情与单元格悬停展示定位，单元格标题保持简洁；自动打本按定位识别轴，海墟上半轴仅限海墟上半使用。
+- 自动打本[全自动模式简化](https://github.com/wk321425/coco-ww/commit/8ed1568)并[隐藏手动干预项](https://github.com/wk321425/coco-ww/commit/2d27438)（隐藏进阶/通用开关、默认增幅与避怪抗，增幅列显示禁用态「自动」但保留本地手选值）。矩阵全自动改用三档自动重打（[椰果 2 次 → 进阶 2 次 → 轮椅保底](https://github.com/wk321425/coco-ww/commit/cd53552) · [进阶两次](https://github.com/wk321425/coco-ww/commit/10cb10a)），移除 3 个重打次数数值框。
+- [工坊索引自动同步](https://github.com/wk321425/coco-ww/commit/5dbcbb6)由 `src/coco/endgame/workshop_sync.py` 在打开自动打本页与三本开打前后台节流拉取（保留 EchoDesk 现有 HTTPS 工坊源，不引入 jsDelivr），并以 CRC32 指纹检测内容变化。
+- 角色代码页队伍列表升级为 [44px 双行头像卡片](https://github.com/wk321425/coco-ww/commit/ad51ec7)（状态点 + 38px 主C头像 + 32px×2 队友头像 + 粗体主C/淡色队友、同主C分组分隔线、中英文多词搜索及修正「长离」读音的拼音排序），同时保留 EchoDesk 底部本地未激活存档项与独立控件测试（[轻量列表测试](https://github.com/wk321425/coco-ww/commit/e16f60f)）。
 
 - 矩阵奇点扩张支持[全自动算力支援](https://github.com/wk321425/coco-ww/commit/0277176)和[配队表指定支援与整行拖动](https://github.com/wk321425/coco-ww/commit/66dee3d)。每期最多两组，每组三名限定五星，消耗所选角色全部疲劳。全自动启动时由玩家确认，手动在增幅列选择。拖动仅限按配队表打的同一子模式，队员、轴和支援一起移动。
 - 自动打本增加 46 张实拍卡面和[头像匹配、1080p 疲劳识别](https://github.com/wk321425/coco-ww/commit/e38d1cf)。矩阵[过滤异常低分、动态估分与重打](https://github.com/wk321425/coco-ww/commit/222920b)，适配[六链绯洛穗估分下限](https://github.com/wk321425/coco-ww/commit/6520298)、[绯洛穗进阶轴](https://github.com/wk321425/coco-ww/commit/9de37d9)及[爱琳莫选轴、按表出战和操作重试](https://github.com/wk321425/coco-ww/commit/4d120e3)。仅宿主机本地深塔、矩阵、海墟启动时尝试切前台，失败时提示并继续。

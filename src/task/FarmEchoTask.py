@@ -637,6 +637,15 @@ class FarmEchoTask(EchoHunt, WWOneTimeTask, BaseCombatTask):
             raise RuntimeError(self.tr('The boss was selected but no map or challenge screen opened.'))
         return destination == 'challenge'
 
+    def _open_portrait_tab(self, feature):
+        # The tabs stay anchored to the top even below mid-height on 16:10.
+        if self.height <= 0 or self.width / self.height >= 16 / 9 - .01:
+            return self.open_boss_book(feature)
+        self.sleep(.4)
+        scale = self.width / 1920
+        y = 658 if feature == 'zhange' else 529
+        self.click(round(460 * scale), round(y * scale), name=feature, after_sleep=2)
+
     def teleport_to_configured_boss(self):
         teleport_to_boss = self._teleport_mode()
         if teleport_to_boss not in self.TELEPORT_CHOICES:
@@ -667,18 +676,11 @@ class FarmEchoTask(EchoHunt, WWOneTimeTask, BaseCombatTask):
 
         if portrait is not None:
             mode, code, name, sample = portrait
-            frame = getattr(self, 'frame', None)
-            if frame is None or boss_picker.is_16_9(frame):
-                self.open_boss_book(category)
-                button = boss_picker.BossRows.select(self, mode, name, sample)
-                self.draw_boxes(boxes=button, color='red')
-                self.click(button, after_sleep=.8)
-                is_team = self._wait_book_destination(code, None)
-            else:
-                # Non-16:9 aspect ratios cannot use 16:9 portrait templates: fall back to coco boss_book OCR.
-                boss_book.open_category(self, category)
-                boss_book.click_boss(self, category, name, code)
-                is_team = self._wait_book_destination(code, None)
+            self._open_portrait_tab(category)
+            button = boss_picker.BossRows.select(self, mode, name, sample)
+            self.draw_boxes(boxes=button, color='red')
+            self.click(button, after_sleep=.8)
+            is_team = self._wait_book_destination(code, None)
         elif use_legacy_name:
             boss_book.open_category(self, category)
             boss_book.click_boss(self, category, boss_book.name_from_option(legacy_option), position)

@@ -56,9 +56,9 @@ from functools import lru_cache
 from src.char.BaseChar import CharType, Elements
 from src.char.CustomCharLoader import normalize_team
 from src.coco.endgame.axis_catalog import (
-    KIND_ADVANCED, KIND_FARM, KIND_FILL, KIND_GENERIC, KIND_NATIVE, KIND_NORMAL, KIND_OWN, KIND_WHEELCHAIR, MODE_LABELS,
-    MODE_MATRIX, MODE_TOWER, MODE_WASTES, SOURCE_GENERIC, SOURCE_WORKSHOP, AxisEntry, default_order,
-    is_standard_lineup, name_key, version_key,
+    KIND_ADVANCED, KIND_FARM, KIND_FILL, KIND_GENERIC, KIND_NATIVE, KIND_NORMAL, KIND_OWN, KIND_WASTES_UPPER,
+    KIND_WHEELCHAIR, MODE_LABELS, MODE_MATRIX, MODE_TOWER, MODE_WASTES, SOURCE_GENERIC, SOURCE_WORKSHOP, AxisEntry,
+    default_order, is_standard_lineup, name_key, version_key,
 )
 from src.coco.endgame import wastes_tokens
 from src.coco.endgame.characters import (
@@ -294,6 +294,9 @@ def evaluate(entry, roster, mode, options=None):
     if entry.kind == KIND_ADVANCED and not options.allow_advanced:
         candidate.excluded = '进阶/椰果轴, 没开「允许进阶轴」'
         return candidate
+    if entry.kind == KIND_WASTES_UPPER and mode != MODE_WASTES:
+        candidate.excluded = '海墟上半专用的轴'
+        return candidate
     if entry.kind in (KIND_GENERIC, KIND_FILL) and not options.allow_generic:
         candidate.excluded = '没开「按定位凑队」'
         return candidate
@@ -492,7 +495,8 @@ def axis_id(entry):
         return _legacy_axis_id(entry)
     form = entry.rover_form.name if entry.rover_form is not None else ''
     name = name_key(entry.name) or str(entry.local_folder or '')
-    return '|'.join(('code', entry.team_key, name, name_key(entry.author), entry.kind, name_key(entry.title), form))
+    return '|'.join(('code', entry.team_key, name, name_key(entry.author), entry.text_kind or entry.kind,
+                     name_key(entry.title), form))
 
 
 def _legacy_axis_id(entry):
@@ -501,9 +505,10 @@ def _legacy_axis_id(entry):
     form = entry.rover_form.name if entry.rover_form is not None else ''
     if entry.local_workshop_id:
         # Do not let an older, unqualified manual pick fall back to a different workshop.
-        return '|'.join(('wwlibrary', entry.team_key, entry.local_workshop_id, entry.kind, 'local', form))
+        return '|'.join(('wwlibrary', entry.team_key, entry.local_workshop_id, entry.text_kind or entry.kind,
+                         'local', form))
     name = name_key(entry.name) or str(entry.local_folder or '')
-    return '|'.join((source, entry.team_key, name, name_key(entry.author), entry.kind, form))
+    return '|'.join((source, entry.team_key, name, name_key(entry.author), entry.text_kind or entry.kind, form))
 
 
 def _find_axis(candidates, wanted):
@@ -561,7 +566,8 @@ def _prepare(entries, roster, mode, options=None):
                                                for entry in generic_entries(roster)) if candidate.usable]
     _mark_standard(usable)
     pickable = _newest_versions(usable, by_title=True)
-    usable = _newest_versions(usable)
+    # 海墟上半专用的只给上半手选, 自动排(下半)不挑
+    usable = [candidate for candidate in _newest_versions(usable) if candidate.entry.kind != KIND_WASTES_UPPER]
     latest = {id(candidate) for candidate in usable}
     for candidate in pickable:
         candidate.superseded = id(candidate) not in latest
@@ -1294,8 +1300,10 @@ class Pools:
     notes: dict = field(default_factory=dict)
     roster: object = None  # 凑数用(剩下的人凑一队)
     options: object = None
-    # 能用的椰果(进阶)轴(每份最新版, 分高的在前; 没开「允许进阶轴」就没有): 矩阵全自动分析拿来先凹分、轮椅轴保底
+    # 能用的椰果轴(每份最新版, 分高的在前; 按配队表打没开「允许进阶轴」就没有)、定位是进阶的轴:
+    # 矩阵全自动分析先用椰果轴凹分, 没到再用进阶轴, 最后轮椅轴保底(matrix_run.coco_step)
     advanced: list = field(default_factory=list)
+    middle: list = field(default_factory=list)
 
 
 def candidate_pools(entries, roster, mode, options=None):
@@ -1303,11 +1311,12 @@ def candidate_pools(entries, roster, mode, options=None):
     options = options or PlanOptions()
     ranked, _excluded, choices, natives = _prepare(entries, roster, mode, options)
     manual, notes = _manual_choices(options, choices, roster, mode)
-    advanced = sorted((candidate for candidate in choices
-                       if candidate.entry.kind == KIND_ADVANCED and not candidate.superseded),
-                      key=_rank_key, reverse=True)
+    latest = sorted((candidate for candidate in choices if not candidate.superseded), key=_rank_key, reverse=True)
+    middle = [candidate for candidate in latest if candidate.entry.is_middle]
+    advanced = [candidate for candidate in latest
+                if candidate.entry.kind == KIND_ADVANCED and not candidate.entry.is_middle]
     return Pools(ranked=ranked, natives=natives, manual=manual, notes=notes, roster=roster, options=options,
-                 advanced=advanced)
+                 advanced=advanced, middle=middle)
 
 
 def wastes_levels(options=None):

@@ -13,9 +13,8 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.coco.endgame.axis_catalog import (  # noqa: E402
-    KIND_ADVANCED, KIND_FARM, KIND_FILL, KIND_GENERIC, KIND_NATIVE, KIND_NORMAL, KIND_WHEELCHAIR, MODE_MATRIX,
-    MODE_TOWER,
-    MODE_WASTES, SOURCE_LOCAL, SOURCE_NATIVE, SOURCE_WORKSHOP, AxisEntry,
+    KIND_ADVANCED, KIND_FARM, KIND_FILL, KIND_GENERIC, KIND_NATIVE, KIND_NORMAL, KIND_WASTES_UPPER, KIND_WHEELCHAIR,
+    MODE_MATRIX, MODE_TOWER, MODE_WASTES, SOURCE_LOCAL, SOURCE_NATIVE, SOURCE_WORKSHOP, AxisEntry,
 )
 from src.char.BaseChar import CharType, Elements  # noqa: E402
 from src.coco.endgame import planner  # noqa: E402
@@ -197,6 +196,13 @@ class BestPerTeamTest(unittest.TestCase):
         pools = planner.candidate_pools(entries, roster, MODE_MATRIX,
                                         PlanOptions(allow_advanced=True, allow_generic=False))
         self.assertEqual([(c.entry.name, c.entry.version) for c in pools.advanced], [('B', '1.0.0'), ('A', '1.1.0')])
+        self.assertEqual(pools.middle, [])
+        # 定位是进阶的另放一堆, 不管类别是普通还是进阶(说明里自己写了进阶的)
+        styled = [axis(HSIN, kind=kind, name=f'M{kind}', style='advanced') for kind in (KIND_NORMAL, KIND_ADVANCED)]
+        mixed = planner.candidate_pools([wheel, new, *styled], roster, MODE_MATRIX,
+                                        PlanOptions(allow_advanced=True, allow_generic=False))
+        self.assertEqual([c.entry.name for c in mixed.advanced], ['A'])
+        self.assertEqual({c.entry.name for c in mixed.middle}, {'Mnormal', 'Madvanced'})
         self.assertEqual(next(c for c in pools.ranked if c.entry.members == HSIN).entry.name, 'W')
         pools = planner.candidate_pools(entries, roster, MODE_MATRIX, PlanOptions(allow_generic=False))
         self.assertEqual(pools.advanced, [])
@@ -674,6 +680,18 @@ class WastesTest(unittest.TestCase):
         self.assertEqual((upper.entry.runs_custom_code, upper.manual), (True, True))
         self.assertEqual([hint for hint in upper.all_hints if '协奏' in hint], [])
         self.assertEqual(lower.entry.members, AEMEATH)
+
+    def test_upper_only_axis_is_only_for_hand_picks_on_the_upper_half(self):
+        roster = roster_of(*HSIN, *AEMEATH)
+        only_upper = axis(HSIN, kind=KIND_WASTES_UPPER, name='Upper')
+        entries = [only_upper, axis(AEMEATH, name='Fire'), native(HSIN), native(AEMEATH)]
+        for mode in (MODE_MATRIX, MODE_TOWER):
+            self.assertIn('海墟上半', evaluate(only_upper, roster, mode, NO_GENERIC).excluded)
+        for pick in plan_wastes(entries, roster, NO_GENERIC).picks:  # 自动排: 上半下半都不挑它
+            self.assertNotEqual(pick.entry.name, 'Upper')
+        options = PlanOptions(allow_generic=False, manual={'wastes|9|upper': axis_id(only_upper)})
+        upper, _lower = wastes_level(plan_wastes(entries, roster, options))
+        self.assertEqual((upper.entry.name, upper.manual), ('Upper', True))
 
     def test_upper_team_pick_defaults_to_builtin(self):
         # 上半挑了人、轴还是「自动」: 用这队内置代码(启动轴对不上满协奏); 没有内置标准队的也内置代码打

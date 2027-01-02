@@ -165,6 +165,7 @@ class AutoCombatTask(BaseCombatTask, TriggerTask):
             self.use_liberation = True
         combat_start = time.time()
         switched_to_healer = False
+        missing_char_ticks = 0
         refresh = TeamRefresh()
         while self.in_combat():
             ret = True
@@ -178,9 +179,16 @@ class AutoCombatTask(BaseCombatTask, TriggerTask):
                     switched_to_healer = True
                     current_char = self.get_current_char()
                 if current_char is None:
+                    missing_char_ticks += 1
+                    if missing_char_ticks < 5:
+                        # 切人动画或 HUD 抖动时角色对象会短暂为空，等待下一帧复核而不打断或崩溃。
+                        logger.debug('auto combat: current char unavailable, retry next tick')
+                        self.sleep(0.1)
+                        continue
                     logger.warning('无法识别上场角色，重新加载队伍')
                     self.reset_auto_combat(CURRENT_CHAR_MISSING)
                     return ret
+                missing_char_ticks = 0
                 current_char.perform()
             except TeamChangedException as e:
                 logger.info(f'战斗中队伍已更换，重新识别角色：{e}')

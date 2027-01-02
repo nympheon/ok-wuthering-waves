@@ -24,7 +24,8 @@ RUN_CAPTIONS = {
     },
     MODE_MATRIX: {
         STYLE_PLAN: '按上面矩阵的配队打分和剩余疲劳一队队挑人打, 打完点下一队伍接着打; 从大世界或下一队的编队页开始',
-        STYLE_AUTO: '每队开打前读怪和剩余血量, 用出分模型现挑队、打差了重打或换队; 从大世界或下一队的编队页开始',
+        STYLE_AUTO: '每队开打前读怪和剩余血量, 挑队、选增幅、凹不凹椰果轴、打差了重打还是换队都由程序定; '
+                    '从大世界或下一队的编队页开始',
     },
     MODE_WASTES: {
         STYLE_PLAN: '按上面海墟的配队一层层编队、换信物、开打, 大世界或冥歌海墟里都能开始。漂泊者的形态编队时切不了, '
@@ -171,13 +172,14 @@ class EndgameRuns:
         self.matrix_sub_combo.currentTextChanged.connect(
             lambda value: self._set_matrix_option(MatrixTask.CONFIG_SUB, value))
         row.addWidget(self.matrix_sub_combo)
-        row.addWidget(QLabel('增幅默认选第'))
+        buff_label, buff_unit = QLabel('增幅默认选第'), QLabel('个')
+        row.addWidget(buff_label)
         self.matrix_buff_box = NumberBox(1, 1, 4)
         self.matrix_buff_box.setToolTip('配队表「增幅」那格没单独选的队用这个: 按从左到右的位置; 点不上就往后顺延')
         self.matrix_buff_box.valueChanged.connect(
             lambda value: self._set_matrix_option(MatrixTask.CONFIG_BUFF, int(value)))
         row.addWidget(self.matrix_buff_box)
-        row.addWidget(QLabel('个'))
+        row.addWidget(buff_unit)
         self.matrix_button = Button('开始自动矩阵', icon='play', variant='primary')
         self.matrix_button.clicked.connect(self._toggle_matrix)
         layout.addLayout(row)
@@ -206,6 +208,7 @@ class EndgameRuns:
         self.matrix_resist_check.toggled.connect(
             lambda value: self._set_matrix_option(MatrixTask.CONFIG_RESIST, bool(value)))
         checks.addWidget(self.matrix_resist_check)
+        self.matrix_plan_widgets = (buff_label, self.matrix_buff_box, buff_unit, self.matrix_resist_check)  # 全自动分析不看, 藏起来
         self.matrix_rehearsal_check = QCheckBox('只编队不开打')
         self.matrix_rehearsal_check.setToolTip('只给下一队编好队、选好增幅, 不点前往, 不花疲劳')
         self.matrix_rehearsal_check.toggled.connect(
@@ -217,35 +220,6 @@ class EndgameRuns:
             lambda value: self._set_matrix_option(MatrixTask.CONFIG_SHOTS, bool(value)))
         checks.addWidget(self.matrix_shots_check)
         layout.addLayout(checks)
-        # 重打那几样只有全自动分析才有: 单独一行, 按配队表时整行藏起来
-        retry_row = QWidget()
-        retry = FlowLayout(retry_row)
-        retry.addWidget(QLabel('每队最多重打'))
-        self.matrix_retry_box = NumberBox(4, 0, 9)
-        self.matrix_retry_box.setToolTip('奇点扩张一队打得比估的少很多(或有人倒了)就在这个位置再打: 同一队两次还不行换一队; '
-                                         '打得不差的按右边的分数再打。留分最高的那次, 重打不多扣疲劳。0 = 不重打')
-        self.matrix_retry_box.valueChanged.connect(
-            lambda value: self._set_matrix_option(MatrixTask.CONFIG_RETRY, int(value)))
-        retry.addWidget(self.matrix_retry_box)
-        retry.addWidget(QLabel('次'))
-        retry.addWidget(QLabel('估计多拿'))
-        self.matrix_luck_box = NumberBox(1000, 0, 20000, step=500)
-        self.matrix_luck_box.setToolTip('打得不差的队: 按它一局的分上下浮动多少, 估同一队再打一局比现在的记录多拿多少分, '
-                                        '够这个数就再打(一局三四分钟)。0 = 打得不差就不再打')
-        self.matrix_luck_box.valueChanged.connect(
-            lambda value: self._set_matrix_option(MatrixTask.CONFIG_LUCK, int(value)))
-        retry.addWidget(self.matrix_luck_box)
-        retry.addWidget(QLabel('分也重打'))
-        retry.addWidget(QLabel('椰果轴凹'))
-        self.matrix_coco_box = NumberBox(2, 0, 9)
-        self.matrix_coco_box.setToolTip('有椰果(进阶)轴的队先用它打, 没到轮椅轴的估分就再凹, 凹满这么多次还不行用轮椅轴打一次保底; '
-                                        '要勾「允许进阶/椰果轴」。0 = 不凹')
-        self.matrix_coco_box.valueChanged.connect(
-            lambda value: self._set_matrix_option(MatrixTask.CONFIG_COCO, int(value)))
-        retry.addWidget(self.matrix_coco_box)
-        retry.addWidget(QLabel('次'))
-        layout.addWidget(retry_row)
-        self.matrix_retry_widgets = (retry_row,)
         template_row = FlowLayout()
         template_row.addWidget(QLabel('低于'))
         self.matrix_level_box = NumberBox(FULL_LEVEL, 1, 120)
@@ -277,8 +251,8 @@ class EndgameRuns:
         """最后一个是开始按钮(摆选项时不挡它的信号)。"""
         return (self.matrix_sub_combo, self.matrix_buff_box, self.matrix_max_box, self.matrix_target_box,
                 self.matrix_resist_check,
-                self.matrix_rehearsal_check, self.matrix_shots_check, self.matrix_retry_box, self.matrix_luck_box,
-                self.matrix_coco_box, self.matrix_level_box, self.matrix_low_combo, self.matrix_template_edit,
+                self.matrix_rehearsal_check, self.matrix_shots_check, self.matrix_level_box, self.matrix_low_combo,
+                self.matrix_template_edit,
                 self.matrix_button)
 
     def _sync_matrix_options(self):
@@ -307,21 +281,6 @@ class EndgameRuns:
             self.matrix_resist_check.setChecked(bool(config.get(MatrixTask.CONFIG_RESIST, True)))
             self.matrix_rehearsal_check.setChecked(bool(config.get(MatrixTask.CONFIG_REHEARSAL, False)))
             self.matrix_shots_check.setChecked(bool(config.get(MatrixTask.CONFIG_SHOTS, False)))
-            try:
-                retry = int(config.get(MatrixTask.CONFIG_RETRY, 4))
-            except (TypeError, ValueError):
-                retry = 4
-            self.matrix_retry_box.setValue(retry)
-            try:
-                luck = int(config.get(MatrixTask.CONFIG_LUCK, 1000))
-            except (TypeError, ValueError):
-                luck = 1000
-            self.matrix_luck_box.setValue(luck)
-            try:
-                coco = int(config.get(MatrixTask.CONFIG_COCO, 2))
-            except (TypeError, ValueError):
-                coco = 2
-            self.matrix_coco_box.setValue(coco)
             try:
                 level = int(config.get(MatrixTask.CONFIG_LEVEL, FULL_LEVEL) or FULL_LEVEL)
             except (TypeError, ValueError):

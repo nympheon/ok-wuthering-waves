@@ -19,7 +19,9 @@ from src.char.CustomCharLoader import (
     TEAM_CODE_MODE_IMPORT, TEAM_IMPORT_SUFFIX, code_digest, get_custom_team_folder, get_english_char_name,
     normalize_team, read_team_manifest,
 )
-from src.char.TeamDetails import SCENE_GENERAL, SCENE_TEXT, SCENES, read_details, rover_form_element
+from src.char.TeamDetails import (
+    SCENE_GENERAL, SCENE_TEXT, SCENES, STYLE_TEXT, STYLES, code_style, read_details, rover_form_element,
+)
 from src.coco.team_variants import is_pending_variant, list_team_variants, get_variant_folder
 from src.char.Workshop import (
     cached_workshop_source,
@@ -120,7 +122,13 @@ class WorkshopBrowser(TranslatedDialog):
             self.scene_filter_combo.addItem(self.tr(SCENE_TEXT[scene]), scene)
         self.scene_filter_combo.addItem(self.tr("Daily"), "daily")
         self.scene_filter_combo.addItem(self.tr("Untagged"), WORKSHOP_UNTAGGED)
-        for combo in (self.source_filter_combo, self.char_filter_combo, self.scene_filter_combo):
+        self.style_filter_combo = ComboBox(parent=self.panel)
+        self.style_filter_combo.addItem(self.tr("All rotation types"), "")
+        for style in STYLES:
+            self.style_filter_combo.addItem(self.tr(STYLE_TEXT[style]), style)
+        self.style_filter_combo.addItem(self.tr("Untagged"), WORKSHOP_UNTAGGED)
+        for combo in (self.source_filter_combo, self.char_filter_combo, self.scene_filter_combo,
+                      self.style_filter_combo):
             combo.setSizeAdjustPolicy(ComboBox.AdjustToMinimumContentsLengthWithIcon)
             combo.currentIndexChanged.connect(self._apply_filter)
             filters.addWidget(combo, 1)
@@ -379,6 +387,7 @@ class WorkshopBrowser(TranslatedDialog):
         selected_char = self.char_filter_combo.currentData()
         team_only = self.team_only_check is not None and self.team_only_check.isChecked()
         scene = self.scene_filter_combo.currentData()
+        style_filter = self.style_filter_combo.currentData()
         source = self.source_filter_combo.currentData()
         self.filtered_codes = []
         for code in self.all_codes:
@@ -394,6 +403,12 @@ class WorkshopBrowser(TranslatedDialog):
                 if scenes:
                     continue
             elif scene and scene not in scenes and SCENE_GENERAL not in scenes:
+                continue
+            style = code_style(code)
+            if style_filter == WORKSHOP_UNTAGGED:
+                if style is not None:
+                    continue
+            elif style_filter and style != style_filter:
                 continue
             if query:
                 fields = [code.get(key) for key in ("name", "title", "author", "description", "team", "filename")]
@@ -489,7 +504,13 @@ class WorkshopBrowser(TranslatedDialog):
                     if local:
                         visible = self.tr(local[0]) + " · " + visible
                     item = QTableWidgetItem(visible)
-                    item.setToolTip(title + "\n" + str(code.get("filename") or ""))
+                    tip_lines = [title]
+                    style = code_style(code)
+                    if style:
+                        tip_lines.append(self.tr("Rotation type: {value}").format(value=self.tr(STYLE_TEXT[style])))
+                    if code.get("filename"):
+                        tip_lines.append(str(code.get("filename")))
+                    item.setToolTip("\n".join(tip_lines))
                     table.setItem(*pos, item)
                     table.setRowHeight(pos[0], 50)
                     self._cells[pos] = code
@@ -532,6 +553,9 @@ class WorkshopBrowser(TranslatedDialog):
             meta.append(format_workshop_local_time(code))
         scene = [self.tr("Daily" if s == "daily" else SCENE_TEXT[s]) for s in self._scenes(code)
                  if s == "daily" or s in SCENE_TEXT]
+        style = code_style(code)
+        if style:
+            scene.append(self.tr("Rotation type: {value}").format(value=self.tr(STYLE_TEXT[style])))
         if code.get("difficulty"):
             scene.append(str(code["difficulty"]))
         lines = [f"<h3>{escape(str(title))}</h3>",

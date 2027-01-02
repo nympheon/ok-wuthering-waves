@@ -14,6 +14,7 @@ import json
 import os
 import re
 import tempfile
+import zlib
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
@@ -47,11 +48,12 @@ KIND_FARM = 'farm'  # 刷 4C/速刷: 打本不用
 KIND_NATIVE = 'native'  # 内置代码的标准队
 KIND_GENERIC = 'generic'  # 按定位凑的, 没人适配过
 KIND_OWN = 'own'  # 配队表里自己挑的三个人, 没有现成的轴也不是内置标准队: 内置代码打(只在指定的格子里有)
+KIND_WASTES_UPPER = 'wastes_upper'  # 海墟上半专用(开局满协奏满能量): 别的地方不用, 上半手选才用
 KIND_FILL = 'fill'  # 主C+副C+辅助凑不齐一套了(多半是辅助不够), 剩下的人三个一队凑满队数: 内置代码打
 
 KIND_LABELS = {
     KIND_WHEELCHAIR: '轮椅', KIND_NORMAL: '普通', KIND_ADVANCED: '进阶', KIND_FARM: '刷图',
-    KIND_NATIVE: '内置', KIND_GENERIC: '凑的', KIND_OWN: '自选', KIND_FILL: '凑数',
+    KIND_NATIVE: '内置', KIND_GENERIC: '凑的', KIND_OWN: '自选', KIND_FILL: '凑数', KIND_WASTES_UPPER: '海墟上半',
 }
 SOURCE_LABELS = {SOURCE_WORKSHOP: '工坊', SOURCE_LOCAL: '本地', SOURCE_NATIVE: '内置', SOURCE_GENERIC: '内置'}
 
@@ -159,6 +161,8 @@ class AxisEntry:
     variant_id: str | None = None
     note: str = ''
     details: dict | None = None  # 新版导出窗口填的配置(悬停卡片用, 见 TeamDetails); 旧包 None
+    style: str | None = None  # 定位(TeamDetails.STYLES): 作者填的或工坊标的, 有就按它定 kind; 没有 None
+    text_kind: str = ''  # 有定位时, 不看定位认出来的 kind: 存的轴 id 里用它, 标了定位以前存的照样对得上
     workshop_source: str = ''
     local_workshop_id: str = ''
 
@@ -174,7 +178,15 @@ class AxisEntry:
         return description_title(self.description, self.name) or self.team_key
 
     @property
+    def is_middle(self):
+        """定位是进阶: 矩阵全自动凹分时排在椰果和轮椅中间(kind 可能是普通, 也可能是进阶, 见 _with_style)。"""
+        return self.style == 'advanced'
+
+    @property
     def kind_label(self):
+        if self.style:
+            from src.char.TeamDetails import STYLE_ZH
+            return STYLE_ZH[self.style]
         return KIND_LABELS.get(self.kind, self.kind)
 
     @property
@@ -509,6 +521,21 @@ def _apply_override(entry, override):
     return replace(entry, **changes) if changes else entry
 
 
+# 定位 -> 类别。进阶不在里面: 见 _with_style
+STYLE_KINDS = {'coco': KIND_ADVANCED, 'wheelchair': KIND_WHEELCHAIR, 'wastes_upper': KIND_WASTES_UPPER}
+_STYLE_LINE = re.compile(r'^定位[:：].*$', re.MULTILINE)
+
+
+def _with_style(entry, style):
+    """作者填的或工坊标的定位说了算, 不再从说明里猜。刷图的不动。
+    进阶: 名字说明里自己写了进阶椰果的照旧算进阶(默认不选), 其余算普通(没有轮椅轴时照样用)。"""
+    if style is None or entry.kind == KIND_FARM:
+        return entry
+    kind = STYLE_KINDS.get(style) or (KIND_ADVANCED if entry.kind == KIND_ADVANCED else KIND_NORMAL)
+    details = {**entry.details, 'style': style} if entry.details is not None else None  # 悬停卡片上也写出来
+    return replace(entry, style=style, kind=kind, text_kind=entry.kind, details=details)
+
+
 # ---------------- 条目 ----------------
 
 def _entry_from_text(members, source, name, author, version, description, details=None, **extra):
@@ -518,7 +545,9 @@ def _entry_from_text(members, source, name, author, version, description, detail
     from src.char.TeamDetails import SCENE_FARM, read_details, rover_form_element
     details = read_details({'details': details}, members) if details is not None else None
     hard, soft = parse_chain_requirements(description, members)
-    kind = parse_kind(name, description)
+    # 导出窗口拼进说明的「定位：轮椅」那行不拿来猜: 定位有专门的字段(_with_style)
+    styled = details is not None and details['style']
+    kind = parse_kind(name, _STYLE_LINE.sub('', str(description or '')) if styled else description)
     modes = parse_modes(description)
     rover_form = parse_rover_form(name, description, members)
     if details is not None:
@@ -560,6 +589,7 @@ def _entry_from_text(members, source, name, author, version, description, detail
 
 def workshop_entries(codes, overrides=None):
     """工坊索引(fetch_all_workshop_teams 的结果) -> 条目。队里有框架没登记的角色就跳过(加载不了)。"""
+    from src.char.TeamDetails import code_style
     overrides = load_overrides() if overrides is None else overrides
     entries = []
     for code in codes or ():
@@ -577,7 +607,7 @@ def workshop_entries(codes, overrides=None):
         entry = _entry_from_text(members, SOURCE_WORKSHOP, code.get('name'), code.get('author'),
                                  code.get('version'), code.get('description'), details=code.get('details'),
                                  filename=filename, timestamp=timestamp, code=code, workshop_source=COCO)
-        entries.append(_apply_override(entry, overrides.get(filename)))
+        entries.append(_with_style(_apply_override(entry, overrides.get(filename)), code_style(code)))
     return entries
 
 
@@ -591,6 +621,7 @@ def _read_json(path):
 
 def local_entries():
     """读取正在生效的队伍代码和其他已保存版本。"""
+    from src.char.TeamDetails import code_style
     from src.coco.team_variants import get_variant_folder, list_team_variants
 
     entries = []
@@ -605,10 +636,11 @@ def local_entries():
             except (OSError, ValueError) as error:
                 logger.warning(f'endgame: cannot identify saved version of {team}: {error}')
                 return
-        entries.append(_entry_from_text(team, SOURCE_LOCAL, manifest.get('name'), manifest.get('author'),
-                                        manifest.get('version'), manifest.get('description'),
-                                        details=manifest.get('details'), workshop_source=origin,
-                                        local_workshop_id=package_id, local_folder=str(folder), **location))
+        entry = _entry_from_text(team, SOURCE_LOCAL, manifest.get('name'), manifest.get('author'),
+                                 manifest.get('version'), manifest.get('description'),
+                                 details=manifest.get('details'), workshop_source=origin,
+                                 local_workshop_id=package_id, local_folder=str(folder), **location)
+        entries.append(_with_style(entry, code_style(manifest)))
 
     for team in list_custom_teams():
         live = get_custom_team_folder(team)
@@ -805,15 +837,16 @@ def refresh_workshop_codes(path=None):
 
 
 def workshop_cache_stamp(path=None):
-    """工坊索引缓存的修改时间(纳秒), 还没拉过是 None。角色代码页打开工坊也会更新缓存, 自动打本回到页面时比这个决定要不要重读目录。"""
+    """工坊索引缓存的内容校验码, 还没拉过是 None。别处(角色代码页、开打前)更新了缓存、内容真变了, 自动打本回到页面时
+    比这个决定要不要重读目录。"""
     try:
-        return Path(path if path is not None else _workshop_cache_path()).stat().st_mtime_ns
+        return zlib.crc32(Path(path if path is not None else _workshop_cache_path()).read_bytes())
     except OSError:
         return None
 
 
 def catalog_stamp():
-    """Check the workshop index, live teams and saved variants without reading their contents."""
+    """Check the workshop index content hash, live teams and saved variants."""
     from ok.util.config import Config
     from src.coco.team_variants import VARIANT_FOLDER
 
@@ -832,7 +865,9 @@ def catalog_stamp():
             if path.suffix == '.py' or path.name == TEAM_MANIFEST_FILE:
                 if entry := stamp(path):
                     local.append(entry)
-    return stamp(_workshop_cache_path()), tuple(sorted(local))
+    cache_path = _workshop_cache_path()
+    checksum = workshop_cache_stamp(cache_path)
+    return (None if checksum is None else (cache_path, checksum)), tuple(sorted(local))
 
 
 def workshop_details(team, name, author, version, codes=None, description=None):

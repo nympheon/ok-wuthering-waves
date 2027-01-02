@@ -45,7 +45,8 @@ from src.char.Verina import Verina
 from src.char.WorkshopSource import DEFAULT_BASE_URL
 from src.char.YangYangSp import YangYangSp
 from src.gui.CharacterCodeTab import (
-    STATE_DOT_SIZE, TEAM_PORTRAITS_ROLE, CharacterCodeTab, ExportTeamDialog, ImportTeamDialog, TeamInfoDialog,
+    STATE_DOT_SIZE, TEAM_NAMES_ROLE, TEAM_ORDER_ROLE, CharacterCodeTab, ExportTeamDialog, ImportTeamDialog,
+    TeamInfoDialog,
     WorkshopSettingsDialog,
     TeamSelectionDialog, WorkshopDialog, fetch_all_workshop_teams, fetch_workshop_codes,
     team_state_color, workshop_team_url,
@@ -101,9 +102,9 @@ class TestCharacterCodeTab(unittest.TestCase):
             names = ("Aemeath", "Mortefi", "Baizhi")
             self.assertEqual(row.text(), ", ".join(names))
             self.assertEqual(tuple(tab.member_combo.itemData(i) for i in range(3)), names)
-            portraits = row.data(TEAM_PORTRAITS_ROLE)
-            self.assertEqual(len(portraits), 3)
-            self.assertTrue(all(not pixmap.isNull() for pixmap in portraits))
+            self.assertEqual(tuple(row.data(TEAM_ORDER_ROLE)), names)
+            self.assertEqual(tuple(row.data(TEAM_NAMES_ROLE)), names)
+            self.assertFalse(tab.team_list.grab().isNull())
             for button in (tab.save_button, tab.workshop_button, tab.ask_ai_button):
                 self.assertTrue(tab.rect().contains(button.mapTo(tab, button.rect().bottomRight())))
         finally:
@@ -489,8 +490,8 @@ class TestCharacterCodeTab(unittest.TestCase):
             tab.deleteLater()
 
     def test_team_state_dot_is_level_with_the_team_name(self):
-        """The style would center an icon on the row, while the text lands up to two
-        pixels lower; the dot has to line up with the text instead."""
+        """In the 44px 2-line portrait row, the dot stays vertically centered on the card body
+        and aligned with the two-line name block (excluding the portraits and top group divider)."""
         # the offscreen platform has no fonts and draws every glyph as a box
         font_file = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / "msyh.ttc"
         if not font_file.is_file():
@@ -499,24 +500,33 @@ class TestCharacterCodeTab(unittest.TestCase):
         self.addCleanup(QFontDatabase.removeApplicationFont, font_id)
         team_a, _team_b, _team_c = self._make_teams()
 
+        from src.gui.CharacterCodeTab import (
+            TEAM_DIVIDER_HEIGHT, TEAM_GROUP_START_ROLE, TEAM_HEAD_GAP, TEAM_MAIN_HEAD_SIZE,
+            TEAM_MATE_HEAD_SIZE, TEAM_ROW_HEIGHT,
+        )
         tab = CharacterCodeTab()
         try:
             _row, item = self._row(tab, team_a)
-            item.setText("炽霞, 莫特斐, 维里奈")
+            item.setData(TEAM_NAMES_ROLE, ("炽霞", "莫特斐", "维里奈"))
             image = self._painted_row(tab, item)
             ratio = image.devicePixelRatio()
             core = team_state_color(TEAM_CODE_MODE_IMPORT).name()
             dot = [(x, y) for y in range(image.height()) for x in range(image.width())
                    if image.pixelColor(x, y).name() == core]
-            text_left = max(x for x, _y in dot) + round(STATE_DOT_SIZE * ratio)
-            ink = Counter(y for y in range(image.height()) for x in range(text_left, image.width())
+            divider = TEAM_DIVIDER_HEIGHT if item.data(TEAM_GROUP_START_ROLE) else 0
+            text_left = round(
+                (13 + STATE_DOT_SIZE + TEAM_MAIN_HEAD_SIZE + 2 * TEAM_MATE_HEAD_SIZE + 3 * TEAM_HEAD_GAP + 4) * ratio
+            )
+            ink = Counter(y for y in range(round(divider * ratio), image.height())
+                          for x in range(text_left, image.width())
                           if image.pixelColor(x, y).alpha() >= 128)
-            # glyph body only: rows with a tenth of the densest row, which drops comma tails
             body = [y for y, count in ink.items() if count >= 0.1 * max(ink.values())]
             dot_rows = [y for _x, y in dot]
             dot_middle = (min(dot_rows) + max(dot_rows) + 1) / 2 / ratio
+            row_middle = divider + TEAM_ROW_HEIGHT / 2
             text_middle = (min(body) + max(body) + 1) / 2 / ratio
-            self.assertLessEqual(abs(dot_middle - text_middle), 0.5, (dot_middle, text_middle))
+            self.assertLessEqual(abs(dot_middle - row_middle), 0.5, (dot_middle, row_middle))
+            self.assertLessEqual(abs(dot_middle - text_middle), 2.0, (dot_middle, text_middle))
         finally:
             tab.deleteLater()
 

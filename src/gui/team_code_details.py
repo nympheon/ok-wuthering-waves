@@ -21,8 +21,8 @@ from src.char.CharFactory import char_dict
 from src.char.CustomCharLoader import get_english_char_name, normalize_team
 from src.char.TeamDetails import (
     MAX_CHAIN, MAX_REFINE, MAX_WEAPON_NAME, ROVER_FORM_TEXT, ROVER_FORMS, SCENE_GENERAL, SCENE_TEXT, SCENES,
-    WEAPON_ANY, WEAPON_OTHER, WEAPON_SIGNATURE, DetailsError, card_html, clean_details, compose_description,
-    has_signature, read_details, rover_form_element,
+    STYLE_TEXT, STYLES, WEAPON_ANY, WEAPON_OTHER, WEAPON_SIGNATURE, DetailsError, card_html, clean_details,
+    compose_description, has_signature, read_details, rover_form_element,
 )
 from src.char.WorkshopSource import load_settings, save_settings, workshop_title
 
@@ -438,7 +438,7 @@ def rover_form_button_text(form):
 
 
 class ExportTeamDialog(TranslatedDialog):
-    """导出队伍: 名称/作者/版本 + 三张角色卡(卡片顺序就是号位) + 场景 + 说明。
+    """导出队伍: 名称/作者/版本 + 三张角色卡(卡片顺序就是号位) + 场景 + 定位 + 说明。
 
     prefill: {"name", "author", "version", "details"}; details 可以不全(上次导出的、本地 team.json 里的、
     旧说明里认出来的), 没认出来的项空着让作者选。
@@ -513,6 +513,21 @@ class ExportTeamDialog(TranslatedDialog):
         self.body.addLayout(scenes_row)
 
         self.body.addSpacing(6)
+        self.body.addWidget(Label(tr("Rotation type"), "secondary", self.panel))
+        styles_row = QHBoxLayout()
+        styles_row.setSpacing(6)
+        self.style_buttons = {}
+        for style in STYLES:
+            button = Button(tr(STYLE_TEXT[style]), size="small")
+            button.setCheckable(True)
+            button.setChecked(style == details.get("style"))
+            button.toggled.connect(lambda checked, value=style: self._on_style(value, checked))
+            self.style_buttons[style] = button
+            styles_row.addWidget(button)
+        styles_row.addStretch(1)
+        self.body.addLayout(styles_row)
+
+        self.body.addSpacing(6)
         notes_header = QHBoxLayout()
         notes_header.addWidget(Label(tr("Notes"), "secondary", self.panel))
         notes_header.addWidget(Label(tr("The first line shows in the workshop list"), "caption", self.panel))
@@ -530,7 +545,7 @@ class ExportTeamDialog(TranslatedDialog):
         self.ok_button.setText(tr("Export"))
         self.cancel_button.setText(tr("Cancel"))
 
-    # ---- 号位 / 场景 ----
+    # ---- 号位 / 场景 / 定位 ----
 
     def _move_card(self, card, slot):
         """一张卡选了别的号位: 和那个号位上的卡对调。"""
@@ -560,11 +575,22 @@ class ExportTeamDialog(TranslatedDialog):
                 button.setChecked(False)
                 button.blockSignals(False)
 
+    def _on_style(self, style, checked):
+        """定位只能选一个。"""
+        if not checked:
+            return
+        for key, button in self.style_buttons.items():
+            if key != style and button.isChecked():
+                button.blockSignals(True)
+                button.setChecked(False)
+                button.blockSignals(False)
+
     # ---- 校验 / 结果 ----
 
     def _collect(self):
         return {
             "scenes": [scene for scene in SCENES if self.scene_buttons[scene].isChecked()],
+            "style": next((style for style in STYLES if self.style_buttons[style].isChecked()), None),
             "any_slot": self.any_slot_check.isChecked(),
             "members": [card.values() for card in self.cards],
             "notes": self.notes_edit.toPlainText(),
@@ -573,7 +599,7 @@ class ExportTeamDialog(TranslatedDialog):
     def _checked_details(self):
         """填全了返回整理好的 details, 没填全提示一句返回 None。"""
         try:
-            return clean_details(self._collect(), self.team)
+            return clean_details(self._collect(), self.team, need_style=True)
         except DetailsError as e:
             names = {card.class_name: card.display_name() for card in self.cards}
             show_info_bar(self.window(), details_error_text(e, names),
@@ -601,7 +627,7 @@ class ExportTeamDialog(TranslatedDialog):
         run_dialog(dialog)
 
     def values(self):
-        details = self._details or clean_details(self._collect(), self.team)
+        details = self._details or clean_details(self._collect(), self.team, need_style=True)
         return {
             "name": self.name_edit.text().strip(),
             "description": details_description(details),

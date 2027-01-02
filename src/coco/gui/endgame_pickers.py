@@ -17,8 +17,9 @@ from ok.ui.qt.kit.theme import rgba, theme
 from src.coco.gui.TableRowDrag import CARD_GAP, GRIP_WIDTH, paint_card
 from src.coco.gui.compact import FlowLayout
 from src.coco.gui.portraits import HEAD_SIZE, TEAM_HEAD_GAP, dimmed, head_pixmap, team_icon
+from src.char.TeamDetails import STYLE_COCO, STYLE_ZH
 from src.coco.endgame.axis_catalog import (
-    KIND_ADVANCED, KIND_FILL, KIND_GENERIC, KIND_LABELS, KIND_NATIVE, KIND_NORMAL, KIND_WHEELCHAIR,
+    KIND_ADVANCED, KIND_FILL, KIND_GENERIC, KIND_LABELS, KIND_NATIVE, KIND_NORMAL, KIND_WASTES_UPPER, KIND_WHEELCHAIR,
 )
 from src.coco.endgame.characters import ROVER, member_zh, short_names, zh_name
 from src.coco.endgame.planner import NATIVE_PICK, team_value
@@ -170,7 +171,11 @@ PICK_ROW_HEIGHT = 50
 PICK_ROW_HEAD = 26  # 面板里每行的小头像
 PICK_FILTER_HEAD = 28  # 按角色筛那排头像
 PICK_MAX_ROWS = 150  # 筛完还多于这么多行只列前面的(海墟按定位凑的组合上千个)
-PICK_KIND_ORDER = (KIND_WHEELCHAIR, KIND_NORMAL, KIND_ADVANCED, KIND_NATIVE, KIND_GENERIC)
+# 面板里按类型筛的那排: 有定位的按定位(轮椅、进阶、海墟上半和类别的 id 一样), 没有的按类别
+PICK_KIND_ORDER = (
+    KIND_WHEELCHAIR, KIND_NORMAL, KIND_ADVANCED, STYLE_COCO, KIND_WASTES_UPPER, KIND_NATIVE, KIND_GENERIC,
+)
+PICK_KIND_LABELS = {**KIND_LABELS, **STYLE_ZH}
 VALUE_ROLE = Qt.ItemDataRole.UserRole
 DETAIL_ROLE = Qt.ItemDataRole.UserRole + 1
 TAG_ROLE = Qt.ItemDataRole.UserRole + 2
@@ -513,7 +518,7 @@ class AxisPicker(Popover):
         if len(kinds) > 1:
             for kind in PICK_KIND_ORDER:
                 if kinds[kind]:
-                    self.kind_chips[kind] = self._chip(f'{KIND_LABELS.get(kind, kind)} {kinds[kind]}')
+                    self.kind_chips[kind] = self._chip(f'{PICK_KIND_LABELS.get(kind, kind)} {kinds[kind]}')
                     chips.append(self.kind_chips[kind])
         local = sum(1 for choice in self.choices if choice.local)
         if 0 < local < len(self.choices):
