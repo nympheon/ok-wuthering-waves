@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from ok.test.TaskTestCase import TaskTestCase
 
-from config import config
+from tests.offline import config
 from src.task.DailyTask import DailyTask
 
 

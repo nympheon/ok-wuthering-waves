@@ -5,7 +5,7 @@ from unittest.mock import Mock, call, patch
 from ok import TaskDisabledException
 from ok.test.TaskTestCase import TaskTestCase
 
-from config import config
+from tests.offline import config
 from src.Labels import Labels
 from src.char.Anna import Anna
 from src.char.BaseChar import CharType, Elements

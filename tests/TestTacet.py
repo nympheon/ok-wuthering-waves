@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import cv2
 import numpy as np
 
-from config import config
+from tests.offline import config
 from ok.test.TaskTestCase import TaskTestCase
 from src.task.EchoBoxMixin import EchoBoxMixin
 from src.task.TacetTask import TacetTask

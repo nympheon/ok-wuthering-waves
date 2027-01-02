@@ -1,7 +1,7 @@
 from copy import deepcopy
 from unittest.mock import patch
 
-from config import config
+from tests.offline import config
 from ok.test.TaskTestCase import TaskTestCase
 from src.task.FarmEchoTask import FarmEchoTask
 

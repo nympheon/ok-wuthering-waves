@@ -448,7 +448,8 @@ def _newest_versions(candidates, by_title=False):
         if not entry.runs_custom_code or not entry.name.strip():
             rest.append(candidate)
             continue
-        key = (team_form_key(entry), name_key(entry.name), name_key(entry.author), entry.kind,
+        # 椰果和进阶可能都是 KIND_ADVANCED，重打时需要分别保留各自的最新版。
+        key = (team_form_key(entry), name_key(entry.name), name_key(entry.author), entry.kind, entry.is_middle,
                bool(entry.local_workshop_id))
         if by_title:
             key += (name_key(entry.title), entry.local_workshop_id)
@@ -650,6 +651,13 @@ def _team_choice(team, wanted, choices, roster, mode, options):
     return None, (f'你挑的人现在用不了({own.excluded}), 这一格先按自动排',)
 
 
+def slot_choices(choices, slot):
+    """海墟上半专用轴不能在下半选用，旧存档和选轴窗口使用同一规则。"""
+    if slot.startswith(f'{MODE_WASTES}|') and not _wastes_upper_slot(slot):
+        return [candidate for candidate in choices if candidate.entry.kind != KIND_WASTES_UPPER]
+    return choices
+
+
 def _manual_choices(options, choices, roster, mode):
     """这个玩法里用户指定的位置 → ({位置: 候选 / NATIVE_PICK / None(用不了)}, {位置: 提示})。
     挑了人的按 _team_choice; 没挑人、只指定了轴的: 轴定了队(用不了 → None); 只指定了「原代码」的 → NATIVE_PICK。"""
@@ -661,16 +669,17 @@ def _manual_choices(options, choices, roster, mode):
     picks, notes = {}, {}
     for slot in list(teams) + [slot for slot in axes if slot not in teams]:
         wanted = axes.get(slot)
+        available = slot_choices(choices, slot)
         if slot in teams:
             if not wanted and _wastes_upper_slot(slot):
                 wanted = NATIVE_PICK  # 海墟上半挑了人没指定轴: 协奏能量满, 自动 = 这队内置代码打
-            picks[slot], note = _team_choice(teams[slot], wanted, choices, roster, mode, options)
+            picks[slot], note = _team_choice(teams[slot], wanted, available, roster, mode, options)
             if note:
                 notes[slot] = note
         elif _is_native_pick(wanted):
             picks[slot] = NATIVE_PICK
         else:
-            picks[slot] = _find_axis(choices, wanted)
+            picks[slot] = _find_axis(available, wanted)
             if picks[slot] is None:
                 notes[slot] = (MISSING_PICK,)
     return picks, notes

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest import mock
 from unittest.mock import Mock, patch
 
-from config import config
+from tests.offline import config
 from ok.test.TaskTestCase import TaskTestCase
 from ok.util.config import Config
 from src.char import CharFactory

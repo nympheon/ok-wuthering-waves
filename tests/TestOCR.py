@@ -3,7 +3,7 @@ import unittest
 
 import cv2
 
-from config import config
+from tests.offline import config
 from ok.test.TaskTestCase import TaskTestCase
 from src.task.FarmMapTask import FarmMapTask
 

@@ -160,8 +160,11 @@ class TestAutoCombatTask(unittest.TestCase):
         self.assertFalse(self.task.skip_combat_check)
 
     def test_missing_current_char_retries_instead_of_crashing(self):
-        self.task.in_combat = Mock(side_effect=[True, True, False])
-        self.task.get_current_char = Mock(return_value=None)
+        self.task.in_combat = Mock(side_effect=[True, True, True, False])
+        self.task.in_team = Mock(side_effect=[(True, 1, 2), (True, 1, 3)])
+        self.task.chars = [BaseChar(self.task, i) for i in range(3)]
+        recovered = self.task.chars[1]
+        recovered.perform = Mock()
         self.task.sleep = Mock()
         self.task.reset_auto_combat = Mock()
 
@@ -169,6 +172,8 @@ class TestAutoCombatTask(unittest.TestCase):
 
         self.assertEqual(self.task.sleep.call_count, 2)
         self.task.sleep.assert_called_with(0.1)
+        self.assertIs(self.task.get_current_char(), recovered)
+        recovered.perform.assert_called_once_with()
         self.task.reset_auto_combat.assert_not_called()
         self.task.combat_end.assert_called_once()
 
@@ -182,8 +187,9 @@ class TestAutoCombatTask(unittest.TestCase):
 
         self.task.get_current_char.assert_called_once_with()
         self.task.sleep.assert_called_once_with(0.1)
-        self.task.reset_auto_combat.assert_not_called()
-        self.task.combat_end.assert_called_once()
+        self.task.reset_auto_combat.assert_called_once_with('current char none')
+        self.task.combat_end.assert_not_called()
+        self.task.switch_healer.assert_not_called()
 
     def test_persistent_missing_current_char_resets_combat(self):
         self.task.in_combat = Mock(side_effect=[True] * 6)

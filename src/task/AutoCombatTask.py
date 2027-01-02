@@ -174,6 +174,14 @@ class AutoCombatTask(BaseCombatTask, TriggerTask):
                 refresh.check(self)
                 self._reload_before_action()
                 current_char = self.get_current_char()
+                # get_current_char 只读缓存标记。重试时用新画面的队伍槽位恢复，
+                # 不重新创建角色或重置队伍轴。队伍人数不符时交给 TeamRefresh。
+                if missing_char_ticks and current_char is None and any(self.chars):
+                    visible, index, count = self.in_team()
+                    if visible and count == len(self.chars) and 0 <= index < count:
+                        current_char = self.chars[index]
+                        if current_char is not None:
+                            current_char.is_current_char = True
                 if current_char is not None and not switched_to_healer:
                     self.switch_healer()
                     switched_to_healer = True
@@ -203,7 +211,10 @@ class AutoCombatTask(BaseCombatTask, TriggerTask):
                 break
             finally:
                 self._team_refresh = None
-        if ret:
+        if missing_char_ticks:
+            # 重试期间已脱战，不能再对未确认的队伍执行收尾切人。
+            self.reset_auto_combat(CURRENT_CHAR_MISSING)
+        elif ret:
             self.combat_end()
             self.switch_healer()
         return ret

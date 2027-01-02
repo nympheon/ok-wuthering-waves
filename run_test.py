@@ -17,6 +17,7 @@ def main():
     # Cap oneDNN below AMX before OpenVINO loads. Do not cap at AVX2: OpenVINO
     # 2026.5 then fails to compile the OCR MaxPool on AVX-512 hosts.
     os.environ.setdefault('ONEDNN_MAX_CPU_ISA', 'AVX512_CORE_VNNI')
+    import tests  # Install profile isolation before the framework or any test module is loaded.
     faulthandler.enable()
     faulthandler.dump_traceback_later(120, repeat=True)
     # TaskExecutor.ocr_lib still loads real models synchronously when a test

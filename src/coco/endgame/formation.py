@@ -39,13 +39,14 @@ from typing import NamedTuple
 import cv2
 import numpy as np
 
+from ok import Config
 from src.char.BaseChar import Elements
 
 REF_WIDTH = 2560
 HEAD_FOLDER = Path('assets') / 'char_heads'
 VARIANT_FOLDER = HEAD_FOLDER / 'variants'  # 皮肤 / 女漂泊者的头像: <类名>__<说明>.png, 带透明, 随程序发
 CARD_FOLDER = HEAD_FOLDER / 'cards'  # 从 2K 截图截的列表卡面(皮肤素材和卡面差太多的): <类名>__<说明>.png, 只认列表, 随程序发
-LEARNED_FOLDER = Path('configs') / 'endgame_heads'  # 编队时点出来的卡面(素材里没有的皮肤): <类名>__learned.png, 不透明
+LEARNED_FOLDER = Path(Config.config_folder) / 'endgame_heads'  # 编队时点出来的卡面(素材里没有的皮肤): <类名>__learned.png, 不透明
 LEARNED_SUFFIX = '__learned'
 LEARNED_SIZE = 128  # 存学到的卡面: 头像框那一块缩成 128 见方(和素材同尺寸)
 SCALE = 0.5

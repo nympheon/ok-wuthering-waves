@@ -41,7 +41,7 @@ from src.coco.endgame.planner import (
     COPY_LABELS, COPY_NONE, COPY_TO_3, COPY_TOWERS, MATRIX_LABELS, MATRIX_MAX_TEAMS, MATRIX_SINGULARITY,
     MATRIX_STABLE, NATIVE_PICK, TOWER_LABELS, WASTES_ALL_LEVELS, WASTES_ENDLESS, WASTES_UPPER, CopiedRow,
     PlanOptions, TeamPick, axis_fits_team, axis_id, current_axis_value, matrix_team_counts, parse_team_value,
-    plan_mode, release_rank, same_team, slot_id, suggested_picks, team_value,
+    plan_mode, release_rank, same_team, slot_choices, slot_id, suggested_picks, team_value,
 )
 from src.coco.endgame.roster import load_book, save_book
 from src.coco.endgame.settings import (
@@ -140,7 +140,7 @@ class EndgameTab(EndgameRuns, CustomTab):
         self.team_picker.removed.connect(self._on_team_removed)
         self.suggested = {}  # {位置键: TeamPick}: 不算手选的、程序自己排的(提示「跟着换了」、建议那格悬停用)
         self._axis_groups = (None, {})  # (哪次配队, {(三个人, 漂泊者形态): 这队能用的轴}): 同一次配队的几格共用
-        self._team_rows = (None, [])  # (哪次配队, 选人面板「现成的队」)
+        self._team_rows = (None, None, [])  # 配队结果、可用轴范围、选人面板「现成的队」
         self._buff_titles = {}  # 子模式 -> 增幅回路卡名(_show_plan 每次重读)
 
         # 三个本各一个页签; 用人三个本共用, 下面的配队、自动打跟着页签换成那个本的
@@ -1022,11 +1022,11 @@ class EndgameTab(EndgameRuns, CustomTab):
                 logger.error('endgame: build catalog failed', error)
                 self._set_status(f'读轴目录出错: {error}')
                 return
-            if result is None:
-                return
-            self.catalog_stamp, self.catalog = result
-            self._has_workshop_cache = self.catalog_stamp[0] is not None
-            self._replan()
+            if result is not None:
+                self.catalog_stamp, self.catalog = result
+                self._has_workshop_cache = self.catalog_stamp[0] is not None
+                self._replan()
+            # 即便后台读到的是旧指纹，工坊也可能在回调排队期间刚好同步完成。
             self._reload_if_changed()
 
         self._run_in_background(work, done)
@@ -1334,7 +1334,7 @@ class EndgameTab(EndgameRuns, CustomTab):
         slot = slot_id(key)
         picked = slot in self._manual_picks() or slot in self._manual_teams()
         deletable = key[0] == MODE_MATRIX and self._matrix_rows(key[1]) > 1
-        self.team_picker.open_for(anchor, key, label, self._team_units(), current, self._team_choices(plan),
+        self.team_picker.open_for(anchor, key, label, self._team_units(), current, self._team_choices(plan, slot),
                                   self._used_elsewhere(plan, key), self._unit_tip, picked, deletable,
                                   screen_ratio(self))
 
@@ -1370,12 +1370,13 @@ class EndgameTab(EndgameRuns, CustomTab):
                 used |= {name: f'给第 {to[2]} 队献祭' for to, names in plan.aids.items() for name in names}
         return used
 
-    def _team_choices(self, plan):
+    def _team_choices(self, plan, slot):
         """选人面板下面「现成的队」: 有轴的队和内置标准队, 每队一行, 分高的在前; 同一次配队算一次。"""
-        if self._team_rows[0] is plan:
-            return self._team_rows[1]
+        scope = slot.rsplit('|', 1)[-1] if slot.startswith(f'{MODE_WASTES}|') else None
+        if self._team_rows[0] is plan and self._team_rows[1] == scope:
+            return self._team_rows[2]
         groups = {}
-        for candidate in plan.choices:
+        for candidate in slot_choices(plan.choices, slot):
             entry = candidate.entry
             if entry.runs_custom_code or entry.kind == KIND_NATIVE:
                 groups.setdefault((tuple(entry.members), entry.rover_form), []).append(candidate)
@@ -1391,10 +1392,10 @@ class EndgameTab(EndgameRuns, CustomTab):
                                    units=frozenset(member_unit(name, form) for name in members),
                                    title=f'{team_zh(best.order, form, entry.play_modes)}  {self._chains(best.order, form)}',
                                    detail=detail, tag=entry.kind_label, tip=self._choice_tip(best)))
-        self._team_rows = (plan, rows)
+        self._team_rows = (plan, scope, rows)
         return rows
 
-    def _team_axes(self, entry):
+    def _team_axes(self, entry, key):
         """这队(同样三个人、同一个漂泊者形态)能用的轴, 分高的在前; 只算跑自定义代码的(内置代码收进「原代码」)。"""
         plan = self.plan
         if plan is None:
@@ -1408,7 +1409,7 @@ class EndgameTab(EndgameRuns, CustomTab):
                     groups.setdefault((tuple(axis.members), form), []).append(candidate)
             self._axis_groups = (plan, groups)
         form = entry.rover_form if ROVER in entry.members else None
-        return self._axis_groups[1].get((tuple(entry.members), form), [])
+        return slot_choices(self._axis_groups[1].get((tuple(entry.members), form), []), slot_id(key))
 
     def _pick_choice(self, candidate):
         entry = candidate.entry
@@ -1640,7 +1641,7 @@ class EndgameTab(EndgameRuns, CustomTab):
         else:
             text = f'自动 · {axis_text(picked.entry)}'
         combo.addItem(text)
-        combo.set_tag(axis_tag(picked.entry, 0 if stored == NATIVE_PICK else len(self._team_axes(picked.entry))))
+        combo.set_tag(axis_tag(picked.entry, 0 if stored == NATIVE_PICK else len(self._team_axes(picked.entry, item.key))))
         combo.setToolTip(self._choice_tip(picked))
         return combo
 
@@ -1652,7 +1653,7 @@ class EndgameTab(EndgameRuns, CustomTab):
         picked = item.candidate if isinstance(item, TeamPick) else None
         # 以前存的轴 id 不带标题: 换成排上的那份的 id, 下拉里才勾得上
         stored = current_axis_value(self._manual_picks().get(slot_id(item.key), PICK_AUTO), picked)
-        axes = self._team_axes(picked.entry) if picked is not None else []
+        axes = self._team_axes(picked.entry, item.key) if picked is not None else []
         upper = item.key[0] == MODE_WASTES and item.key[2] == WASTES_UPPER  # 海墟上半: 「自动」默认内置代码
         if upper:
             auto_detail = '上半默认用内置代码打这队' if picked is not None else '交回自动排: 上半默认挑内置代码的队'

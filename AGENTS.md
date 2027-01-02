@@ -2,6 +2,11 @@
 
 - 不需要 TDD 开发，避免过度防御与过度设计。
 
+## 离线测试配置隔离
+
+- 同步上游后保留 `tests/__init__.py` 的临时配置目录和真实配置写入保护。使用项目虚拟环境执行 `python -X utf8 run_test.py tests/TestCombatCheck.py` 或 `run_tests.ps1`，每个模块使用独立进程。新增截图测试从 `tests.offline` 导入 `config`，禁止把桌面配置传给 `TaskTestCase`。
+- 测试截图的技能键位可能和玩家相反，`load_chars()` 会经 `load_hotkey()` 自动保存键位。新配置文件沿用 `Config.config_folder`，不要直接写入项目的 `configs/`。合入后复核 `TestOfflineProfile`、`TestCombatCheck`、`TestKey` 和实际键位文件未被改写。
+
 ## 保留 EchoDesk 的 CPU E-Core 动态输入 OCR
 
 - 同步任何上游时保留官方完整版 `openvino`，不要换成 `openvino-minimal`，也不要同时安装两者。2026-12-23 已选用完整版 `2026.5.1`。升级时选用兼容项目 Python 和 Windows x64 的最新稳定版，并同步锁定 `pyproject.toml`、`requirements.txt`、`requirements-dev.txt`。

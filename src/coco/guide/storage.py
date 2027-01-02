@@ -4,6 +4,8 @@ import os
 from dataclasses import asdict
 from pathlib import Path
 
+from ok import Config
+
 from .model import parse
 
 
@@ -16,7 +18,7 @@ def _write(path, content):
 
 class GuideStore:
     def __init__(self, root=None):
-        self.root = Path(root) if root is not None else Path('configs/manual_guide')
+        self.root = Path(root) if root is not None else Path(Config.config_folder) / 'manual_guide'
         self._settings = self.root / 'settings.json'
         try:
             settings = json.loads(self._settings.read_text(encoding='utf-8'))

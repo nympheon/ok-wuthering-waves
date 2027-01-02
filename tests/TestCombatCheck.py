@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 import cv2
 import numpy as np
 
-from config import config
+from tests.offline import config
 from ok.test.TaskTestCase import TaskTestCase
 from src.char.BaseChar import BaseChar
 from src.Labels import Labels
@@ -79,6 +79,8 @@ class TestCombatCheck(TaskTestCase):
         self.assertTrue(in_combat)
 
     def test_4k_combat_check(self):
+        from tests import CONFIG_DIR
+        self.assertEqual(Path(self.task.key_config.config_file), CONFIG_DIR / 'Game Hotkey.json')
         self.task.do_reset_to_false()
         self.set_image("ok_templates/57d8d801-BitBlt_True_3840x2160_1759986393607.1733_original.png")
         in_combat = self.task.in_combat()

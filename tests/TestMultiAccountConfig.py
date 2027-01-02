@@ -47,6 +47,7 @@ class ExampleTask:
         self.show_create_shortcut = False
         self.info = {}
         self.visible = True
+        self.ensure_device_capabilities = Mock()
 
 
 class ExampleTrigger(ExampleTask):

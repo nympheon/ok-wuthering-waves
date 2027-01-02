@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from config import config
+from tests.offline import config
 from ok.test.TaskTestCase import TaskTestCase
 from src.task.AutoCombatTask import AutoCombatTask
 

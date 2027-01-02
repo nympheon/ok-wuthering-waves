@@ -1,5 +1,5 @@
 import unittest
-from config import config
+from tests.offline import config
 from ok.test.TaskTestCase import TaskTestCase
 from src.task.FiveToOneTask import FiveToOneTask
 

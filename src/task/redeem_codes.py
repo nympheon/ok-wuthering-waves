@@ -3,10 +3,12 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from ok import Config
+
 # Version 4.0 livestream codes (2026-12-11). They expire 2026-12-14 00:00 UTC+8 on every server.
 CODES = ['NEWFEDERATION', 'CHAPTEROFTHEYEAR', 'MECHREADY']
 EXPIRE_AT = datetime(2026, 12, 14, tzinfo=timezone(timedelta(hours=8)))
-RECORD_FILE = Path('configs') / 'redeem_code_record.json'
+RECORD_FILE = Path(Config.config_folder) / 'redeem_code_record.json'
 
 # The game server rate-limits consecutive redemptions: firing the codes back-to-back
 # succeeds only for the first one and the rest are silently rejected. Wait between codes.

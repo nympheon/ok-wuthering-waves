@@ -11,7 +11,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
-from ok import Logger
+from ok import Config, Logger
 from src.coco.endgame.axis_catalog import MODE_TOWER, MODE_WASTES
 from src.coco.endgame.planner import (
     COPY_NONE, COPY_TO_2, COPY_TO_3, COPY_TOWERS, WASTES_ALL_LEVELS, WASTES_DEFAULT_LEVELS, PlanOptions,
@@ -23,7 +23,7 @@ from src.coco.endgame.wastes_tokens import load_gold
 
 logger = Logger.get_logger(__name__)
 
-SETTINGS_FILE = Path('configs') / 'EndgameTab.json'
+SETTINGS_FILE = Path(Config.config_folder) / 'EndgameTab.json'
 COPY_CHOICES = (COPY_TO_3, COPY_TO_2, COPY_NONE)
 COPY_FLOORS = (1, 2, 3)  # 复写最多到第 3 层
 MODE_OPTION_KEYS = ('allow_advanced', 'allow_generic')  # 每个玩法单独存的开关

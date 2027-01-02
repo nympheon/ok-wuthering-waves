@@ -8,12 +8,12 @@ from typing import NamedTuple
 
 import numpy as np
 
-from ok import Box, Logger
+from ok import Box, Config, Logger
 
 logger = Logger.get_logger(__name__)
 
 LIST_POSITION = 'Select by List Position'
-LEARNED_FILE = Path('configs/boss_book_names.json')
+LEARNED_FILE = Path(Config.config_folder) / 'boss_book_names.json'
 # The original list order is also the migration table for saved numeric settings.
 LEGACY_NAMES = {
     'zhange': ('定序诸理之律', '失坠困咎之庭', '虚妄诞生之种', '星海迷途之扉', '烬夜天启之章',

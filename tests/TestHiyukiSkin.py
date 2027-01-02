@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from config import config
+from tests.offline import config
 from ok.test.TaskTestCase import TaskTestCase
 from src.Labels import Labels
 from src.char.BaseChar import CharType, Elements

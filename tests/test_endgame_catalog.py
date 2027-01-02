@@ -399,6 +399,15 @@ class StandardLineupTest(unittest.TestCase):
 
 
 class MergeLocalTest(unittest.TestCase):
+    def test_untagged_index_does_not_drop_local_upper_restriction(self):
+        members = ('Hsin', 'Lily', 'Suoming')
+        [online] = workshop_entries([code(members, description='心锁莉测试轴')], overrides={})
+        local = AxisEntry(members=members, source=SOURCE_LOCAL, kind=KIND_WASTES_UPPER,
+                          name=online.name, version=online.version, author=online.author,
+                          style='wastes_upper', local_folder='saved')
+        [merged] = merge_local_into_workshop([online], [local])
+        self.assertEqual((merged.kind, merged.style), (KIND_WASTES_UPPER, 'wastes_upper'))
+
     def test_local_package_name_matches_exported_one(self):
         members = ('Douling', 'Hsin', 'Suisui')
         [workshop] = workshop_entries([code(members, name='Buling_Hsin_Suisui', version='1.2.0',

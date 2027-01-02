@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ok.util.config import Config  # noqa: E402
 from src.char.BaseChar import Elements  # noqa: E402
 from src.coco.endgame.axis_catalog import (  # noqa: E402
-    KIND_NATIVE, KIND_NORMAL, KIND_OWN, KIND_WHEELCHAIR, MODE_LABELS, MODE_MATRIX, MODE_TOWER, MODE_WASTES,
+    KIND_NATIVE, KIND_NORMAL, KIND_OWN, KIND_WASTES_UPPER, KIND_WHEELCHAIR, MODE_LABELS, MODE_MATRIX, MODE_TOWER, MODE_WASTES,
     SOURCE_NATIVE, SOURCE_WORKSHOP, AxisEntry,
 )
 from src.coco.endgame.characters import ROVER, ROVER_FORMS  # noqa: E402
@@ -631,6 +631,28 @@ class EndgameTabTest(unittest.TestCase):
             tab._sync_workshop()
             self.assertEqual(len(works), 2)
 
+    def test_workshop_update_after_unchanged_catalog_read(self):
+        tab = self.matrix_tab([('Hsin', 'Lily', 'Suoming')])
+        tab.catalog_stamp, tab.catalog_loading, tab.busy = ('旧', ()), False, False
+        tab._catalog_pending = False
+        works = []
+        with mock.patch.object(tab, '_run_in_background', lambda work, done: works.append((work, done))), \
+                mock.patch('src.coco.gui.EndgameTab.catalog_stamp', return_value=tab.catalog_stamp) as stamp, \
+                mock.patch('src.coco.gui.EndgameTab.build_catalog', return_value=[]), \
+                mock.patch.object(tab, '_replan') as replan:
+            tab._load_catalog()
+            work, done = works.pop()
+            result = work()
+            self.assertIsNone(result)
+            stamp.return_value = ('新', ())
+            tab._reload_if_changed()
+            done(result, None)
+            work, done = works.pop()
+            done(work(), None)
+            self.assertEqual(tab.catalog_stamp, ('新', ()))
+            replan.assert_called_once()
+            self.assertFalse(works)
+
     def test_matrix_drag_rows(self):
         """按住一行拖到别的位置: 人、轴、算力支援跟着走, 中间的顺着挪, 别的行不变; 只在同一个子模式里;
         能拖的行画成卡片, 鼠标移上去整行亮; 下拉短按照常弹开; 全自动分析、别的玩法不能拖。"""
@@ -843,7 +865,8 @@ class EndgameTabTest(unittest.TestCase):
         aemeath_team, hsin_team = ('Aemeath', 'Linnai', 'Mornye'), ('Hsin', 'Lily', 'Suoming')
         tab = self.make_tab()
         self.use(tab, *aemeath_team, *hsin_team)
-        tab.catalog = [hsin, native(*aemeath_team), native(*hsin_team)]
+        tab.catalog = [hsin, native(*aemeath_team), native(*hsin_team),
+                       workshop(hsin_team, '上半专用', kind=KIND_WASTES_UPPER)]
         tab.mode_tabs.set_current(MODE_WASTES)
         tab.generic_check.setChecked(False)
         self.assertFalse(tab.plan_table.isColumnHidden(BUFF_COLUMN))

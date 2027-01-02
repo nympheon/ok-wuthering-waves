@@ -5,7 +5,7 @@ from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 
-from ok import og
+from ok import Config, og
 
 
 def _tr(message):
@@ -77,9 +77,10 @@ def validate_accounts(accounts, executor=None):
 
 
 class MultiAccountConfigStore:
-    def __init__(self, folder='configs'):
-        self.path = Path(folder) / 'MultiAccountConfig.json'
-        self.results_path = Path(folder) / 'MultiAccountResults.json'
+    def __init__(self, folder=None):
+        root = Path(Config.config_folder if folder is None else folder)
+        self.path = root / 'MultiAccountConfig.json'
+        self.results_path = root / 'MultiAccountResults.json'
 
     def load_results(self):
         if not self.results_path.exists():

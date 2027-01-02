@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from config import config
+from tests.offline import config
 from ok.test.TaskTestCase import TaskTestCase
 from src.char.Douling import Douling
 from src.task.AutoCombatTask import AutoCombatTask

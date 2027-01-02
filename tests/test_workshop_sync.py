@@ -36,6 +36,7 @@ class WorkshopCacheStampTest(unittest.TestCase):
 class SyncTest(unittest.TestCase):
     def setUp(self):
         self.enterContext(mock.patch.object(workshop_sync, '_next_time', 0.0))
+        self.enterContext(mock.patch.object(workshop_sync, '_last_source', None))
         self.clock = 1000.0
         self.enterContext(mock.patch.object(workshop_sync.time, 'monotonic', lambda: self.clock))
 
@@ -50,6 +51,13 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.sync(lambda: 1), (SYNC_SAME, 0))  # 刚拉过
         self.clock += workshop_sync.SYNC_SECONDS + 1
         self.assertEqual(self.sync(lambda: 1), (SYNC_SAME, 1))
+
+    def test_switch_source_does_not_inherit_throttle(self):
+        with mock.patch.object(workshop_sync, 'index_url', return_value='https://a.example/teams.json') as source:
+            self.assertEqual(self.sync(lambda: 1)[1], 1)
+            source.return_value = 'https://b.example/teams.json'
+            self.assertEqual(self.sync(lambda: 1)[1], 1)
+            self.assertEqual(self.sync(lambda: 1)[1], 0)
 
     def test_failed_sync_tries_again_later(self):
         self.assertEqual(self.sync(ValueError('工坊连不上')), (SYNC_FAILED, 1))

@@ -744,6 +744,8 @@ def merge_local_into_workshop(workshop, local):
             # 配置以工坊那份为准; 工坊索引里没有(旧索引)、本地 team.json 有的, 悬停卡片用本地的
             entry = replace(entry, local_folder=local_entry.local_folder, is_live=local_entry.is_live,
                             variant_id=local_entry.variant_id, details=entry.details or local_entry.details)
+            if not entry.style:
+                entry = _with_style(entry, local_entry.style)
         merged.append(entry)
     rest = [entry for entry in local if (entry.identity(), name_key(entry.title)) not in claimed]
     return merged + rest

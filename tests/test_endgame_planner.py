@@ -184,6 +184,16 @@ class BestPerTeamTest(unittest.TestCase):
         [best] = best_per_team([scored['P'], scored['A']])
         self.assertEqual(best.entry.name, 'P')
 
+    def test_matrix_keeps_coco_and_middle_from_same_package(self):
+        entries = [axis(HSIN, KIND_ADVANCED, style='coco', version='1.1', description='心锁莉椰果轴'),
+                   axis(HSIN, KIND_ADVANCED, style='advanced', version='1.2', description='心锁莉进阶轴'),
+                   axis(HSIN, KIND_ADVANCED, style='advanced', version='1.0', description='心锁莉进阶轴'),
+                   axis(HSIN, style='wheelchair')]
+        pools = planner.candidate_pools(entries, roster_of(*HSIN), MODE_MATRIX, replace(NO_GENERIC, allow_advanced=True))
+        self.assertEqual([item.entry for item in pools.advanced], [entries[0]])
+        self.assertEqual([item.entry for item in pools.middle], [entries[1]])
+        self.assertEqual(pools.ranked[0].entry, entries[3])
+
     def test_pools_carry_advanced_axes(self):
         """打本当场挑队的候选另外带着能用的椰果(进阶)轴(矩阵全自动分析拿来先凹分): 同一队的几份只留最新版、分高的在前;
         没开「允许进阶轴」就没有。挑队用的还是轮椅轴。"""
@@ -692,6 +702,12 @@ class WastesTest(unittest.TestCase):
         options = PlanOptions(allow_generic=False, manual={'wastes|9|upper': axis_id(only_upper)})
         upper, _lower = wastes_level(plan_wastes(entries, roster, options))
         self.assertEqual((upper.entry.name, upper.manual), ('Upper', True))
+        slot = 'wastes|9|lower'
+        for teams in ({}, {slot: planner.team_value(HSIN)}):
+            options = PlanOptions(allow_generic=False, manual={slot: axis_id(only_upper)}, teams=teams)
+            _, lower = wastes_level(plan_wastes(entries, roster, options))
+            self.assertNotEqual(lower.entry.kind, KIND_WASTES_UPPER)
+            self.assertEqual(options.manual[slot], axis_id(only_upper))
 
     def test_upper_team_pick_defaults_to_builtin(self):
         # 上半挑了人、轴还是「自动」: 用这队内置代码(启动轴对不上满协奏); 没有内置标准队的也内置代码打

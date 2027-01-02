@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import call, patch
 
 import cv2
-from config import config
+from tests.offline import config
 from ok.test.TaskTestCase import TaskTestCase
 
 from src.echo_tuning.dialogs import read_dialog

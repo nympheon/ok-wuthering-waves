@@ -7,6 +7,7 @@ import threading
 import time
 
 from ok import Logger
+from src.char.WorkshopSource import index_url
 from src.coco.endgame.axis_catalog import refresh_workshop_codes, workshop_cache_stamp
 
 logger = Logger.get_logger(__name__)
@@ -19,14 +20,17 @@ SYNC_NEW, SYNC_SAME, SYNC_FAILED = 'new', 'same', 'failed'
 
 _lock = threading.Lock()
 _next_time = 0.0
+_last_source = None
 
 
 def sync_workshop():
     """拉一次工坊索引(放后台线程, 同时叫几次只拉一次)。返回 SYNC_NEW 内容变了 / SYNC_SAME 没变或刚拉过 / SYNC_FAILED 没连上。"""
-    global _next_time
+    global _next_time, _last_source
     with _lock:
-        if time.monotonic() < _next_time:
+        source = index_url()
+        if source == _last_source and time.monotonic() < _next_time:
             return SYNC_SAME
+        _last_source = source
         before = workshop_cache_stamp()
         try:
             refresh_workshop_codes()

@@ -6,10 +6,10 @@ $Python = if (Test-Path ".\.venv\Scripts\python.exe") {
   "python"
 }
 
-Get-ChildItem -Path ".\tests\*.py" | ForEach-Object {
+Get-ChildItem -Path ".\tests\[Tt]est*.py" | ForEach-Object {
   Write-Host "Running tests in $($_.FullName)"
   try {
-      & $Python -u run_test.py $_.FullName
+      & $Python -X utf8 -u run_test.py $_.FullName
 
       # Check if the previous command succeeded
       if ($LASTEXITCODE -ne 0) {

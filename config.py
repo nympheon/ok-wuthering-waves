@@ -2,7 +2,7 @@ import os
 import re
 from pathlib import Path
 
-from ok import Box, ConfigOption, Icon
+from ok import Box, Config, ConfigOption, Icon
 from ok.ui.qt.common.config import Language, cfg as ui_config
 from ok.util.GlobalConfig import create_basic_options
 from src.game_launcher import get_game_launch_arguments
@@ -214,7 +214,7 @@ config = {
         'group:Echo Management': {'light': '#8C651A', 'dark': '#E8C27C'},
         'group:Multi-account': {'light': '#7650A5', 'dark': '#C2A3EA'},
     },
-    'config_folder': 'configs',
+    'config_folder': Config.config_folder,
     'blur_area': blur_area,
     'gui_icon': 'icons/icon.png',
     'global_configs': [basic_config_option, key_config_option, char_config_option, monthly_card_config_option, cloud_config_option],
